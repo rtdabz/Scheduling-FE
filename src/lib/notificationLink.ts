@@ -82,6 +82,8 @@ export const notificationLink = (
   role: string,
   metadata?: Record<string, unknown> | null,
 ): string | undefined => {
+  if (metadata?.awaiting_vpaa_approval === true
+    && (type === 'incoming_cross_department_course' || type === 'incoming_cross_department_courses')) return undefined;
   if (type === 'schedule_attention_required' && (role === 'dean' || role === 'vpaa')) {
     if (metadata?.approval_stage === 'approved') return role === 'dean' ? '/dean/schedules' : '/calendar';
     return role === 'dean' ? '/dean/schedules/approval' : '/schedules/approval';
@@ -104,6 +106,12 @@ export const notificationLink = (
   if (role !== 'vpaa' && role !== 'dean' && !isDepartmentOfficeRole(role) && role !== 'program_head') return undefined;
   const page = pageFor(type, role);
   if (!page) return undefined;
+  if (page === 'instructor-assignment' && (type === 'instructor_assigned' || type === 'instructor_assignment_released')) {
+    const offeringDepartmentId = Number(metadata?.source_department_id);
+    if (Number.isSafeInteger(offeringDepartmentId) && offeringDepartmentId > 0) {
+      return `/${role}/cross-department-assignments?department=${offeringDepartmentId}`;
+    }
+  }
   const query = queryFor(type, metadata);
   if (role === 'vpaa') return (page === 'schedules' ? '/schedules/approval' : `/${page}`) + query;
   return `/${role}/${page}${query}`;

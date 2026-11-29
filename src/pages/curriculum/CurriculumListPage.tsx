@@ -17,6 +17,7 @@ import {
   BookPlus,
   Printer,
   FileUp,
+  Settings2,
 } from 'lucide-react';
 import {
   useReactTable,
@@ -39,6 +40,11 @@ import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
 import type { Curriculum } from '../../types/curriculum';
 import { curriculumLifecycleBadge } from '../../types/curriculum';
 import { curriculumService } from '../../services/curriculum/curriculumService';
+import { curriculumImportService } from '../../services/curriculum/curriculumImportService';
+import ImportSettingsModal from '../../components/curriculum/import/ImportSettingsModal';
+import type { ImportSettings } from '../../lib/curriculumImport/types';
+import { apiErrorMessage } from '../../lib/apiError';
+import { invalidateCacheGroups } from '../../lib/cacheGroups';
 import { printCurriculum } from '../../lib/curriculumPrintable';
 import { useToast } from '../../context/ToastContext';
 import { canAuthorCurriculum } from '../../lib/curriculumAccess';
@@ -94,6 +100,19 @@ function CurriculumManagePage() {
   );
 
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
+  const [classificationSettings, setClassificationSettings] = useState<ImportSettings | null>(null);
+  const [loadingSettings, setLoadingSettings] = useState(false);
+
+  const openClassificationSettings = async () => {
+    setLoadingSettings(true);
+    try {
+      setClassificationSettings(await curriculumImportService.getSettings());
+    } catch (error) {
+      toast.error('Could not load classification rules', apiErrorMessage(error, 'Try opening curriculum settings again.'));
+    } finally {
+      setLoadingSettings(false);
+    }
+  };
   // `?view=archived` (linked from the system Archive) opens archived curricula; restoring stays permission-gated.
   const [searchParams, setSearchParams] = useSearchParams();
   const [isArchiveOpen, setIsArchiveOpen] = useState(() => searchParams.get('view') === 'archived');
@@ -463,6 +482,17 @@ function CurriculumManagePage() {
                 <Archive size={15} />
                 <span>Archive</span>
               </button>
+              {isDepartmentOffice && (
+                <button
+                  type="button"
+                  onClick={() => void openClassificationSettings()}
+                  disabled={loadingSettings}
+                  className="border border-[#5A1220] text-[#5A1220] hover:bg-[#5A1220]/5 px-5 py-2.5 rounded-xl transition-all duration-200 flex items-center justify-center gap-1.5 font-bold text-xs shadow-md cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Settings2 size={15} aria-hidden="true" />
+                  <span>{loadingSettings ? 'Loading settings…' : 'Classification rules'}</span>
+                </button>
+              )}
               {userRole !== 'vpaa' && (
                 <button
                   id="curriculum-import-button"
@@ -579,6 +609,18 @@ function CurriculumManagePage() {
         </div>
       )}
       </div>
+
+      {classificationSettings && (
+        <ImportSettingsModal
+          settings={classificationSettings}
+          onClose={() => setClassificationSettings(null)}
+          onSaved={() => {
+            setClassificationSettings(null);
+            invalidateCacheGroups('settings', 'curriculum');
+            toast.success('Settings saved', 'Classification rules apply to new courses.');
+          }}
+        />
+      )}
 
       <CurriculumFormModal
         isOpen={isFormModalOpen}

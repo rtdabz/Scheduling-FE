@@ -119,7 +119,8 @@ describe('scheduler instructor mutations', () => {
     await act(async () => { removed = await result.current.handleRemoveFacultyFromClass(['1', '2', '1']); });
     expect(removed).toBe(true);
     expect(patch).toHaveBeenCalledExactlyOnceWith('/schedules/batch-faculty', {
-      assignments: [{ schedule_ids: [1], faculty_id: null }],
+      assignments: [{ schedule_ids: [1, 2], faculty_id: null }],
+      expected_active_semester_id: 1,
     });
     expect(put).not.toHaveBeenCalled();
     expect(result.current.schedules.map((row) => [row.id, row.facultyId])).toEqual([['1', null], ['2', null]]);
@@ -135,6 +136,7 @@ describe('scheduler instructor mutations', () => {
     await act(async () => { await result.current.handleRemoveInlineFaculty('1'); });
     expect(patch).toHaveBeenCalledExactlyOnceWith('/schedules/batch-faculty', {
       assignments: [{ schedule_ids: [1], faculty_id: null }],
+      expected_active_semester_id: 1,
     });
     expect(put).not.toHaveBeenCalled();
     expect(result.current.schedules[0].facultyId).toBeNull();
@@ -147,7 +149,7 @@ describe('scheduler instructor mutations', () => {
     payload.can_edit_program_ids = [11, 12];
     const { result } = await loadScheduler();
     await act(async () => { await result.current.handleRemoveInlineFaculty('1'); });
-    expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/1', { faculty_id: null });
+    expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/1', { faculty_id: null, expected_active_semester_id: 1 });
     expect(patch).not.toHaveBeenCalled();
     expect(result.current.schedules[0].facultyId).toBeNull();
   });
@@ -170,7 +172,7 @@ describe('scheduler instructor mutations', () => {
     payload.schedules = [meeting(1, { department_id: 6 })];
     const { result } = await loadScheduler();
     await act(async () => { await result.current.handleRemoveInlineFaculty('1'); });
-    expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/1', { faculty_id: null });
+    expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/1', { faculty_id: null, expected_active_semester_id: 1 });
     expect(patch).not.toHaveBeenCalled();
     expect(result.current.schedules[0].facultyId).toBeNull();
   });

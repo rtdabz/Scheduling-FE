@@ -10,9 +10,12 @@ import type { Curriculum, CurriculumSemester, CurriculumCourse, CurriculumCourse
 import { hoursForUnits } from '../../lib/curriculumHours';
 import { termsForYear, yearLevelStatsFor } from '../../lib/curriculumTerms';
 import type { CourseOption } from '../../components/curriculum/AddCourseForm';
+import type { CoursePayload } from '../../components/curriculum/AddCourseModal';
+import type { ClassificationRule } from '../../lib/curriculumImport/types';
 
 type FullCurriculum = Curriculum & {
   department?: { id: number; department_code: string; department_name: string };
+  classification_rules?: ClassificationRule[];
 };
 
 interface CurriculumDetailCacheData {
@@ -178,14 +181,7 @@ export function useCurriculumDetail(id: string | undefined) {
 
   const handleAddCourseToSemester = useCallback(
     async (
-      coursesInput: Array<{
-        rowId: string;
-        courseCode: string;
-        courseName: string;
-        courseCategory: 'major' | 'minor';
-        lecUnits: number;
-        labUnits: number;
-      }>,
+      coursesInput: CoursePayload[],
       yearLevel: number,
       semester: number,
       onProgress?: (rowId: string, status: 'saving' | 'success' | 'error', errorMsg?: string) => void

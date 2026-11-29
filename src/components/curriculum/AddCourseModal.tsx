@@ -6,23 +6,26 @@ import { X, Plus, BookOpen, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-
 import LoadingSpinner from '../ui/LoadingSpinner';
 import TableActionButton from '../ui/TableActionButton';
 import { formatCourseName } from '../../lib/formatters';
+import { matchingClassificationRule } from '../../lib/curriculumImport/classification';
+import { normalizeCode } from '../../lib/curriculumImport/normalize';
+import type { ClassificationRule, CourseCategory } from '../../lib/curriculumImport/types';
 
-export interface ManualCourseRowRequest {
+interface ManualCourseRowRequest {
   rowId: string;
   courseCode: string;
   courseName: string;
-  courseCategory: 'major' | 'minor';
+  courseCategory?: CourseCategory;
   lecUnits: string;
   labUnits: string;
   error?: string;
   saveStatus?: 'idle' | 'saving' | 'success' | 'error';
 }
 
-type CoursePayload = {
+export type CoursePayload = {
   rowId: string;
   courseCode: string;
   courseName: string;
-  courseCategory: 'major' | 'minor';
+  courseCategory?: CourseCategory;
   lecUnits: number;
   labUnits: number;
 };
@@ -31,6 +34,7 @@ interface AddCourseModalProps {
   isOpen: boolean;
   yearLevel: number;
   semester: number;
+  classificationRules?: readonly ClassificationRule[];
   onClose: () => void;
   onSaveCourses: (
     courses: CoursePayload[],
@@ -61,13 +65,10 @@ const emptyRow = (): ManualCourseRowRequest => ({
   rowId: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   courseCode: '',
   courseName: '',
-  courseCategory: 'major',
   lecUnits: '',
   labUnits: '',
   saveStatus: 'idle',
 });
-
-const normalizeCode = (code: string) => code.split(' ').filter(Boolean).join(' ').toUpperCase();
 
 const missingFieldsError = (row: ManualCourseRowRequest): string | undefined => {
   const missing = [
@@ -85,6 +86,7 @@ const toPayload = (row: ManualCourseRowRequest): CoursePayload => ({
   rowId: row.rowId,
   courseCode: normalizeCode(row.courseCode),
   courseName: formatCourseName(row.courseName),
+  // An automatic choice is resolved on the server using the saved rules at write time.
   courseCategory: row.courseCategory,
   lecUnits: Number(row.lecUnits),
   labUnits: Number(row.labUnits),
@@ -94,6 +96,7 @@ export default function AddCourseModal({
   isOpen,
   yearLevel,
   semester,
+  classificationRules = [],
   onClose,
   onSaveCourses,
 }: AddCourseModalProps) {
@@ -216,6 +219,7 @@ export default function AddCourseModal({
                   const n = index + 1;
                   const flagged = (value: string) => !!row.error && row.saveStatus !== 'error' && !value.trim();
                   const units = (Number(row.lecUnits) || 0) + (Number(row.labUnits) || 0);
+                  const rule = matchingClassificationRule(row.courseCode, classificationRules);
                   return (
                     <li
                       key={row.rowId}
@@ -257,14 +261,19 @@ export default function AddCourseModal({
                         <label htmlFor={`${row.rowId}-category`} className={MOBILE_LABEL}>Category</label>
                         <select
                           id={`${row.rowId}-category`}
-                          value={row.courseCategory}
+                          value={row.courseCategory ?? (rule ? '' : 'major')}
                           disabled={isLocked}
-                          onChange={(e) => patchRow(row.rowId, { courseCategory: e.target.value as 'major' | 'minor' })}
+                          onChange={(e) => {
+                            const value = e.target.value as CourseCategory | '';
+                            patchRow(row.rowId, { courseCategory: value || undefined });
+                          }}
                           className={`${modalControl()} px-2.5`}
                         >
+                          {rule && <option value="">{rule.category === 'major' ? 'Major' : 'Minor'} (auto)</option>}
                           <option value="major">Major</option>
                           <option value="minor">Minor</option>
                         </select>
+                        {rule && !row.courseCategory && <p className="mt-1 break-words text-xs text-slate-500">{rule.match_kind === 'exact' ? 'Exact code' : 'Prefix'} {rule.match_value}</p>}
                       </div>
 
                       {(['lecUnits', 'labUnits'] as const).map((field) => (

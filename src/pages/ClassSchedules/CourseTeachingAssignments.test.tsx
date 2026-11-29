@@ -10,7 +10,6 @@ vi.mock('../../context/ToastContext', () => ({ useToast: () => ({
   confirm, toast: { success: vi.fn(), error: vi.fn() },
 }) }));
 vi.mock('../../hooks/useWorkflowGuide', () => ({ useWorkflowGuide: vi.fn() }));
-vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0 }));
 
 const departments = [
   { id: 1, department_code: 'CAS', department_name: 'College of Arts and Sciences' },
@@ -138,6 +137,28 @@ describe('Course Teaching dialogs', () => {
     expect(screen.queryByRole('combobox', { name: 'College for GEC 2 BSIT 1-A' })).toBeNull();
   });
 
+  it('requires a named program when a returned major is assigned within its home college', async () => {
+    get.mockResolvedValue({ data: {
+      courses: [{
+        ...courses[0], course_code: 'IT 101', course_category: 'major', is_major: true,
+        department_id: 1, department_code: 'CAS',
+        section_assignments: [{
+          section_id: 301, schedule_id: 1001, section_name: 'BSIT 1-A', status: 'Returned',
+          returned: true, section_teaching_department_id: null, instructor_name: null, reassignable: true,
+        }],
+      }],
+      departments, programs, current_department_id: 6, has_active_curriculum: true,
+    } });
+    render(<CourseTeachingAssignments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Returned Sections 1 Returned' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'College for IT 101 BSIT 1-A' }), { target: { value: '1' } });
+    const program = screen.getByRole('combobox', { name: 'Program for IT 101 BSIT 1-A' });
+    expect(within(program).getByRole('option', { name: 'Select a program' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Assign to CAS' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(program, { target: { value: '12' } });
+    expect((screen.getByRole('button', { name: 'Assign to CD' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it.each([
     { program: { returned_from_program_id: 21, returned_from_program_code: 'BPED', returned_from_program_name: 'Physical Education' }, label: 'COED / BPED' },
     { program: {}, label: 'COED' },
@@ -159,6 +180,34 @@ describe('Course Teaching dialogs', () => {
 });
 
 describe('Course Teaching program selection', () => {
+  it('allows a major to go to another college or a named sibling program', async () => {
+    get.mockResolvedValue({ data: {
+      courses: [{ ...courses[0], course_code: 'IT 101', course_category: 'major', is_major: true }],
+      departments,
+      programs: [
+        ...programs,
+        { id: 62, department_id: 6, code: 'BSCS', name: 'Computer Science' },
+        { id: 63, department_id: 6, code: 'BSIS', name: 'Information Systems' },
+      ],
+      current_department_id: 6, has_active_curriculum: true,
+      assignment_restrictions: { department_id: 6, own_program_ids: [61], own_department_excluded: false, requires_program: true },
+    } });
+    render(<CourseTeachingAssignments />);
+    const major = await screen.findByRole('checkbox', { name: 'Select IT 101' }) as HTMLInputElement;
+    expect(programSelect().value).toBe('');
+    expect(major.disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /College of Information Technology/ }));
+    expect(major.disabled).toBe(true);
+    expect(within(courseRow('IT 101')).getByText('Select a program for majors')).toBeTruthy();
+
+    fireEvent.change(programSelect(), { target: { value: '62' } });
+    fireEvent.click(major);
+    fireEvent.click(screen.getByRole('button', { name: 'Assign 1 to BSCS' }));
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith('/course-teaching-assignments/batch', {
+      course_ids: [101], teaching_department_id: 6, teaching_program_id: 62,
+    }));
+  });
+
   it('explains the actual year, course and program controls without clearing or saving selections', async () => {
     await openPage();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select GEC 2' }));
@@ -248,6 +297,21 @@ describe('Course Teaching program selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Assign 1 to CAS' }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1][1].expected_active_semester_id).toBe(2);
+  });
+
+  it('revalidates on focus and drops selections from the outgoing semester', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select GEC 2' }));
+    get.mockResolvedValue({ data: {
+      courses, departments, programs, current_department_id: 6, has_active_curriculum: true,
+      active_semester: { id: 2, semester: '1st', academic_year: '2026-2027' },
+    } });
+
+    fireEvent(window, new Event('focus'));
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Select GEC 2' })).toHaveProperty('checked', false));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('never offers the own program, and needs another program within the own department', async () => {

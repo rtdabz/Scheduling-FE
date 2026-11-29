@@ -74,7 +74,7 @@ describe("AutoAssignModal auto-save", () => {
 
     await waitFor(() => {
       const last = apiPut.mock.calls.at(-1)?.[1];
-      expect(last?.payload.assignments).toEqual([{ key: "c1:secA", faculty_id: "7", schedule_ids: [1] }]);
+      expect(last?.payload.assignments).toEqual([{ key: "1", faculty_id: "7", schedule_ids: [1] }]);
     }, { timeout: 5000 });
     const revisions = apiPut.mock.calls.map((call) => call[1].revision);
     expect([...revisions].sort((a, b) => a - b)).toEqual(revisions);

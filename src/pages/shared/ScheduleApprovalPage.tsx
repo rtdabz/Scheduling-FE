@@ -362,7 +362,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [isRejecting, setIsRejecting] = useState(false);
   const mutationRunning = useRef(false);
 
-  const liveRevision = useLiveRevision(['approvals', 'schedules']);
+  const liveRevision = useLiveRevision(['approvals', 'schedules', 'settings'], true);
   // Approval and return act only on a queue loaded for the current request. A live event or refresh
   // changes the request immediately, so actions wait until that reload succeeds. Cached data can be
   // shown but never makes an action available.

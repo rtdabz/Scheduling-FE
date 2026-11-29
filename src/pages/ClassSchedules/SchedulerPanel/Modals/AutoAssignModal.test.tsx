@@ -190,6 +190,23 @@ describe("AutoAssignModal instructor conflict", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
+  it('saves only the selected split group when the same section has independent meeting groups', async () => {
+    const onAssign = vi.fn().mockResolvedValue(true);
+    const firstGroup = { ...schedule, splitGroupId: 'linked' };
+    const partner = { ...firstGroup, id: 's2', day: 'thursday', dayIndex: 3 } as ScheduleItem;
+    const independent = { ...schedule, id: 's3', splitGroupId: 'independent', day: 'friday', dayIndex: 4 } as ScheduleItem;
+    renderModal(null, faculty, { schedules: [firstGroup, partner, independent], onAssign });
+
+    const choices = screen.getAllByRole('checkbox', { name: 'Select IT 101 BSIT 1A' });
+    expect(choices).toHaveLength(2);
+    fireEvent.click(choices[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 section to list' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Assignments' }));
+    await waitFor(() => expect(onAssign).toHaveBeenCalledExactlyOnceWith([{ facultyId: 'f1', scheduleIds: ['s1', 's2'] }]));
+  });
+
   it('keeps conflict reasons available without making conflicting sections selectable', () => {
     renderModal();
     const checkbox = screen.getByRole('checkbox', { name: 'Select IT 101 BSIT 1A' }) as HTMLInputElement;

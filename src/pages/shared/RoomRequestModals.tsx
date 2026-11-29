@@ -178,7 +178,7 @@ function useOccupancy(roomId: number | null, semesterId: number | null) {
   const [data, setData] = useState<OccupancyData | null>(null);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const liveRevision = useLiveRevision(['rooms', 'schedules']);
+  const liveRevision = useLiveRevision(['rooms', 'schedules', 'approvals']);
 
   useEffect(() => {
     if (key === null || roomId === null || semesterId === null) return;
@@ -1212,8 +1212,10 @@ export function RequestPreviewModal({
   // Match the room/semester timetable the server releases when the grant ends.
   const showsImpact = isApproved && (canReview || isOwn);
   const grantEndDestination = canReview ? 'Online' : 'Room TBA';
-  const impact = useOccupancy(showsImpact ? request.room?.id ?? null : null, request.academic_semester?.id ?? null);
-  const affected = impact.status === 'ready' ? classesUnderGrant(request, impact.schedules) : null;
+  const occupancy = useOccupancy(showsImpact || canApprove ? request.room?.id ?? null : null, request.academic_semester?.id ?? null);
+  const affected = showsImpact && occupancy.status === 'ready' ? classesUnderGrant(request, occupancy.schedules) : null;
+  const approvalBlocker = occupancy.borrowingClosed ?? (occupancy.status === 'ready'
+    ? null : 'Confirm room availability before approving.');
 
   const run = async (action: () => Promise<RoomRequestMutationResult>) => {
     if (isBusy) return;
@@ -1238,6 +1240,7 @@ export function RequestPreviewModal({
   };
 
   const approve = async () => {
+    if (approvalBlocker !== null) return;
     const confirmed = await confirm({
       title: 'Approve Room Request',
       message: `${requester} will be able to schedule classes in ${roomCode} during the requested windows for ${formatSemester(request.academic_semester)}.`,
@@ -1302,7 +1305,7 @@ export function RequestPreviewModal({
             </button>
           )}
           {canApprove && (
-            <button type="button" disabled={isBusy} onClick={() => void approve()} className={primaryButton}>
+            <button type="button" disabled={isBusy || approvalBlocker !== null} title={approvalBlocker ?? undefined} onClick={() => void approve()} className={primaryButton}>
               <Check size={15} /> Approve
             </button>
           )}
@@ -1323,6 +1326,14 @@ export function RequestPreviewModal({
           <span className="font-mono text-sm font-bold text-[#4e0a10]">{roomCode}</span>
         </div>
 
+        {canApprove && occupancy.borrowingClosed && (
+          <Notice tone="warning" icon={<AlertTriangle size={14} />}>{occupancy.borrowingClosed}</Notice>
+        )}
+        {canApprove && (occupancy.status === 'error' || occupancy.status === 'stale') && (
+          <Notice tone="warning" icon={<AlertTriangle size={14} />} action={<RetryButton onClick={occupancy.retry} />}>
+            Room availability could not be confirmed.
+          </Notice>
+        )}
         {isPending && isStale && (
           <Notice tone="warning" icon={<AlertTriangle size={14} />}>
             {roomCode} was reassigned after this request was sent, so it can no longer be approved.
@@ -1418,10 +1429,10 @@ export function RequestPreviewModal({
         {showsImpact && (
           <section aria-labelledby={`${ids}-impact`}>
             <SectionTitle><span id={`${ids}-impact`}>{canReview ? 'If you revoke this grant' : 'If you give back this room'}</span></SectionTitle>
-            {impact.status === 'loading' || impact.status === 'idle' ? (
+            {occupancy.status === 'loading' || occupancy.status === 'idle' ? (
               <Notice tone="muted" icon={<Loader2 size={14} className="animate-spin" />}>Checking which classes use this grant…</Notice>
-            ) : impact.status === 'error' || impact.status === 'stale' ? (
-              <Notice tone="warning" icon={<AlertTriangle size={14} />} action={<RetryButton onClick={impact.retry} />}>
+            ) : occupancy.status === 'error' || occupancy.status === 'stale' ? (
+              <Notice tone="warning" icon={<AlertTriangle size={14} />} action={<RetryButton onClick={occupancy.retry} />}>
                 <p>The affected classes could not be loaded.</p>
                 <p className="font-medium">{grantEndMessage(request, null, grantEndDestination)}</p>
               </Notice>

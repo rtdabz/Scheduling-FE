@@ -5,8 +5,9 @@ import Modal from '../../ui/Modal';
 import { apiErrorMessage, apiFieldErrors } from '../../../lib/apiError';
 import { useToast } from '../../../context/ToastContext';
 import { curriculumImportService } from '../../../services/curriculum/curriculumImportService';
+import { classificationOverlaps } from '../../../lib/curriculumImport/classification';
 import { normalizeCode } from '../../../lib/curriculumImport/normalize';
-import type { ClassificationRule, ImportSettings } from '../../../lib/curriculumImport/types';
+import type { ClassificationMatchKind, ClassificationRule, ImportSettings } from '../../../lib/curriculumImport/types';
 import { TABLE_HEAD } from '../../ui/tableStyles';
 import { ModalButton } from '../../ui/ModalForm';
 
@@ -27,6 +28,7 @@ interface ImportSettingsModalProps {
 type DraftRule = ClassificationRule & { key: string };
 
 const control = 'h-9 rounded-lg border border-border bg-white px-2.5 text-[13px] text-text focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-parchment disabled:text-muted';
+const matchLength: Record<ClassificationMatchKind, number> = { prefix: 64, exact: 255 };
 
 const hoursLabel = (minutes: number) => {
   if (!Number.isFinite(minutes) || minutes < 0) return '—';
@@ -42,7 +44,11 @@ const formatHours = (hours: number) => hours.toLocaleString('en-US', { maximumFr
 const toMinutes = (hoursText: string) => (hoursText.trim() === '' ? Number.NaN : Number(hoursText) * 60);
 
 let nextKey = 0;
-const withKey = (rule: ClassificationRule): DraftRule => ({ ...rule, key: rule.id ? `saved-${rule.id}` : `new-${nextKey++}` });
+const withKey = (rule: ClassificationRule): DraftRule => ({
+  ...rule,
+  match_kind: rule.match_kind ?? 'prefix',
+  key: rule.id ? `saved-${rule.id}` : `new-${nextKey++}`,
+});
 
 export default function ImportSettingsModal({ settings, draft = null, onClose, onSaved }: ImportSettingsModalProps) {
   const { confirm } = useToast();
@@ -66,15 +72,22 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
     rules.forEach((rule, index) => {
       const value = normalizeCode(rule.match_value);
       if (!value) {
-        errors.set(rule.key, 'Enter a prefix.');
+        errors.set(rule.key, rule.match_kind === 'exact' ? 'Enter the complete course code.' : 'Enter a prefix.');
         return;
       }
-      const first = seen.get(value);
+      if ([...value].length > matchLength[rule.match_kind]) {
+        errors.set(rule.key, `Use ${matchLength[rule.match_kind]} characters or fewer.`);
+        return;
+      }
+      const identity = `${rule.match_kind}:${value}`;
+      const first = seen.get(identity);
       if (first !== undefined) errors.set(rule.key, `Same as rule ${first + 1}.`);
-      else seen.set(value, index);
+      else seen.set(identity, index);
     });
     return errors;
   }, [rules]);
+  const overlaps = useMemo(() => classificationOverlaps(rules.filter((rule) => !ruleErrors.has(rule.key))), [rules, ruleErrors]);
+  const needsConfirmation = overlaps.length > 0 || Boolean(serverErrors.acknowledge_overlaps);
 
   const stepHours = formatHours(step / 60);
   const maxHours = formatHours(settings.max_minutes_per_unit / 60);
@@ -90,11 +103,12 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
 
   const updateRule = (key: string, patch: Partial<ClassificationRule>) => {
     setRules((current) => current.map((rule) => (rule.key === key ? { ...rule, ...patch } : rule)));
+    setAcknowledgeOverlaps(false);
     setServerErrors({});
   };
 
   const addRule = () => {
-    const rule = withKey({ match_value: '', category: 'major' });
+    const rule = withKey({ match_kind: 'prefix', match_value: '', category: 'major' });
     setRules((current) => [...current, rule]);
     window.setTimeout(() => valueInputs.current.get(rule.key)?.focus(), 0);
   };
@@ -102,20 +116,22 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
   const removeRule = async (rule: DraftRule) => {
     if (rule.id !== undefined) {
       const label = normalizeCode(rule.match_value) || 'this rule';
+      const kind = rule.match_kind === 'exact' ? 'exact-code' : 'prefix';
       const confirmed = await confirm({
         title: 'Delete classification rule?',
-        message: `The prefix rule "${label}" stops applying once you save. Existing courses and curricula keep their categories.`,
+        message: `Save settings to remove the ${kind} rule for "${label}".`,
         confirmLabel: 'Delete rule',
         variant: 'danger',
       });
       if (!confirmed) return;
     }
     setRules((current) => current.filter((candidate) => candidate.key !== rule.key));
+    setAcknowledgeOverlaps(false);
     setServerErrors({});
   };
 
   const save = async () => {
-    if (blocked) return;
+    if (blocked || saving || (needsConfirmation && !acknowledgeOverlaps)) return;
     setSaving(true);
     setServerErrors({});
     setMessage(null);
@@ -124,7 +140,7 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
         expected_revision: settings.revision,
         lecture_minutes_per_unit: Math.round(lecture),
         laboratory_minutes_per_unit: Math.round(laboratory),
-        rules: rules.map(({ match_value, category }) => ({ match_value, category })),
+        rules: rules.map(({ match_kind, match_value, category }) => ({ match_kind, match_value, category })),
         acknowledge_overlaps: acknowledgeOverlaps,
       });
       onSaved(saved);
@@ -168,7 +184,7 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
             max={settings.max_minutes_per_unit / 60}
             step={step / 60}
             value={value}
-            disabled={readOnly}
+            disabled={readOnly || saving}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? `${id}-error` : undefined}
             onChange={(event) => setValue(event.target.value)}
@@ -196,16 +212,17 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
       isOpen
       onClose={onClose}
       title="Curriculum import settings"
-      description="Defaults for future imports in your department. Saving never changes existing curricula, courses, or schedules."
+      description="Classification defaults for new courses and credit-to-time conversion for curriculum imports."
       size="lg"
+      busy={saving}
       footer={(
         <>
           {!readOnly && blocked && <p className="mr-auto text-xs font-semibold text-red-700" role="status">Fix the highlighted fields to save.</p>}
-          <ModalButton onClick={onClose}>
+          <ModalButton onClick={onClose} disabled={saving}>
             {readOnly ? 'Close' : 'Cancel'}
           </ModalButton>
           {!readOnly && (
-            <ModalButton variant="primary" onClick={() => void save()} disabled={saving || blocked}>
+            <ModalButton variant="primary" onClick={() => void save()} disabled={saving || blocked || (needsConfirmation && !acknowledgeOverlaps)}>
               {saving ? 'Saving…' : 'Save settings'}
             </ModalButton>
           )}
@@ -234,46 +251,63 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
               <h3 id="rules-heading" className="text-[15px] font-semibold text-text">
                 Classification rules <span className="font-sans text-[13px] font-normal text-muted tabular-nums">{rules.length}</span>
               </h3>
-              <p className="mt-0.5 text-[13px] text-muted">Suggest Major or Minor from the start of the course code. The longest matching prefix wins.</p>
+              <p className="mt-0.5 text-[13px] text-muted">Use Prefix for a group of courses and Exact for a complete course code. Exact matches take priority, followed by the longest matching prefix.</p>
             </div>
             {!readOnly && (
-              <button type="button" onClick={addRule} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary bg-white px-3 text-[13px] font-bold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              <button type="button" onClick={addRule} disabled={saving} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary bg-white px-3 text-[13px] font-bold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
                 <Plus size={15} aria-hidden="true" /> Add rule
               </button>
             )}
           </div>
 
           <div className="mt-3 max-h-[19rem] overflow-auto rounded-xl border border-border bg-white">
-            <table className="w-full min-w-[22rem] text-[13px]">
+            <table className="w-full min-w-[24rem] text-[13px]">
               <thead className={`sticky top-0 z-10 ${TABLE_HEAD}`}>
                 <tr>
-                  <th scope="col" className="px-3 py-2">Prefix</th>
-                  <th scope="col" className="w-32 px-3 py-2">Classification</th>
+                  <th scope="col" className="w-28 px-3 py-2">Match type</th>
+                  <th scope="col" className="px-3 py-2">Code or prefix</th>
+                  <th scope="col" className="w-28 px-3 py-2">Classification</th>
                   <th scope="col" className="w-12 px-3 py-2"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
                 {rules.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="px-4 py-6 text-center text-[13px] text-muted">
-                      No rules yet. Every imported course will need its category chosen by hand.
+                    <td colSpan={4} className="px-4 py-6 text-center text-[13px] text-muted">
+                      No rules yet. Add a rule to classify matching courses automatically.
                     </td>
                   </tr>
                 )}
                 {rules.map((rule, index) => {
                   const error = ruleErrors.get(rule.key) ?? serverErrors[`rules.${index}.match_value`] ?? null;
+                  const matchTypeError = serverErrors[`rules.${index}.match_kind`];
+                  const codeLabel = rule.match_kind === 'exact' ? 'Course code' : 'Prefix';
                   return (
                     <tr key={rule.key} className="border-t border-gray-100 align-top">
                       <td className="px-3 py-2">
+                        <select
+                          aria-label={`Match type for rule ${index + 1}`}
+                          aria-invalid={matchTypeError ? true : undefined}
+                          value={rule.match_kind}
+                          disabled={readOnly || saving}
+                          onChange={(event) => updateRule(rule.key, { match_kind: event.target.value as ClassificationMatchKind, sample_matches: undefined })}
+                          className={`${control} w-full`}
+                        >
+                          <option value="prefix">Prefix</option>
+                          <option value="exact">Exact</option>
+                        </select>
+                        {matchTypeError && <p className="mt-1 text-xs font-semibold text-red-700">{matchTypeError}</p>}
+                      </td>
+                      <td className="px-3 py-2">
                         <input
                           ref={(element) => { if (element) valueInputs.current.set(rule.key, element); else valueInputs.current.delete(rule.key); }}
-                          aria-label={`Prefix for rule ${index + 1}`}
+                          aria-label={`${codeLabel} for rule ${index + 1}`}
                           aria-invalid={error ? true : undefined}
                           value={rule.match_value}
-                          disabled={readOnly}
-                          maxLength={64}
-                          placeholder="e.g. IT"
-                          onChange={(event) => updateRule(rule.key, { match_value: event.target.value })}
+                          disabled={readOnly || saving}
+                          maxLength={matchLength[rule.match_kind]}
+                          placeholder={rule.match_kind === 'exact' ? 'e.g. IT 101' : 'e.g. IT'}
+                          onChange={(event) => updateRule(rule.key, { match_value: event.target.value, sample_matches: undefined })}
                           className={`${control} w-full font-semibold uppercase placeholder:font-normal placeholder:normal-case ${error ? 'border-red-300 bg-red-50/60' : ''}`}
                         />
                         {error
@@ -281,14 +315,14 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
                           : rule.sample_matches && rule.sample_matches.length > 0 && <p className="mt-1 truncate text-xs text-muted">Matches {rule.sample_matches.join(', ')}</p>}
                       </td>
                       <td className="px-3 py-2">
-                        <select aria-label={`Classification for rule ${index + 1}`} value={rule.category} disabled={readOnly} onChange={(event) => updateRule(rule.key, { category: event.target.value as ClassificationRule['category'] })} className={`${control} w-full`}>
+                        <select aria-label={`Classification for rule ${index + 1}`} value={rule.category} disabled={readOnly || saving} onChange={(event) => updateRule(rule.key, { category: event.target.value as ClassificationRule['category'] })} className={`${control} w-full`}>
                           <option value="major">Major</option>
                           <option value="minor">Minor</option>
                         </select>
                       </td>
                       <td className="px-3 py-2 text-right">
                         {!readOnly && (
-                          <button type="button" onClick={() => void removeRule(rule)} aria-label={`Delete rule ${index + 1}${rule.match_value ? `, ${normalizeCode(rule.match_value)}` : ''}`} title="Delete rule" className={buttonClass({ variant: 'dangerTint', size: 'md', iconOnly: true })}>
+                          <button type="button" disabled={saving} onClick={() => void removeRule(rule)} aria-label={`Delete rule ${index + 1}${rule.match_value ? `, ${normalizeCode(rule.match_value)}` : ''}`} title="Delete rule" className={buttonClass({ variant: 'dangerTint', size: 'md', iconOnly: true })}>
                             <Trash2 size={15} aria-hidden="true" />
                           </button>
                         )}
@@ -300,17 +334,17 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
             </table>
           </div>
 
-          {settings.overlaps.length > 0 && (
+          {overlaps.length > 0 && (
             <div className="mt-3 rounded-lg border border-accent/40 bg-accent/[0.07] px-3 py-2 text-xs text-text">
-              <p className="font-bold">Saved exceptions</p>
+              <p className="font-bold">Overlapping prefixes</p>
               <ul className="mt-0.5 list-disc pl-4">
-                {settings.overlaps.map((overlap) => <li key={`${overlap.broader}-${overlap.specific}`}>{overlap.specific} is {overlap.specific_category}, overriding prefix {overlap.broader} ({overlap.broader_category})</li>)}
+                {overlaps.map((overlap) => <li key={JSON.stringify([overlap.broader, overlap.specific])}>{overlap.specific} is {overlap.specific_category}, overriding prefix {overlap.broader} ({overlap.broader_category})</li>)}
               </ul>
             </div>
           )}
-          {!readOnly && (serverErrors.acknowledge_overlaps || settings.overlaps.length > 0) && (
+          {!readOnly && needsConfirmation && (
             <label className="mt-3 flex items-start gap-2 text-xs text-text">
-              <input type="checkbox" checked={acknowledgeOverlaps} onChange={(event) => setAcknowledgeOverlaps(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
+              <input type="checkbox" checked={acknowledgeOverlaps} disabled={saving} onChange={(event) => setAcknowledgeOverlaps(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
               <span>{serverErrors.acknowledge_overlaps ?? 'I confirm the longer prefixes above intentionally override shorter ones.'}</span>
             </label>
           )}

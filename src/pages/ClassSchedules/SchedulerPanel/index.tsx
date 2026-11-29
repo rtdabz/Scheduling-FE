@@ -31,14 +31,12 @@ import { normalizeRole, reassignsRoomSchedulesFromFacilities } from "../../../li
 import { EDITABLE_STATUSES } from "../../../lib/scheduleStatuses";
 import { subjectForSchedule } from "./facultyEligibility";
 import { isLocalInstructorAssignment } from "./instructorAssignmentScope";
+import { INSTRUCTOR_ASSIGNABLE_STATUSES } from "./types";
 
-interface SchedulerPanelProps {
-  autoAssignOnOpen?: boolean;
-}
-
-export default function SchedulerPanel({ autoAssignOnOpen = false }: SchedulerPanelProps) {
+export default function SchedulerPanel() {
   const scheduler = useScheduler();
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const autoAssignOnOpen = searchParams.get("assign") === "instructors";
   const plottingActive = EDITABLE_STATUSES.includes(scheduler.currentStatus);
   const facultyAssignmentActive = ["approved", "faculty_assignment", "reassignment"].includes(scheduler.currentStatus);
   const reviewActive = !plottingActive && !facultyAssignmentActive;
@@ -74,13 +72,14 @@ export default function SchedulerPanel({ autoAssignOnOpen = false }: SchedulerPa
     announceJoyrideStart("workflow:autoassign-open");
     setIsAutoAssignOpen(true);
   };
-
-  const autoAssignReady = autoAssignOnOpen && scheduler.schedules.length > 0;
-  const [wasAutoAssignReady, setWasAutoAssignReady] = useState(false);
-  if (autoAssignReady !== wasAutoAssignReady) {
-    setWasAutoAssignReady(autoAssignReady);
-    if (autoAssignReady) setIsAutoAssignOpen(true);
-  }
+  const closeAutoAssign = () => {
+    setIsAutoAssignOpen(false);
+    if (autoAssignOnOpen) {
+      const params = new URLSearchParams(searchParams);
+      params.delete("assign");
+      setSearchParams(params, { replace: true });
+    }
+  };
 
   // A Secretary keeps scheduling rights only for programs with no assigned Program Head. The server's
   // writable-program list already excludes Program Head-owned programs, so a selected section outside it
@@ -143,13 +142,23 @@ export default function SchedulerPanel({ autoAssignOnOpen = false }: SchedulerPa
     const programsBySection = new Map(scheduler.sections.map((section) => [section.id, section.programId]));
     return scheduler.schedules.filter((schedule) => {
       if (schedule.instructorAssignmentVisible === false) return false;
-      const offeringProgramId = schedule.programId
-        ?? programsBySection.get(schedule.sectionId);
+      const offeringProgramId = programsBySection.get(schedule.sectionId) ?? schedule.programId;
       // A class the teaching department returned is this department's own again.
       const subject = subjectForSchedule(subjectsById.get(schedule.courseId), schedule);
       return isLocalInstructorAssignment(subject, { ...schedule, programId: offeringProgramId }, Number(assignDepartmentId), scheduler.userProgramId);
     });
   }, [assignDepartmentId, scheduler.schedules, scheduler.subjects, scheduler.sections, scheduler.userProgramId]);
+
+  const [autoAssignOpened, setAutoAssignOpened] = useState(false);
+  const autoAssignReady = autoAssignOnOpen && !scheduler.isLoading && scheduler.schedulingReady
+    && ownDepartmentSchedules.some((schedule) => INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status)
+      && !schedule.facultyAssignmentDone && scheduler.canManageScheduleFaculty(schedule));
+  if (!autoAssignOnOpen && autoAssignOpened) {
+    setAutoAssignOpened(false);
+  } else if (autoAssignReady && !autoAssignOpened) {
+    setAutoAssignOpened(true);
+    setIsAutoAssignOpen(true);
+  }
 
   useEffect(() => {
     if (!isGeneratorOpen) return;
@@ -169,6 +178,14 @@ export default function SchedulerPanel({ autoAssignOnOpen = false }: SchedulerPa
             This Department has no active Program yet. Add at least one Program under the Department, then return here to create sections and schedules.
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (!scheduler.isLoading && !scheduler.activeSemester) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-8 text-center text-sm text-amber-900" role="status">
+        Scheduling is available after an academic semester is activated.
       </div>
     );
   }
@@ -301,7 +318,7 @@ export default function SchedulerPanel({ autoAssignOnOpen = false }: SchedulerPa
       <FacultyModal {...scheduler} />
       <AutoAssignModal
         isOpen={isAutoAssignOpen}
-        onClose={() => setIsAutoAssignOpen(false)}
+        onClose={closeAutoAssign}
         schedules={ownDepartmentSchedules}
         subjects={scheduler.subjects}
         faculties={scheduler.faculties}

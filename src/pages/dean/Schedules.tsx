@@ -225,7 +225,7 @@ export default function DeanScheduleViewer() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [schedulesTruncated, setSchedulesTruncated] = useState(cachedDeanSchedulesData?.schedulesTruncated ?? false);
   const [reloadKey, setReloadKey] = useState(0);
-  const liveRevision = useLiveRevision(['schedules', 'sections', 'approvals', 'departments']);
+  const liveRevision = useLiveRevision(['schedules', 'sections', 'approvals', 'departments', 'settings'], true);
   const [selectedScheduleRecord, setSelectedSchedule] = useState<Schedule | null>(null);
   const [serverConflicts, setServerConflicts] = useState<ScheduleConflict[]>([]);
 

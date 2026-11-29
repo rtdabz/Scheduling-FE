@@ -23,7 +23,7 @@ import SearchInput from '../../components/ui/SearchInput';
 import Skeleton from '../../components/ui/Skeleton';
 import TableActionButton from '../../components/ui/TableActionButton';
 import { useToast } from '../../context/ToastContext';
-import { useLiveRefresh } from '../../hooks/useLiveRefresh';
+import { useLiveRefresh, useLiveRevision } from '../../hooks/useLiveRefresh';
 import api from '../../lib/api';
 import { getCachedData, hasCachedData, setCachedData } from '../../lib/dataCache';
 import { publishLiveTopics } from '../../lib/liveUpdates';
@@ -122,7 +122,8 @@ export default function RoomRequests() {
     : officeManagesNoProgram(access.user) ? 'Every program is managed by its Program Head. Only the Program Heads can send room requests.' : null;
   const canRequest = hasStoredCapability('room.request');
   const departmentId = getStoredUserDepartmentId();
-  const mountedRef = useRef(true);
+  const loadSequence = useRef(0);
+  const semesterRevision = useLiveRevision(['settings']);
 
   const cacheKey = `page:rooms:room-requests:${departmentId ?? 'all'}`;
   const [cached] = useState(() => {
@@ -133,7 +134,10 @@ export default function RoomRequests() {
   const [departments, setDepartments] = useState<DepartmentRecord[]>(cached?.departments ?? []);
   const [rooms, setRooms] = useState<RoomRecord[]>((cached?.rooms ?? []).filter(isLectureRoom));
   const [requests, setRequests] = useState<RoomRequest[]>(cached?.requests ?? []);
-  const [semester, setSemester] = useState<RoomRequestSemester | null>(cached?.semester ?? null);
+  const [loadedSemester, setLoadedSemester] = useState<RoomRequestSemester | null>(cached?.semester ?? null);
+  const [confirmedSemesterRevision, setConfirmedSemesterRevision] = useState<number | null>(null);
+  const semesterConfirmed = confirmedSemesterRevision === semesterRevision;
+  const semester = semesterConfirmed ? loadedSemester : null;
   const [timeGrid, setTimeGrid] = useState<InitialDataResponse['time_grid']>(cached?.timeGrid);
   const [requestsStatus, setRequestsStatus] = useState<RequestsLoadStatus>(cached ? 'ready' : 'loading');
   const [requestsError, setRequestsError] = useState<string | null>(null);
@@ -148,10 +152,12 @@ export default function RoomRequests() {
   const [showRequests, setShowRequests] = useState(false);
   const [previewRequest, setPreviewRequest] = useState<RoomRequest | null>(null);
 
-  const semesterRef = useRef(semester);
-  useEffect(() => { semesterRef.current = semester; }, [semester]);
+  const semesterRef = useRef(loadedSemester);
+  useEffect(() => { semesterRef.current = loadedSemester; }, [loadedSemester]);
 
   const loadData = useCallback(async (silent = false) => {
+    const loadId = ++loadSequence.current;
+    const isCurrent = () => loadId === loadSequence.current;
     if (!silent && !hasCachedData(cacheKey)) setIsLoading(true);
     let workspace: Omit<RoomRequestsPageData, 'requests'>;
     try {
@@ -170,53 +176,50 @@ export default function RoomRequests() {
         semester: activeSemester,
       };
     } catch (error) {
+      if (!isCurrent()) return;
       toast.error('Room Requests Unavailable', apiErrorMessage(error, 'The department and room workspace could not be loaded.'));
-      if (mountedRef.current) {
-        setIsLoading(false);
-        setRequestsError(apiErrorMessage(error, 'Room requests could not be loaded.'));
-        setRequestsStatus((current) => (current === 'ready' || current === 'stale' ? 'stale' : 'error'));
-      }
+      setIsLoading(false);
+      setRequestsError(apiErrorMessage(error, 'Room requests could not be loaded.'));
+      setRequestsStatus((current) => (current === 'ready' || current === 'stale' ? 'stale' : 'error'));
       return;
     }
 
+    if (!isCurrent()) return;
     const semesterChanged = (semesterRef.current?.id ?? null) !== (workspace.semester?.id ?? null);
-    if (mountedRef.current) {
-      setDepartments(workspace.departments);
-      setRooms(workspace.rooms);
-      setTimeGrid(workspace.timeGrid);
-      setSemester(workspace.semester);
-      // Never show one term's requests under another term's label.
-      if (semesterChanged) {
-        setRequests([]);
-        setRequestsStatus('loading');
-      }
+    setDepartments(workspace.departments);
+    setRooms(workspace.rooms);
+    setTimeGrid(workspace.timeGrid);
+    setLoadedSemester(workspace.semester);
+    setConfirmedSemesterRevision(semesterRevision);
+    // Never show one term's requests under another term's label.
+    if (semesterChanged) {
+      setRequests([]);
+      setRequestsStatus('loading');
     }
 
     try {
       // The list is bound to the same semester used for occupancy and submission.
       const requestData = await fetchRoomRequests(workspace.semester ? { semester_id: workspace.semester.id } : undefined);
-      if (mountedRef.current) {
-        setRequests(requestData);
-        setRequestsStatus('ready');
-        setRequestsError(null);
-      }
+      if (!isCurrent()) return;
+      setRequests(requestData);
+      setRequestsStatus('ready');
+      setRequestsError(null);
       setCachedData<RoomRequestsPageData>(cacheKey, { ...workspace, requests: requestData });
     } catch (error) {
-      if (mountedRef.current) {
+      if (isCurrent()) {
         setRequestsError(apiErrorMessage(error, 'Room requests could not be loaded.'));
         setRequestsStatus((current) => (!semesterChanged && (current === 'ready' || current === 'stale') ? 'stale' : 'error'));
       }
     } finally {
-      if (mountedRef.current) setIsLoading(false);
+      if (isCurrent()) setIsLoading(false);
     }
-  }, [cacheKey, toast]);
+  }, [cacheKey, semesterRevision, toast]);
 
   useEffect(() => {
-    mountedRef.current = true;
     const task = window.setTimeout(() => { void loadData(); }, 0);
     return () => {
       window.clearTimeout(task);
-      mountedRef.current = false;
+      loadSequence.current += 1;
     };
   }, [loadData]);
 
@@ -225,7 +228,9 @@ export default function RoomRequests() {
   const [roomScheduleVersion, setRoomScheduleVersion] = useState(0);
   const selectedRoomId = selectedRoom?.id ?? null;
   const semesterId = semester?.id ?? null;
-  const roomScheduleKey = selectedRoomId === null ? null : `${semesterId ?? 'active'}:${selectedRoomId}`;
+  const roomScheduleKey = selectedRoomId === null || semesterId === null
+    ? null
+    : `${semesterId}:${selectedRoomId}:${semesterRevision}`;
 
   useEffect(() => {
     if (selectedRoomId === null || roomScheduleKey === null) return;
@@ -242,7 +247,8 @@ export default function RoomRequests() {
     return () => { active = false; };
   }, [selectedRoomId, semesterId, roomScheduleKey, roomScheduleVersion]);
 
-  useLiveRefresh(['rooms', 'schedules', 'settings', 'users', 'departments'], () => {
+  useLiveRefresh(['rooms', 'schedules', 'approvals', 'users', 'departments'], (topics) => {
+    if (topics.includes('settings')) return;
     void loadData(true);
     setRoomScheduleVersion((version) => version + 1);
   });
@@ -633,6 +639,11 @@ export default function RoomRequests() {
     const borrowingClosedMessage = loadedBorrowing?.open === false
       ? loadedBorrowing.message ?? 'This room is not yet available for borrowing.'
       : null;
+    const roomAvailabilityConfirmed = roomSchedules?.key === roomScheduleKey && roomSchedulesError?.key !== roomScheduleKey;
+    const requestBlocker = requestRestriction ?? borrowingClosedMessage ?? (
+      semesterConfirmed && semester === null ? 'Activate an academic semester to request a room.'
+        : roomAvailabilityConfirmed ? null : 'Room availability must be confirmed before requesting.'
+    );
     const canRequestSelected = canRequest && isLendable(selectedRoom, departmentId);
     const backButton = (
       <button
@@ -649,11 +660,11 @@ export default function RoomRequests() {
       <button
         type="button"
         onClick={() => setRequestRoom(selectedRoom)}
-        disabled={requestRestriction !== null || borrowingClosedMessage !== null}
-        title={requestRestriction ?? borrowingClosedMessage ?? undefined}
+        disabled={requestBlocker !== null}
+        title={requestBlocker ?? undefined}
         className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#5A1220] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#4e0a10] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5A1220]/30 focus-visible:ring-offset-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-[#5A1220] sm:w-auto"
       >
-        {borrowingClosedMessage !== null ? <Lock size={15} /> : <Send size={15} />}
+        {requestBlocker !== null ? <Lock size={15} /> : <Send size={15} />}
         Request Room
       </button>
     ) : null;
@@ -690,15 +701,16 @@ export default function RoomRequests() {
               key={linkedHighlight?.seq ?? 0}
               room={{ ...selectedRoom, building: selectedRoom.building ?? '' }}
               schedules={roomSchedules?.key === roomScheduleKey ? roomSchedules.schedules : []}
-              isLoading={roomSchedules?.key !== roomScheduleKey}
+              isLoading={roomScheduleKey !== null && roomSchedules?.key !== roomScheduleKey}
               initialViewMode="grid"
               highlightSlots={linkedHighlight?.roomId === selectedRoom.id ? linkedHighlight.slots : undefined}
               semesterId={semesterId}
               listMode="availability"
               leading={backButton}
               actions={requestButton}
-              borrowingClosedMessage={canRequestSelected ? borrowingClosedMessage : null}
-              onRequestSlot={canRequestSelected && requestRestriction === null && borrowingClosedMessage === null
+              borrowingClosedMessage={canRequestSelected && semesterConfirmed
+                ? borrowingClosedMessage ?? (semester === null ? requestBlocker : null) : null}
+              onRequestSlot={canRequestSelected && requestBlocker === null
                 ? (choice) => { setRequestChoice(choice); setRequestRoom(selectedRoom); }
                 : undefined}
             />

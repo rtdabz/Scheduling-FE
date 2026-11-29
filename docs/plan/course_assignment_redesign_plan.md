@@ -106,7 +106,7 @@ Keep the existing summary modal as a secondary review surface. Preserve grouping
 - Assigned courses continue through the existing confirmed removal flow before becoming selectable again. Preserve the existing server rules and distinguish removal of a teaching assignment from removal of an instructor.
 - Counts and selected units describe unique course IDs, not instructors, sections, meeting blocks, or duplicated curriculum placements.
 
-Documentation correction required during implementation: [business_rules.md](business_rules.md) still says majors cannot be delegated. That conflicts with current policy and regression tests. Update that paragraph to describe the verified cross-department and sibling-program rules; do not change backend policy to match the stale paragraph.
+The [Business Rules](business_rules.md#course-teaching-assignment) describe the verified major handoff policy. Both categories have `delegable: true`. The picker uses `is_major` and the selected teaching college to require a program when the target is the major's own college.
 
 ## Reuse and implementation scope
 

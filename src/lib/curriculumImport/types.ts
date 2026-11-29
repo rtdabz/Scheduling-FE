@@ -5,6 +5,7 @@ export type ImportFormat = 'pdf' | 'csv' | 'xlsx' | 'docx';
 export type PlacementTerm = 1 | 2 | 3;
 
 export type CourseCategory = 'major' | 'minor';
+export type ClassificationMatchKind = 'prefix' | 'exact';
 
 export type ExtractionFlag =
   | 'ambiguous_units'
@@ -191,7 +192,7 @@ export interface ResolvedRow {
   lab_units: number;
   total_credits: number;
   category: CourseCategory | null;
-  rule: { id: number | null; match_kind: 'exact' | 'prefix'; match_value: string; category: CourseCategory } | null;
+  rule: { id: number | null; match_kind: ClassificationMatchKind; match_value: string; category: CourseCategory } | null;
   catalog: { action: 'create' | 'reuse' | 'blocked'; course_id: number | null; course: Record<string, unknown> | null };
   /** The rates the check used: the row's own when set in Configure (`custom`), otherwise the department's. */
   lecture_minutes_per_unit?: number;
@@ -258,9 +259,9 @@ export interface ImportResult {
   replayed: boolean;
 }
 
-/** Every rule is an enabled prefix match; the longest matching prefix wins. */
 export interface ClassificationRule {
   id?: number;
+  match_kind: ClassificationMatchKind;
   match_value: string;
   category: CourseCategory;
   sample_matches?: string[];

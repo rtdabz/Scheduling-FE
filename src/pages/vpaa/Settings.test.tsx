@@ -93,6 +93,8 @@ beforeEach(() => {
   history = [];
   mocks.apiGet.mockImplementation((url: string) => {
     if (url === '/semesters') return Promise.resolve({ data: semesters.map(semester => ({ ...semester })) });
+    if (/^\/semesters\/\d+\/activation-preview$/.test(url)) return Promise.resolve({ data: { sections: 2, meetings: 9, staffed_meetings: 3, course_delegations: 1 } });
+    if (url === '/semesters/active') return Promise.resolve({ data: semesters.find(semester => semester.is_active) });
     if (url === '/semesters/activation-history') return Promise.resolve({ data: history, headers: { 'x-timezone': 'Asia/Manila' } });
     if (url === '/timeslots') return Promise.resolve({ data: { settings: savedHours } });
     if (url === '/institution-settings') return Promise.resolve({ data: savedSignatory });
@@ -280,6 +282,7 @@ describe('VPAA academic semester transitions', () => {
     expect(confirmation.message).toContain('2026-2027');
     expect(confirmation.message).toContain('2nd Semester');
     expect(confirmation.message).toContain('2027-2028');
+    expect(confirmation.message).toContain('2 sections, 9 meetings (3 with instructors), and 1 course delegation');
     expect(mocks.apiPatch).not.toHaveBeenCalled();
   });
 
@@ -292,7 +295,7 @@ describe('VPAA academic semester transitions', () => {
     fireEvent.click(activate);
     expect(activate).toHaveProperty('disabled', true);
     fireEvent.click(activate);
-    expect(mocks.confirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
     expect(mocks.apiPatch).not.toHaveBeenCalled();
     resolveConfirmation(true);
 
@@ -314,6 +317,21 @@ describe('VPAA academic semester transitions', () => {
     expect(semesterCard('1st Semester').queryByRole('button', { name: 'Set as Active' })).toBeNull();
     expect(semesterCard('2nd Semester').getByRole('button', { name: 'Set as Active' })).toHaveProperty('disabled', false);
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('reads back the committed activation after losing the response without retrying the write', async () => {
+    mocks.apiPatch.mockImplementationOnce(async () => {
+      semesters[0].is_active = false;
+      semesters[1].is_active = true;
+      throw new Error('Connection lost');
+    });
+    renderSettings();
+    await screen.findByLabelText('2nd Semester academic year');
+    fireEvent.click(semesterCard('2nd Semester').getByRole('button', { name: 'Set as Active' }));
+
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('Semester activated', expect.stringContaining('2nd Semester')));
+    expect(mocks.apiGet).toHaveBeenCalledWith('/semesters/active');
+    expect(mocks.apiPatch).toHaveBeenCalledTimes(1);
   });
 
   it('locks recorded academic years and requires saving a valid year before activation', async () => {

@@ -98,6 +98,9 @@ export default function ArchivePanel({ module, onRestored }: ArchivePanelProps) 
   const handleRestored = useCallback((result: RestoreResult) => {
     // Restores touch other screens' data; the archive list itself is re-read from the server.
     invalidateCacheGroups('archive', 'users', 'departments', 'rooms', 'faculty', 'courses', 'settings', 'dashboards');
+    if (result.restored.some((record) => record.type === 'faculties')) {
+      invalidateCacheGroups('assignments', 'schedules');
+    }
     void refresh();
     onRestored?.();
     if (result.already_restored) toast.info('Already restored', result.message);

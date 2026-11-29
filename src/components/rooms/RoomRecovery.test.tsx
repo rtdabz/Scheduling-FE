@@ -3,6 +3,7 @@ import { useState, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
 import TopBar from '../../pages/ClassSchedules/SchedulerPanel/TopBar';
+import WorkflowGuideButton from '../help/WorkflowGuideButton';
 import RoomReassignmentPanel from './RoomReassignmentPanel';
 import RoomRecoveryAlerts from './RoomRecoveryAlerts';
 import api from '../../lib/api';
@@ -498,7 +499,7 @@ describe('Room recovery workflow', () => {
     expect(screen.queryByText('Search limit reached. Try fewer classes.')).toBeNull();
   });
 
-  it('shows class names and linked meeting times instead of database IDs in unresolved results', async () => {
+  it('shows compact summary in workspace and linked meeting times instead of database IDs inside Unsuccessful Room Transfers modal', async () => {
     const reason = 'An affected meeting requires the existing revision workflow before reassignment.';
     vi.mocked(api.post).mockResolvedValue({ data: { ...plan, groups: [],
       meetings: [
@@ -509,14 +510,25 @@ describe('Room recovery workflow', () => {
     } });
     panel();
     fireEvent.click(await screen.findByText('Find suitable rooms'));
-    expect(await screen.findByText('Could not transfer: SCI101 · A')).toBeTruthy();
-    expect(screen.getByText('Monday 8:00 AM–9:00 AM · Lab 1')).toBeTruthy();
-    expect(screen.getByText('Wednesday 5:30 PM–7:30 PM · Online')).toBeTruthy();
-    expect(screen.getByText(reason)).toBeTruthy();
-    expect(screen.getByText('No transfers ready. See the reasons below.')).toBeTruthy();
-    expect(screen.queryByText(/15434/)).toBeNull();
-    expect(screen.queryByText('No verified suitable room was found.')).toBeNull();
+
+    const review = screen.getByRole('region', { name: 'Review proposed room schedule reassignments' });
+    const summaryCard = await screen.findByLabelText('Unsuccessful room transfers');
+    expect(within(summaryCard).getByText('Transfer Summary')).toBeTruthy();
+    expect(within(summaryCard).getByText('No transfers ready')).toBeTruthy();
+    expect(within(summaryCard).queryByRole('button', { name: 'View Transfer Details' })).toBeNull();
+    expect(screen.queryByText(reason)).toBeNull();
     expect(screen.queryByText('Submit for approval')).toBeNull();
+
+    fireEvent.click(within(review).getByRole('button', { name: 'View Transfer Details' }));
+    const detailsDialog = await screen.findByRole('dialog', { name: 'Unsuccessful Room Transfers' });
+    expect(within(detailsDialog).getByText('SCI101')).toBeTruthy();
+    expect(within(detailsDialog).getByText('A')).toBeTruthy();
+    expect(within(detailsDialog).getAllByText('Monday 8:00 AM–9:00 AM').length).toBeGreaterThanOrEqual(2);
+    expect(within(detailsDialog).getByText('Wednesday 5:30 PM–7:30 PM')).toBeTruthy();
+    expect(within(detailsDialog).getAllByText('Lab 1').length).toBeGreaterThanOrEqual(2);
+    expect(within(detailsDialog).getByText('Online')).toBeTruthy();
+    expect(within(detailsDialog).getByText(reason)).toBeTruthy();
+    expect(within(detailsDialog).queryByText(/15434/)).toBeNull();
   });
 
   it('allows optional day/time changes during faculty assignment and labels unchanged online partners', async () => {
@@ -565,5 +577,315 @@ describe('Room recovery workflow', () => {
     fireEvent.click(screen.getByText('Retry'));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(await screen.findByText('Review affected schedules')).toBeTruthy();
+  });
+
+  it('supports bulk select all and clear actions in the schedule toolbar', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        ...data,
+        cases: [],
+        schedules: [
+          data.schedules[0],
+          { ...data.schedules[0], id: 12, course: 'ENG201', section: 'B', room: 'Room 101', day: 'Tuesday', meeting_type: 'lecture', required_room_type: 'lecture', attention_reason: 'Room unavailable' },
+          { ...data.schedules[0], id: 13, course: 'MATH105', section: 'C', room: 'Room 102', day: 'Wednesday', pending_transfer_id: 'plan-pending', pending_transfer_status: 'pending_dean' },
+        ],
+      },
+    });
+    panel();
+    expect(await screen.findByText('SCI101')).toBeTruthy();
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByText('0 selected')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Find suitable rooms' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: /Select SCI101/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: /Select ENG201/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: /Select MATH105/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('shows compact summary stats and supports filtering and expanding individual records in Unsuccessful Room Transfers', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        ...data,
+        cases: [],
+        schedules: [
+          data.schedules[0],
+          { ...data.schedules[0], id: 12, course: 'ENG201', section: 'B', room: 'Room 201', day: 'Tuesday', start_time: '10:00', end_time: '11:00', meeting_type: 'lecture', required_room_type: 'lecture' },
+          { ...data.schedules[0], id: 13, course: 'CS301', section: 'C', room: 'Lab 1', day: 'Wednesday', start_time: '13:00', end_time: '14:00' },
+          { ...data.schedules[0], id: 14, course: 'BIO101', section: 'D', room: 'Lab 1', day: 'Thursday', start_time: '14:00', end_time: '15:00' },
+        ],
+      },
+    });
+    vi.mocked(api.post).mockResolvedValue({
+      data: {
+        ...plan,
+        groups: [],
+        meetings: [
+          { ...data.schedules[0], mode: 'on-site' },
+          { id: 12, course: 'ENG201', section: 'B', room: 'Room 201', day: 'Tuesday', start_time: '10:00', end_time: '11:00', mode: 'on-site' },
+          { id: 13, course: 'CS301', section: 'C', room: 'Lab 1', day: 'Wednesday', start_time: '13:00', end_time: '14:00', mode: 'on-site' },
+          { id: 14, course: 'BIO101', section: 'D', room: 'Lab 1', day: 'Thursday', start_time: '14:00', end_time: '15:00', mode: 'on-site' },
+        ],
+        unresolved: [
+          { schedule_ids: [11], reason: 'No open laboratory room during this period.', reason_code: 'no_eligible_rooms' },
+          { schedule_ids: [12], reason: 'Instructor has a conflicting class.', reason_code: 'faculty_conflict' },
+          { schedule_ids: [13], reason: 'Available rooms do not match laboratory requirement.', reason_code: 'room_type_match' },
+          { schedule_ids: [14], reason: 'Room capacity is insufficient for section size.', reason_code: 'capacity_limit' },
+        ],
+      },
+    });
+
+    panel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Find suitable rooms' }));
+
+    const review = screen.getByRole('region', { name: 'Review proposed room schedule reassignments' });
+    const suggestionsRegion = screen.getByRole('region', { name: 'Room suggestions' });
+    const summaryCard = await screen.findByLabelText('Unsuccessful room transfers');
+    expect(within(summaryCard).getByText('4')).toBeTruthy();
+    expect(within(summaryCard).getByText('1')).toBeTruthy();
+    expect(within(summaryCard).getByText('3')).toBeTruthy();
+    expect(within(summaryCard).getByText('0')).toBeTruthy();
+    expect(within(suggestionsRegion).queryByRole('button', { name: 'View Transfer Details' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Expand all' })).toBeNull();
+
+    // Persistent header holds ready/failed counters and View Transfer Details outside scrollable results.
+    expect(within(review).getByText('0 ready')).toBeTruthy();
+    expect(within(review).getByText('4 failed')).toBeTruthy();
+    const detailsButton = within(review).getByRole('button', { name: 'View Transfer Details' });
+    fireEvent.click(detailsButton);
+
+    const detailsDialog = await screen.findByRole('dialog', { name: 'Unsuccessful Room Transfers' });
+    expect(within(detailsDialog).getByText('Room availability')).toBeTruthy();
+    expect(within(detailsDialog).getByText('Instructor conflict')).toBeTruthy();
+    expect(within(detailsDialog).getByText('Room type')).toBeTruthy();
+    expect(within(detailsDialog).getByText('Capacity')).toBeTruthy();
+
+    // Multiple records start collapsed until expanded.
+    expect(within(detailsDialog).queryByText('No open laboratory room during this period.')).toBeNull();
+
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Expand All' }));
+    expect(within(detailsDialog).getByText('No open laboratory room during this period.')).toBeTruthy();
+    expect(within(detailsDialog).getByText('Instructor has a conflicting class.')).toBeTruthy();
+
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Collapse All' }));
+    expect(within(detailsDialog).queryByText('No open laboratory room during this period.')).toBeNull();
+
+    // Functional filtering with dynamic counts.
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: /Room Availability\s*1/ }));
+    expect(within(detailsDialog).getByText('SCI101')).toBeTruthy();
+    expect(within(detailsDialog).queryByText('ENG201')).toBeNull();
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Expand All' }));
+    expect(within(detailsDialog).getByText('No open laboratory room during this period.')).toBeTruthy();
+
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: /Scheduling Restrictions\s*3/ }));
+    expect(within(detailsDialog).queryByText('SCI101')).toBeNull();
+    expect(within(detailsDialog).getByText('ENG201')).toBeTruthy();
+    expect(within(detailsDialog).getByText('CS301')).toBeTruthy();
+    expect(within(detailsDialog).getByText('BIO101')).toBeTruthy();
+
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Unsuccessful Room Transfers' })).toBeNull());
+  });
+
+  it('displays room capacity when provided and highlights Sunday policy notices on day/time changes', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        ...data,
+        rooms: [
+          { id: 1, room_code: 'Lab 1', room_type: 'laboratory', status: 'not available' },
+          { id: 2, room_code: 'Lab 2', room_type: 'laboratory', status: 'available', capacity: 40 },
+        ],
+      },
+    });
+    vi.mocked(api.post).mockResolvedValue({
+      data: {
+        ...plan,
+        groups: [{
+          key: 'single-11',
+          workflow: 'approval',
+          before: [row],
+          after: [{ ...row, room_id: 2, day: 'Sunday', start_time: '09:00', end_time: '10:00' }],
+        }],
+      },
+    });
+    panel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Find suitable rooms' }));
+    expect(await screen.findByText('Laboratory · Capacity: 40')).toBeTruthy();
+    expect(screen.getByText('Day or time adjusted')).toBeTruthy();
+    expect(screen.getByText(/Moves to Sunday\. If Sunday classes are off for your department/)).toBeTruthy();
+  });
+
+  it('separates unrelated schedules into individual records in Unsuccessful Room Transfers and preserves parent modal state', async () => {
+    const sharedReason = 'No suitable replacement was verified within the search limit. Check room type, access, instructor availability and existing bookings.';
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        ...data,
+        cases: [],
+        schedules: [
+          data.schedules[0],
+          { ...data.schedules[0], id: 12, course: 'IT 115', section: 'BSIT 2F', room: 'Room TBA', day: 'Tuesday', start_time: '10:00', end_time: '11:00' },
+          { ...data.schedules[0], id: 13, course: 'IT 116', section: 'BSIT 2F', room: 'Room TBA', day: 'Wednesday', start_time: '13:00', end_time: '14:00' },
+        ],
+      },
+    });
+    vi.mocked(api.post).mockResolvedValue({
+      data: {
+        ...plan,
+        search_limit_reached: true,
+        meetings: [
+          { ...data.schedules[0], mode: 'on-site' },
+          { id: 12, course: 'IT 115', section: 'BSIT 2F', room: 'Room TBA', day: 'Tuesday', start_time: '10:00', end_time: '11:00', mode: 'on-site' },
+          { id: 13, course: 'IT 116', section: 'BSIT 2F', room: 'Room TBA', day: 'Wednesday', start_time: '13:00', end_time: '14:00', mode: 'on-site' },
+        ],
+        unresolved: [
+          { schedule_ids: [11, 12], reason: sharedReason, reason_code: 'search_limit_reached' },
+        ],
+      },
+    });
+
+    panel();
+    const allowTimeCheckbox = (await screen.findByLabelText(/Allow day and time changes/i)) as HTMLInputElement;
+    fireEvent.click(allowTimeCheckbox);
+    expect(allowTimeCheckbox.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Find suitable rooms' }));
+
+    const review = screen.getByRole('region', { name: 'Review proposed room schedule reassignments' });
+    const suggestionsRegion = screen.getByRole('region', { name: 'Room suggestions' });
+    const summaryCard = await screen.findByLabelText('Unsuccessful room transfers');
+    expect(within(summaryCard).getAllByText('2')).toHaveLength(2);
+    expect(within(summaryCard).getByText('0')).toBeTruthy();
+    expect(within(summaryCard).getByText('1')).toBeTruthy();
+    expect(within(summaryCard).getByText('Search limit reached')).toBeTruthy();
+    expect(screen.getByText('Submit for approval')).toBeTruthy();
+
+    // Verify scrolling results keeps View Transfer Details and search controls persistent outside scroll container.
+    fireEvent.scroll(suggestionsRegion, { target: { scrollTop: 320 } });
+    expect(within(suggestionsRegion).getByText('Available room suggestions')).toBeTruthy();
+    expect(within(suggestionsRegion).queryByRole('button', { name: 'View Transfer Details' })).toBeNull();
+    expect(within(suggestionsRegion).queryByRole('button', { name: 'Find suitable rooms' })).toBeNull();
+    expect(within(review).getByText('1 ready')).toBeTruthy();
+    expect(within(review).getByText('2 failed')).toBeTruthy();
+    expect(within(review).getByRole('button', { name: 'Find suitable rooms' })).toBeTruthy();
+
+    fireEvent.click(within(review).getByRole('button', { name: 'View Transfer Details' }));
+    const detailsDialog = await screen.findByRole('dialog', { name: 'Unsuccessful Room Transfers' });
+    expect(within(detailsDialog).getByText('IT 115')).toBeTruthy();
+    expect(within(detailsDialog).getByText('SCI101')).toBeTruthy();
+    expect(within(detailsDialog).getByText('BSIT 2F')).toBeTruthy();
+    expect(within(detailsDialog).getByText('Tuesday 10:00 AM–11:00 AM')).toBeTruthy();
+    expect(within(detailsDialog).getByText('Room TBA')).toBeTruthy();
+    expect(within(detailsDialog).queryByText(/Could not transfer 2 classes/)).toBeNull();
+
+    // Expanding shows the actual failure explanation on individual cards.
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Expand All' }));
+    expect(within(detailsDialog).getAllByText(sharedReason)).toHaveLength(2);
+
+    // Closing secondary modal with Escape preserves parent selection, allowTime toggle, and ready proposals.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Unsuccessful Room Transfers' })).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Reassign Room Schedule' })).toBeTruthy();
+    expect((screen.getByLabelText(/Allow day and time changes/i) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('Submit for approval')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: /Select IT 116/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('hides the page WorkflowGuideButton while the Reassign Room Schedule modal is open', async () => {
+    const rect = new DOMRect(0, 0, 120, 32);
+    const rectsSpy = vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([rect] as unknown as DOMRectList);
+    try {
+      render(
+        <MemoryRouter initialEntries={['/?recovery=2&recovery_semester=1']}>
+          <WorkflowGuideButton guideId="rooms" />
+          <RoomReassignmentPanel />
+        </MemoryRouter>,
+      );
+      await screen.findByRole('dialog', { name: 'Reassign Room Schedule' });
+      expect(await screen.findByText('SCI101')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('button', { name: "Open this workflow's help guide" })).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Close modal' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reassign Room Schedule' })).toBeNull());
+      expect(await screen.findByRole('button', { name: "Open this workflow's help guide" })).toBeTruthy();
+    } finally {
+      rectsSpy.mockRestore();
+    }
+  });
+
+  it('displays a structured workspace skeleton while loading and recovers cleanly on error retry', async () => {
+    let resolveLoad!: (value: { data: typeof data }) => void;
+    let rejectLoad!: (reason?: unknown) => void;
+    vi.mocked(api.get).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      resolveLoad = resolve;
+      rejectLoad = reject;
+    }));
+
+    panel();
+    const dialog = screen.getByRole('dialog', { name: 'Reassign Room Schedule' });
+    expect(within(dialog).getByText('Loading semester…')).toBeTruthy();
+    expect(within(dialog).getByRole('status').textContent).toContain('Preparing room reassignment workspace…');
+    expect(dialog.querySelectorAll('.skeleton-shimmer').length).toBeGreaterThan(10);
+    expect(within(dialog).getByRole('button', { name: 'Close modal' })).toBeTruthy();
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    rejectLoad({ response: { data: { message: 'Temporary network error.' } } });
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('Temporary network error.');
+    expect(within(dialog).queryByText('Preparing room reassignment workspace…')).toBeNull();
+
+    vi.mocked(api.get).mockImplementationOnce(() => new Promise(resolve => { resolveLoad = resolve; }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }));
+    expect(await within(dialog).findByText('Preparing room reassignment workspace…')).toBeTruthy();
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    resolveLoad({ data });
+    expect(await within(dialog).findByText('SCI101')).toBeTruthy();
+    expect(within(dialog).queryByText('Preparing room reassignment workspace…')).toBeNull();
+  });
+
+  it('keeps WorkflowGuideButton hidden while Unsuccessful Room Transfers is open and returns focus on close', async () => {
+    const rect = new DOMRect(0, 0, 120, 32);
+    const rectsSpy = vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([rect] as unknown as DOMRectList);
+    vi.mocked(api.post).mockResolvedValue({
+      data: {
+        ...plan,
+        groups: [],
+        meetings: [{ ...data.schedules[0], mode: 'on-site' }],
+        unresolved: [{ schedule_ids: [11], reason: 'Instructor has a conflicting class.', reason_code: 'faculty_conflict' }],
+      },
+    });
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/?recovery=2&recovery_semester=1']}>
+          <WorkflowGuideButton guideId="rooms" />
+          <RoomReassignmentPanel />
+        </MemoryRouter>,
+      );
+
+      await screen.findByText('SCI101');
+      fireEvent.click(screen.getByRole('button', { name: 'Find suitable rooms' }));
+      const viewButton = await screen.findByRole('button', { name: 'View Transfer Details' });
+      viewButton.focus();
+      fireEvent.click(viewButton);
+
+      const detailsDialog = await screen.findByRole('dialog', { name: 'Unsuccessful Room Transfers' });
+      expect(screen.queryByRole('button', { name: "Open this workflow's help guide" })).toBeNull();
+
+      // Clicking Empty bucket filter shows clean empty state with reset action.
+      fireEvent.click(within(detailsDialog).getByRole('button', { name: /Room Availability\s*0/ }));
+      expect(within(detailsDialog).getByText('No transfers in this category')).toBeTruthy();
+      fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Show all (1)' }));
+      expect(within(detailsDialog).getByText('SCI101')).toBeTruthy();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Unsuccessful Room Transfers' })).toBeNull());
+      expect(document.activeElement).toBe(viewButton);
+      expect(screen.getByRole('dialog', { name: 'Reassign Room Schedule' })).toBeTruthy();
+    } finally {
+      rectsSpy.mockRestore();
+    }
   });
 });

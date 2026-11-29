@@ -20,11 +20,11 @@ beforeEach(() => {
   clearDataCache(); localStorage.clear(); sessionStorage.clear(); vi.clearAllMocks();
   sessionStorage.setItem('user', JSON.stringify({ id: 1, role: 'secretary', department_id: 1 }));
   get.mockImplementation(async (url: string) => {
-    const responses: Record<string, unknown[]> = {
+    const responses: Record<string, unknown> = {
       '/sections': [],
       '/departments': [{ id: 1, department_code: 'CIT', department_name: 'Information Technology' }],
       '/programs': [{ id: 1, department_id: 1, code: 'BSIT', name: 'Information Technology' }],
-      '/semesters': [{ id: 1, semester: '1st', academic_year: '2026-2027', is_active: true }],
+      '/semesters/active': { id: 1, semester: '1st', academic_year: '2026-2027', is_active: true },
     };
     return { data: responses[url] ?? [] };
   });
@@ -53,5 +53,16 @@ describe('section help context', () => {
     expect(screen.queryByRole('button', { name: 'Add Section' })).toBeNull();
     expect(steps().some((step) => step.action === 'click' || step.element === '#sections-add-button')).toBe(false);
     steps().forEach((step) => expect(document.querySelector(step.element)).toBeTruthy());
+  });
+
+  it('keeps section creation unavailable when no semester is active', async () => {
+    const response = get.getMockImplementation()!;
+    get.mockImplementation((url: string) => url === '/semesters/active'
+      ? Promise.reject({ response: { status: 404 } })
+      : response(url));
+    render(<Sections />);
+
+    await screen.findByText('Sections are available after an academic semester is activated.');
+    expect(screen.queryByRole('button', { name: 'Add Section' })).toBeNull();
   });
 });

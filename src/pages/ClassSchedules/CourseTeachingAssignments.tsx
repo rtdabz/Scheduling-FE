@@ -18,6 +18,7 @@ import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
 import { programLabel, programName } from '../../lib/programLabel';
 import { courseNameLines } from '../../lib/courseNameLines';
+import { isMajorTeachingCourse, requiresMajorTeachingProgram } from './courseTeachingQueue';
 import './CourseTeachingAssignments.css';
 import { PROGRAM_HEAD_MANAGED_COURSE_MESSAGE } from '../../lib/storedUser';
 import SearchInput from '../../components/ui/SearchInput';
@@ -182,6 +183,7 @@ export default function CourseTeachingAssignments() {
   const [currentDepartmentId, setCurrentDepartmentId] = useState<number | null>(cached?.currentDepartmentId ?? null);
   const [hasActiveCurriculum, setHasActiveCurriculum] = useState(cached?.hasActiveCurriculum ?? true);
   const [activeSemester, setActiveSemester] = useState<ActiveSemester | null>(cached?.activeSemester ?? null);
+  const loadedSemesterId = useRef(activeSemester?.id ?? null);
   const [restrictions, setRestrictions] = useState<AssignmentRestrictions | null>(cached?.restrictions ?? null);
   const [target, setTarget] = useState<string | null>(null);
   const [targetProgramId, setTargetProgramId] = useState('');
@@ -206,7 +208,7 @@ export default function CourseTeachingAssignments() {
     }
   };
 
-  const liveRevision = useLiveRevision(['assignments', 'courses', 'curriculum']);
+  const liveRevision = useLiveRevision(['assignments', 'courses', 'curriculum', 'settings'], true);
 
   useEffect(() => {
     let active = true;
@@ -223,6 +225,11 @@ export default function CourseTeachingAssignments() {
       };
     }, true).then((data) => {
       if (!active) return;
+      const nextSemesterId = data.activeSemester?.id ?? null;
+      if (loadedSemesterId.current !== nextSemesterId) {
+        loadedSemesterId.current = nextSemesterId;
+        setSelectedIds([]);
+      }
       setCourses(data.courses);
       setDepartments(data.departments);
       setPrograms(data.programs);
@@ -387,12 +394,12 @@ export default function CourseTeachingAssignments() {
     if (course.program_head_managed) return 'Managed by a Program Head';
     if (instructorClassesOf(course) > 0) return 'Has an instructor';
     if (!effectiveTargetDepartment) return 'Select a department or program';
-    if (ownTargetRestricted && !selectedProgram
-      && (course.department_id == null || course.department_id === restrictions?.department_id)) return 'Select another program';
-    if (course.is_major && course.department_id != null && Number(effectiveTargetDepartment.id) === Number(course.department_id)) {
+    if (requiresMajorTeachingProgram(course, effectiveTargetDepartment.id)) {
       if (!selectedProgram) return 'Select a program for majors';
       if (selectedProgram.id === (course.curriculum_program_id ?? course.program_id)) return 'Already its program';
     }
+    if (ownTargetRestricted && !selectedProgram
+      && (course.department_id == null || course.department_id === restrictions?.department_id)) return 'Select another program';
     return 'Available';
   };
 
@@ -669,6 +676,9 @@ export default function CourseTeachingAssignments() {
             <TriangleAlert className="h-4 w-4 shrink-0" />{error}
           </div>
         )}
+        {!loading && !error && !activeSemester && (
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Course Teaching is available after an academic semester is activated.</p>
+        )}
 
         <div className="grid gap-3 lg:h-[calc(100dvh-13rem)] lg:min-h-[520px] lg:grid-cols-[288px_minmax(0,1fr)]">
           <aside id="course-teaching-target" className="flex max-h-72 min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white lg:max-h-none">
@@ -824,7 +834,7 @@ export default function CourseTeachingAssignments() {
                 emptyState={
                   <p className="text-sm font-semibold text-slate-500">
                     {!hasActiveCurriculum
-                      ? `${ownDepartment?.department_code ?? 'Your department'} has no active curriculum, so there are no courses to assign yet. Publish one to manage its minor courses here.`
+                      ? `${ownDepartment?.department_code ?? 'Your department'} has no active curriculum, so there are no courses to assign yet. Publish one to manage its courses here.`
                       : yearCourses.length === 0
                         ? `No courses in ${YEAR_LABELS[activeYear]} of ${ownDepartment?.department_code ?? 'your department'}'s curriculum${activeSemester ? ` for ${fullSemesterLabel(activeSemester)}` : ''}.`
                         : 'No courses match this filter.'}
@@ -839,7 +849,7 @@ export default function CourseTeachingAssignments() {
                     <span className="font-semibold text-slate-900">selected</span>
                     <span className="tabular-nums text-slate-500">&middot; {selectedUnits} unit{selectedUnits === 1 ? '' : 's'}</span>
                   </span>
-                  {yearCourses.some((course) => course.is_major) && (
+                  {yearCourses.some(isMajorTeachingCourse) && (
                     <span className="inline-flex items-center gap-1 text-slate-500">
                       <Info className="h-3.5 w-3.5 shrink-0" />
                       Within its own college, a major needs a specific program
@@ -1358,12 +1368,13 @@ function ReturnedSectionItem({ row, departments, programs, restrictions, busyId,
   // Same as the course-level picker: with only one eligible program, it is chosen automatically.
   const onlyProgram = programOptions.length === 1 ? programOptions[0] : null;
   const program = programOptions.find((item) => String(item.id) === programId) ?? onlyProgram;
-  const programRequired = Boolean(restrictions?.requires_program && department?.id === restrictions.department_id);
+  const majorNeedsProgram = department !== null && requiresMajorTeachingProgram(course, department.id);
+  const programRequired = majorNeedsProgram || Boolean(restrictions?.requires_program && department?.id === restrictions.department_id);
   const busy = busyId === section.schedule_id;
   const lockedReason = section.reassignable ? null : 'This section is not open for instructor assignment right now.';
   const blockedReason = lockedReason
     ?? (department === null ? 'Choose a college first.' : null)
-    ?? (programRequired && program === null ? 'Choose a specific program of your department.' : null);
+    ?? (programRequired && program === null ? 'Choose a specific teaching program.' : null);
   const targetLabel = program ? programLabel(program) : department?.department_code ?? null;
   const originDepartment = course.department_name ?? departments.find((item) => item.id === course.department_id)?.department_name ?? course.department_code ?? 'Shared';
   const selectClass = 'h-9 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#C9952A] focus:ring-2 focus:ring-[#C9952A]/25 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1';

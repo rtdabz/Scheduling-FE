@@ -179,18 +179,22 @@ Group and validate totals by `(year_level, term)` before aggregating overall tot
 
 ### Department classification rules
 
-Use literal **exact-code** and **prefix** matches, scoped to the offering department. No custom regular expressions or scripting language is needed.
+Use literal **prefix** and **exact** matches scoped to the offering department. The same rules supply defaults for import and manual course creation.
 
-Proposed precedence:
+Import precedence:
 
-1. Authorized row-level correction, with a reason.
-2. Exact normalized course-code rule.
+1. Explicit reviewer choice.
+2. Exact match on the complete normalized course code.
 3. Longest matching normalized prefix.
-4. Unclassified: require a reviewer choice. Do not default an unknown row to Major.
+4. Unclassified rows require a reviewer choice.
 
-A prefix matches a code prefix ending at a word boundary or before a digit/separator: `IT` matches `IT 101`, `IT101`, and `IT Elec 1`, but not `ITEM 101`. Show representative matches in settings so administrators can see the effect.
+A prefix matches the start of the normalized code, including adjacent letters. `IT` matches `IT 101`, `IT101`, and `ITE 101`. An `ITE` rule takes priority for `ITE 101`.
 
-Reject duplicate normalized `(department, match_kind, match_value)` rules and opposite classifications at the same specificity. Show overlaps between shorter/longer prefixes and exact exceptions. Permit an intentional more-specific exception only with visible precedence and explicit acknowledgment when saving settings. File order and database row order never decide a classification.
+An exact `IT 101` rule takes priority for `IT 101`. Codes such as `IT 1010` still use the matching prefix rule. Exact values support up to 255 characters, and prefix values support up to 64.
+
+Each normalized value is unique within its department and match type. Settings show representative codes and overlapping prefixes with different categories. Saving an overlap between prefixes requires confirmation of the longer prefix's priority.
+
+Settings writes include each rule's match type. An older request that omits it can save prefix-only settings. A revision with saved exact rules requires explicit match types on subsequent writes.
 
 Rules are department-specific proposals; **`courses.course_category` remains the authoritative stored category for a reused catalog course**. Matching a shared Minor with a Major proposal is a catalog conflict, not permission to change that shared course. Review may reuse the existing category if correct, or create an owned variant only if the verified backend ownership/uniqueness rules permit it. Otherwise block that row. Do not add a placement-category override without updating every ownership/delegation consumer; that is a larger domain change.
 
@@ -205,6 +209,7 @@ Illustrative settings only; the IT/GEC/GEE classifications must be approved by t
   "laboratory_minutes_per_unit": 180,
   "classification_rules": [
     { "match_kind": "prefix", "match_value": "IT", "category": "major" },
+    { "match_kind": "exact", "match_value": "IT 101", "category": "minor" },
     { "match_kind": "prefix", "match_value": "GEC", "category": "minor" },
     { "match_kind": "prefix", "match_value": "GEE", "category": "minor" }
   ]
@@ -254,7 +259,7 @@ Verify actual column types, policies, model hooks, foreign keys, and migrations 
 
 Keep `curriculum_course`'s documented unique `(curriculum_id, course_id)` and its year/semester lookup index. A repeated course in another term is an explicit placement conflict under this existing model, even when the source repeats it. Do not loosen that uniqueness to make extraction pass.
 
-No separate term table is needed for this feature: compute Lec/Lab/TU totals from approved placements and retain source-declared totals and discrepancies in the import record. Do not store computed totals as an independently mutable authority. `course_categories`/`course_category_mapping` do not substitute for exact-code/prefix import rules.
+Compute Lec/Lab/TU totals from approved placements and retain source-declared totals and discrepancies in the import record. The approved placements are the authority for computed totals. Department prefix rules live in `curriculum_classification_rules`.
 
 Prerequisites are curriculum reference data only. The extracted text is stored exactly as written (corrected only where extraction misread it; the original stays in the import record's `source.prerequisites`). It is not classified, reviewed, or validated, never blocks an import, and does not affect room assignment, instructor assignment, or schedule generation.
 
@@ -420,7 +425,7 @@ Phases 0-2 are prerequisites to scheduling imports with configurable rates. Pars
 | PDF fixture | Correct metadata/year/term assignment; 59 accounted rows; ten groups; no Year 1/4 Summer; Year 2 Summer prerequisite tail preserved; row-source mapping and no header/evaluator rows |
 | Extraction uncertainty | `3 03`, `2 13`, `I1 125`, PATH variants, aliases, wrapped conditions, long titles, rotation, repeated/page-continuation headers; missing text and scanned/encrypted files return actionable errors |
 | Totals | Inventory in section 4; Third Year Second Semester shows printed 27 versus calculated 30; overall calculated 176 versus printed-total sum 173 until a recorded correction |
-| Rules | Exact over prefix, longest prefix, prefix boundary, case/space normalization, duplicate/conflicting rules, intentional exception acknowledgment, unmatched codes, different departments, shared-course conflict, authorized override |
+| Rules | Exact over prefix, longest literal prefix, similar codes with extra letters or digits, case/space normalization, duplicates scoped by match type, overlapping prefix acknowledgment, unmatched codes, department isolation, shared-course conflict, authorized override |
 | Conversion | 2+1 at 60/180 -> 120+180 minutes; same credits at 60/120 -> 120+120; lecture-only/lab-only; fractional credits; unsupported grid duration; no double multiplication; practicum total-hours exception |
 | Scheduling | Policy-aware Regular/Integrated/Hybrid/Split paths, custom lab/default precedence, manual saves, suggestions, generation and apply validation; same course offered under different department policies; legacy-null fallback |
 | API/database | Capability and cross-department/program denials, unauthorized settings writes, archived/concurrent matches, stale settings/catalog revisions, atomic rollback, request replay/body conflict, complete metadata/prerequisite/snapshot round trip |

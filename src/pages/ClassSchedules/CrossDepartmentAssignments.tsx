@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { CheckCircle2, Pencil, UserCheck } from 'lucide-react';
 import InstructorAssignment from './InstructorAssignment';
 import type { InstructorAssignmentWorkspaceState } from './InstructorAssignment';
@@ -7,22 +7,21 @@ import AutoAssignModal from './SchedulerPanel/Modals/AutoAssignModal';
 import { useScheduler } from './SchedulerPanel/hooks/useScheduler';
 import { INSTRUCTOR_ASSIGNABLE_STATUSES } from './SchedulerPanel/types';
 import { subjectForSchedule } from './SchedulerPanel/facultyEligibility';
-import { isIncomingInstructorAssignment } from './SchedulerPanel/instructorAssignmentScope';
+import { instructorMeetingGroupKey, isIncomingInstructorAssignment } from './SchedulerPanel/instructorAssignmentScope';
 import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
 
 export default function CrossDepartmentAssignments() {
   const scheduler = useScheduler();
   const [isOpen, setIsOpen] = useState(false);
   const [isUpdatingDone, setIsUpdatingDone] = useState(false);
-  const [completionOverride, setCompletionOverride] = useState<boolean | null>(null);
   const [assignmentRefreshToken, setAssignmentRefreshToken] = useState(0);
   const [workspaceState, setWorkspaceState] = useState<InstructorAssignmentWorkspaceState>({
     selectedDepartmentId: null,
     scheduleIds: [],
+    completionScheduleIds: [],
     allAssigned: false,
     assignmentDone: false,
   });
-  const selectedDepartmentRef = useRef<number | null>(null);
   const receivingFaculties = useMemo(
     () => scheduler.faculties.filter((faculty) => (
       scheduler.userDepartmentId !== null
@@ -54,29 +53,25 @@ export default function CrossDepartmentAssignments() {
       : null),
     [draftSemesterId, scheduler.userDepartmentId, workspaceState.selectedDepartmentId],
   );
-  const assignmentDone = completionOverride ?? workspaceState.assignmentDone;
+  const assignmentDone = workspaceState.assignmentDone;
   const allAssigned = workspaceState.allAssigned;
   const visibleDelegatedSchedules = useMemo(
     () => delegatedSchedules.filter((schedule) => workspaceState.scheduleIds.includes(Number(schedule.id))),
     [delegatedSchedules, workspaceState.scheduleIds],
   );
-  const editableDelegatedSchedules = useMemo(
-    () => visibleDelegatedSchedules.filter((schedule) => (
-      INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status) && !schedule.facultyAssignmentDone
-    )),
-    [visibleDelegatedSchedules],
-  );
-  const canUpdateCompletion = visibleDelegatedSchedules.length > 0
-    && visibleDelegatedSchedules.length === workspaceState.scheduleIds.length
-    && visibleDelegatedSchedules.every((schedule) => INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status));
+  const editableDelegatedSchedules = useMemo(() => {
+    const completionIds = new Set(workspaceState.completionScheduleIds);
+    const lockedGroups = new Set(visibleDelegatedSchedules
+      .filter((schedule) => schedule.facultyAssignmentDone || !INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status))
+      .map(instructorMeetingGroupKey));
+    return visibleDelegatedSchedules.filter((schedule) => completionIds.has(Number(schedule.id))
+      && !lockedGroups.has(instructorMeetingGroupKey(schedule)));
+  }, [visibleDelegatedSchedules, workspaceState.completionScheduleIds]);
+  const canUpdateCompletion = workspaceState.completionScheduleIds.length > 0
+    && workspaceState.completionScheduleIds.every((id) => visibleDelegatedSchedules.some((schedule) =>
+      Number(schedule.id) === id && INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status),
+    ));
 
-  const handleWorkspaceStateChange = useCallback((state: InstructorAssignmentWorkspaceState) => {
-    if (selectedDepartmentRef.current !== state.selectedDepartmentId) {
-      selectedDepartmentRef.current = state.selectedDepartmentId;
-      setCompletionOverride(null);
-    }
-    setWorkspaceState(state);
-  }, []);
   const handleAutoAssign = useCallback(async (assignments: { scheduleIds: string[]; facultyId: string }[]) => {
     if (assignmentDone || assignments.some((assignment) => assignment.scheduleIds.some(
       (id) => !editableDelegatedSchedules.some((schedule) => schedule.id === id),
@@ -99,8 +94,8 @@ export default function CrossDepartmentAssignments() {
     setIsUpdatingDone(true);
     try {
       const nextDone = !assignmentDone;
-      const updated = await scheduler.handleFacultyAssignmentDone(nextDone, workspaceState.scheduleIds.map(String));
-      if (updated) setCompletionOverride(nextDone);
+      const updated = await scheduler.handleFacultyAssignmentDone(nextDone, workspaceState.completionScheduleIds.map(String));
+      if (updated) setAssignmentRefreshToken((current) => current + 1);
     } finally {
       setIsUpdatingDone(false);
     }
@@ -115,7 +110,7 @@ export default function CrossDepartmentAssignments() {
         workflowGuideId="cross-department-assignment"
         workflowGuideReady={!scheduler.isLoading}
         assignmentLocked={assignmentDone}
-        onWorkspaceStateChange={handleWorkspaceStateChange}
+        onWorkspaceStateChange={setWorkspaceState}
         headerActions={(
           <>
             <button

@@ -1,0 +1,1 @@
+import{t as e}from"./createLucideIcon-BBlaNF44.js";var t=e(`presentation`,[[`path`,{d:`M2 3h20`,key:`91anmk`}],[`path`,{d:`M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3`,key:`2k9sn8`}],[`path`,{d:`m7 21 5-5 5 5`,key:`bip4we`}]]),n=[`approved`,`faculty_assignment`,`reassignment`,`finalized`],r=e=>n.includes((e??``).trim().toLowerCase());export{t as n,r as t};

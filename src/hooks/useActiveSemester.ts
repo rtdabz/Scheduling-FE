@@ -12,7 +12,7 @@ export interface ActiveSemester {
 export function useActiveSemester() {
   const [semester, setSemester] = useState<ActiveSemester | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const revision = useLiveRevision(['settings']);
+  const revision = useLiveRevision(['settings'], true);
 
   useEffect(() => {
     let active = true;

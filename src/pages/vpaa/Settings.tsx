@@ -26,6 +26,12 @@ interface Semester {
   can_edit_academic_year?: boolean;
 }
 type SemesterPeriod = Semester['semester'];
+interface ActivationPreview {
+  sections: number;
+  meetings: number;
+  staffed_meetings: number;
+  course_delegations: number;
+}
 interface ActivationHistoryEntry {
   id: string | number;
   semester: Semester['semester'] | null;
@@ -53,6 +59,7 @@ const INPUT = 'h-11 w-full rounded-xl border border-border bg-white px-3 text-sm
 const PRIMARY = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 const SECONDARY = 'inline-flex min-h-11 items-center justify-center rounded-xl border border-border px-3 py-2 text-sm font-semibold text-primary hover:bg-parchment focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50';
 const apiMessage = (error: unknown, fallback: string) => (error as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback;
+const countLabel = (count: number, singular: string) => `${count} ${singular}${count === 1 ? '' : 's'}`;
 const yearError = (value: string) => /^\d{4}-\d{4}$/.test(value) ? academicYearError(splitAcademicYear(value)) : 'Enter two consecutive years, for example 2026-2027.';
 const hoursDraftOf = (settings: TimeslotSettings) => ({
   opening_time: toTimeInputValue(settings.opening_time), closing_time: toTimeInputValue(settings.closing_time),
@@ -276,13 +283,25 @@ export default function Settings() {
     try {
       const from = activeSemester ? `${SEMESTER_LABELS[activeSemester.semester]} · AY ${activeSemester.academic_year}` : 'No active semester';
       const to = `${SEMESTER_LABELS[semester.semester]} · AY ${semester.academic_year}`;
-      if (!await confirm({ title: 'Change active semester?', message: `From: ${from}\nTo: ${to}\n\nThis changes the current scheduling context. Existing schedules, sections, submissions, and Schedule History are retained. A new academic year and semester starts unassigned. Returning to a saved academic year and semester restores its course and section-level assignments.`, confirmLabel: 'Activate semester', cancelLabel: 'Cancel', variant: 'maroon' })) return;
-      const { data } = await api.patch<{ semester: Semester }>(`/semesters/${semester.id}/activate`, {
-        expected_active_semester_id: activeSemester?.id ?? null, expected_academic_year: semester.academic_year,
-      });
+      const { data: preview } = await api.get<ActivationPreview>(`/semesters/${semester.id}/activation-preview`);
+      const counts = `The destination has ${countLabel(preview.sections, 'section')}, ${countLabel(preview.meetings, 'meeting')} (${preview.staffed_meetings} with instructors), and ${countLabel(preview.course_delegations, 'course delegation')}.`;
+      if (!await confirm({ title: 'Change active semester?', message: `From: ${from}\nTo: ${to}\n\n${counts}\n\nExisting schedules, sections, submissions, and Schedule History are retained. The scheduling workspaces open the destination's saved records.`, confirmLabel: 'Activate semester', cancelLabel: 'Cancel', variant: 'maroon' })) return;
+      let saved: Semester;
+      try {
+        const { data } = await api.patch<{ semester: Semester }>(`/semesters/${semester.id}/activate`, {
+          expected_active_semester_id: activeSemester?.id ?? null, expected_academic_year: semester.academic_year,
+        });
+        saved = data.semester;
+      } catch (error) {
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status && status < 500) throw error;
+        const result = await api.get<Semester>('/semesters/active').catch(() => null);
+        if (result?.data.id !== semester.id || result.data.academic_year !== semester.academic_year) throw error;
+        saved = result.data;
+      }
       clearDataCache();
-      rememberSemesters(semesters.map(item => item.id === semester.id ? data.semester : { ...item, is_active: false }));
-      publishLiveTopics(['settings']);
+      rememberSemesters(semesters.map(item => item.id === semester.id ? saved : { ...item, is_active: false }));
+      publishLiveTopics(['settings', 'sections', 'schedules', 'assignments', 'courses']);
       await Promise.all([fetchSemesters(true), fetchHistory()]);
       toast.success('Semester activated', `${to} is now active.`);
     } catch (error) {

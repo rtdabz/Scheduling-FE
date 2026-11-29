@@ -133,11 +133,10 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
   const {
     crossDepartmentPending,
     crossDepartmentUnlocked,
-    loading: crossDepartmentStatusLoading,
   } = useDepartmentScheduleStatus(
     canAssignCrossDepartment || canStaffDelegatedClasses ? user?.department_id : null,
   );
-  const crossDepartmentLocked = canAssignCrossDepartment && !crossDepartmentStatusLoading && !crossDepartmentUnlocked;
+  const crossDepartmentLocked = canAssignCrossDepartment && !crossDepartmentUnlocked;
   // Every program of the office's department has a Program Head: Course Assignment is theirs.
   const officeLockedOut = canAssignCrossDepartment && officeManagesNoProgram();
   const navItems = officeLockedOut || crossDepartmentLocked

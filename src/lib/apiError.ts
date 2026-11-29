@@ -21,6 +21,9 @@ const firstFieldError = (errors: unknown): string | null => {
 const asText = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
 
+export const apiErrorStatus = (err: unknown): number | undefined =>
+  (err as { response?: { status?: number } } | null | undefined)?.response?.status;
+
 export const apiErrorMessage = (err: unknown, fallback: string): string => {
   const failure = err as {
     config?: { method?: string };

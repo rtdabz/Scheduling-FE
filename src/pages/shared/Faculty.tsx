@@ -424,8 +424,8 @@ export default function Faculty() {
 
     const liveWarning = liveCount > 0
       ? `\n\n${liveCount} approved meeting${liveCount === 1 ? '' : 's'} on the timetable`
-        + `${liveCount === 1 ? ' is' : ' are'} assigned to this instructor. The assignment will be`
-        + ' hidden while the instructor is archived and reconnected if the record is restored.'
+        + `${liveCount === 1 ? ' is' : ' are'} assigned to this instructor. Editable classes will need coverage.`
+        + ' Restoring this instructor reconnects assignments that still reference their profile.'
       : '';
 
     const confirmed = await confirm({
@@ -454,8 +454,7 @@ export default function Faculty() {
       if (released > 0) {
         toast.warning(
           'Archived',
-          `Instructor archived. Assignments for ${released} approved meeting${released === 1 ? '' : 's'} `
-            + 'are preserved for restoration and hidden while the instructor is archived.'
+          `Instructor archived. Editable classes among the ${released} affected meeting${released === 1 ? '' : 's'} now need coverage.`
         );
       } else {
         toast.success('Archived', 'Instructor archived successfully');

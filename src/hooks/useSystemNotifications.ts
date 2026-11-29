@@ -83,9 +83,8 @@ const buildActionText = (notification: SystemNotification): string => {
 
   switch (notification.type) {
     case 'incoming_cross_department_courses':
-      return notification.message;
     case 'incoming_cross_department_course':
-      return `${notification.message} Its classes appear in Cross-Department once the schedule is VPAA-approved.`;
+      return notification.message;
     case 'schedule_submitted':
       return `${actor} submitted ${departmentName} for ${semester}. ${scheduleText} sent for Dean review.`;
     case 'schedule_withdrawn':

@@ -109,6 +109,12 @@ Implement in this order. Keep each phase reviewable and report its changes, veri
 
 **Outcome:** Users see the semester they are acting on, unknown availability cannot be submitted, and successful actions immediately refresh the acting client's data.
 
+Borrowing requires a fully VPAA-approved timetable with classes in the room
+owner's department for the requested term. An empty timetable keeps new
+requests and approvals locked. The workspace still shows existing requests
+for review, rejection, cancellation and grant management. Switching semesters
+requires a fresh room availability check before a new request can be opened.
+
 **Implementation scope:**
 
 - Extend the existing typed wrappers in `src/lib/roomRequests.ts` to pass the already-supported `semester_id` for list, occupancy, and submission.

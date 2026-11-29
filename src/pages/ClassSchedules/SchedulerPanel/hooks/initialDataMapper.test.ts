@@ -46,6 +46,7 @@ describe("delegated course visibility", () => {
 
   it("keeps retained timetable metadata out of scheduling choices and preserves explicit instructor visibility", () => {
     const data = payload([]);
+    data.active_semester = { id: 1, semester: '1st', academic_year: '2026-2027', is_active: true };
     data.schedule_course_references = [course()];
     data.schedules = [{
       id: 7, semester_id: 1, department_id: 1, course_id: 10, section_id: 1, room_id: null,
@@ -56,6 +57,19 @@ describe("delegated course visibility", () => {
     expect(mapped.subjects[0]).toMatchObject({ id: "10", delegatedOnly: true });
     expect(mapped.schedules[0]).toMatchObject({ id: "7", instructorAssignmentVisible: false });
     expect(coursesForSection({ id: "1", name: "BAS 1A", departmentId: 1, programId: 8, yearLevel: 1, semester: "1st", semesterId: 1, status: "active" }, mapped.subjects)).toEqual([]);
+  });
+
+  it('ignores timetable rows when the response has no active semester', () => {
+    const data = payload([]);
+    data.schedules = [{
+      id: 7, semester_id: 1, department_id: 1, course_id: 10, section_id: 1, room_id: null,
+      day: 'Monday', start_time: '08:00', end_time: '09:00', status: 'draft',
+    }];
+    data.schedule_occupancy = data.schedules;
+    const mapped = mapInitialData(data, { isVpaa: false, userDepartmentId: 1 });
+
+    expect(mapped.schedules).toEqual([]);
+    expect(mapped.occupancy).toEqual([]);
   });
 
   it("replaces read-only references with offered courses after the missing-head exception restores visibility", () => {

@@ -9,6 +9,7 @@ export interface CourseRow {
   course_code: string;
   course_name: string;
   course_category?: string | null;
+  is_major?: boolean;
   units?: number | null;
   department_id: number | null;
   department_code?: string | null;
@@ -86,13 +87,23 @@ export const targetLabel = (target: TeachingTarget, departments: DepartmentOptio
 
 export const unitsOf = (course: CourseRow): number => Number(course.units ?? 0) || 0;
 
+export const isMajorTeachingCourse = (course: Pick<CourseRow, 'is_major' | 'course_category'>): boolean =>
+  course.is_major ?? course.course_category?.trim().toLowerCase() === 'major';
+
+export const requiresMajorTeachingProgram = (
+  course: Pick<CourseRow, 'is_major' | 'course_category'> & { department_id?: number | null },
+  targetDepartmentId: number,
+): boolean => isMajorTeachingCourse(course)
+  && course.department_id != null && Number(course.department_id) === Number(targetDepartmentId);
+
+
 export const filterCourses = (courses: CourseRow[], filters: CourseFilters): CourseRow[] => {
   const query = filters.search.trim().toLowerCase();
 
   return [...courses]
     .filter((course) => {
       if (filters.courseType === 'delegable' && !course.delegable) return false;
-      if (filters.courseType === 'major' && course.delegable) return false;
+      if (filters.courseType === 'major' && !isMajorTeachingCourse(course)) return false;
       if (filters.owner !== 'all') {
         const owner = course.department_id === null ? 'shared' : String(course.department_id);
         if (owner !== filters.owner) return false;
@@ -111,13 +122,14 @@ export const issueForCourse = (
   queuedCourseIds: ReadonlySet<number>,
 ): string | null => {
   if (queuedCourseIds.has(course.id)) return 'Queued';
-  if (!course.delegable) return 'Major stays with its department';
+  if (!course.delegable) return 'Unavailable for teaching assignment';
   if (target === null) return 'Select a teaching college';
 
   if (target === RELEASE_TARGET) {
     return course.teaching_department_id === null ? 'Already with its owner' : null;
   }
 
+  if (requiresMajorTeachingProgram(course, target)) return 'Select a program for majors';
   return course.teaching_department_id === target ? 'Already assigned' : null;
 };
 

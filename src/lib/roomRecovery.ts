@@ -5,7 +5,7 @@ import type { ApiDepartmentRecord, ApiScheduleRecord, ApiSectionRecord, Semester
 import { normalizeRole } from './roles';
 
 export interface RecoveryCase { id: number; room_code: string; reason: string; trigger: string; semester_id: number; semester_label: string; meeting_count: number; schedule_ids: number[] }
-export interface RecoveryRoom { id: number; room_code: string; room_type: string; status: string }
+export interface RecoveryRoom { id: number; room_code: string; room_type: string; status: string; capacity?: number | null }
 // temporarily_online: a face-to-face class awaiting room reassignment after closure or revoked borrowing access.
 export interface RecoveryMeeting { id: number; course: string; section: string; room: string; day: string; start_time: string; end_time: string; mode?: string; temporarily_online?: boolean }
 export interface RecoverySchedule extends RecoveryMeeting { meeting_type: string | null; status: string; needs_attention: boolean; room_status?: string | null; attention_reason?: string | null; required_room_type?: string | null; revision_required?: boolean; original_room?: string | null; displaced_at?: string | null; pending_transfer_id?: string | null; pending_transfer_status?: 'pending_dean' | 'pending_vpaa' | null; /** Program ownership: the Program Head's program, or for the office programs without one. */ can_reassign?: boolean }
@@ -98,6 +98,206 @@ export function recoveryLink(caseId?: number, semesterId?: number, roomId?: numb
 export function recoveryError(error: unknown): string {
   const data = (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } })?.response?.data;
   return Object.values(data?.errors ?? {}).flat().join(' ') || data?.message || 'Unable to complete this request. Please retry.';
+}
+
+export type RecoveryFailureCategory =
+  | 'room_availability'
+  | 'room_type'
+  | 'capacity'
+  | 'instructor_conflict'
+  | 'scheduling_restriction';
+
+export interface RecoveryFailureClassification {
+  category: RecoveryFailureCategory;
+  label: string;
+  detailLabel?: string;
+}
+
+export const RECOVERY_FAILURE_CATEGORIES: Record<RecoveryFailureCategory, string> = {
+  room_availability: 'Room availability',
+  room_type: 'Room type',
+  capacity: 'Capacity',
+  instructor_conflict: 'Instructor conflict',
+  scheduling_restriction: 'Scheduling restriction',
+};
+
+/** Classify an unresolved transfer entry into a clear WICARS constraint category without inventing details. */
+export function classifyRecoveryFailure(reasonCode?: string | null, reason?: string | null): RecoveryFailureClassification {
+  const code = (reasonCode ?? '').toLowerCase();
+  const text = (reason ?? '').toLowerCase();
+
+  if (code.includes('capacity') || code.includes('slot_limit') || code.includes('concurrent')) {
+    return { category: 'capacity', label: RECOVERY_FAILURE_CATEGORIES.capacity };
+  }
+  if (code.includes('room_type') || code.includes('type_match')) {
+    return { category: 'room_type', label: RECOVERY_FAILURE_CATEGORIES.room_type };
+  }
+  if (code.includes('faculty') || code.includes('instructor')) {
+    return { category: 'instructor_conflict', label: RECOVERY_FAILURE_CATEGORIES.instructor_conflict };
+  }
+  if (
+    code.includes('no_eligible_room') ||
+    code.includes('no_suitable') ||
+    code.includes('room_avail') ||
+    code.includes('room_conflict') ||
+    code.includes('room_department') ||
+    code.includes('no_room') ||
+    code.includes('borrowing') ||
+    code.includes('grant') ||
+    (code.includes('search_limit') && text.includes('no suitable'))
+  ) {
+    return {
+      category: 'room_availability',
+      label: RECOVERY_FAILURE_CATEGORIES.room_availability,
+      detailLabel: code.includes('search_limit') || text.includes('search limit') ? 'Search limit' : undefined,
+    };
+  }
+  if (code) {
+    const detailLabel = code.includes('revision')
+      ? 'Revision required'
+      : code.includes('permission') || code.includes('approval')
+        ? 'Approval or permission'
+        : code.includes('sunday')
+          ? 'Sunday policy'
+          : code.includes('section')
+            ? 'Section conflict'
+            : code.includes('search_limit')
+              ? 'Search limit'
+              : code.includes('unsupported')
+                ? 'Unsupported group'
+                : undefined;
+    return { category: 'scheduling_restriction', label: RECOVERY_FAILURE_CATEGORIES.scheduling_restriction, detailLabel };
+  }
+
+  if (/\b(capacity|concurrent|seat|room size)\b/.test(text)) {
+    return { category: 'capacity', label: RECOVERY_FAILURE_CATEGORIES.capacity };
+  }
+  if (/\b(instructor|faculty)\b/.test(text)) {
+    return { category: 'instructor_conflict', label: RECOVERY_FAILURE_CATEGORIES.instructor_conflict };
+  }
+  if (/\b(room type|laboratory room|lecture room|requires a lab|requires a lecture)\b/.test(text)) {
+    return { category: 'room_type', label: RECOVERY_FAILURE_CATEGORIES.room_type };
+  }
+  if (/\b(no (verified )?(suitable|available|eligible) (room|replacement)|room is (unavailable|closed|occupied|booked)|all rooms|borrowing|grant)\b/.test(text)) {
+    return {
+      category: 'room_availability',
+      label: RECOVERY_FAILURE_CATEGORIES.room_availability,
+      detailLabel: text.includes('search limit') ? 'Search limit' : undefined,
+    };
+  }
+  return { category: 'scheduling_restriction', label: RECOVERY_FAILURE_CATEGORIES.scheduling_restriction };
+}
+
+export type FailureFilterBucket = 'all' | 'room_availability' | 'scheduling_restriction';
+
+export interface UnresolvedFailureRecord {
+  key: string;
+  course: string;
+  section: string;
+  meetings: RecoveryMeeting[];
+  fallbackCount: number;
+  reason: string;
+  reasonCode?: string;
+  classification: RecoveryFailureClassification;
+  filterBucket: Exclude<FailureFilterBucket, 'all'>;
+}
+
+export interface FailureRecordSummary {
+  total: number;
+  roomAvailability: number;
+  schedulingRestrictions: number;
+}
+
+/**
+ * Splits API unresolved transfer entries into individual schedule records keyed by class and section
+ * so unrelated schedules are never combined into a single ambiguous card.
+ */
+export function buildUnresolvedFailureRecords(
+  unresolved: RecoveryPlan['unresolved'],
+  meeting: (id: number) => RecoveryMeeting | undefined,
+): UnresolvedFailureRecord[] {
+  const records: UnresolvedFailureRecord[] = [];
+
+  unresolved.forEach((item, itemIndex) => {
+    const classification = classifyRecoveryFailure(item.reason_code, item.reason);
+    const filterBucket: Exclude<FailureFilterBucket, 'all'> =
+      classification.category === 'room_availability' ? 'room_availability' : 'scheduling_restriction';
+
+    const seenMeetingIds = new Set<number>();
+    const resolvedMeetings = item.schedule_ids
+      .map(id => meeting(id))
+      .filter((entry): entry is RecoveryMeeting => {
+        if (!entry || seenMeetingIds.has(entry.id)) return false;
+        seenMeetingIds.add(entry.id);
+        return true;
+      });
+
+    if (resolvedMeetings.length === 0) {
+      const count = item.schedule_ids.length || 1;
+      records.push({
+        key: `unresolved-${itemIndex}-unknown`,
+        course: count === 1 ? 'Selected schedule' : `${count} selected schedules`,
+        section: 'Details unavailable',
+        meetings: [],
+        fallbackCount: count,
+        reason: item.reason,
+        reasonCode: item.reason_code,
+        classification,
+        filterBucket,
+      });
+      return;
+    }
+
+    // Preserve linked meetings of the same course & section together while separating distinct classes.
+    const groupedByClass = new Map<string, RecoveryMeeting[]>();
+    resolvedMeetings.forEach(entry => {
+      const groupKey = `${entry.course.trim()}||${entry.section.trim()}`;
+      const existing = groupedByClass.get(groupKey);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        groupedByClass.set(groupKey, [entry]);
+      }
+    });
+
+    let classIndex = 0;
+    groupedByClass.forEach(meetings => {
+      const first = meetings[0];
+      records.push({
+        key: `unresolved-${itemIndex}-${classIndex}-${first.course}-${first.section}`,
+        course: first.course,
+        section: first.section,
+        meetings,
+        fallbackCount: meetings.length,
+        reason: item.reason,
+        reasonCode: item.reason_code,
+        classification,
+        filterBucket,
+      });
+      classIndex += 1;
+    });
+  });
+
+  return records;
+}
+
+export function summarizeFailureRecords(records: UnresolvedFailureRecord[]): FailureRecordSummary {
+  let roomAvailability = 0;
+  let schedulingRestrictions = 0;
+
+  records.forEach(record => {
+    if (record.filterBucket === 'room_availability') {
+      roomAvailability += 1;
+    } else {
+      schedulingRestrictions += 1;
+    }
+  });
+
+  return {
+    total: records.length,
+    roomAvailability,
+    schedulingRestrictions,
+  };
 }
 
 export const getRecovery = async (semester?: number, signal?: AbortSignal, schedules = false) => {

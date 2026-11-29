@@ -9,6 +9,7 @@ import ProfileAvatar from "../../../../components/ui/ProfileAvatar";
 import TableActionButton from "../../../../components/ui/TableActionButton";
 import { useToast } from "../../../../context/ToastContext";
 import { facultyEligibilityForSubject, subjectForSchedule } from "../facultyEligibility";
+import { instructorMeetingGroupKey } from "../instructorAssignmentScope";
 import { AVAILABILITY_WARNING_TITLE, isAvailabilityWarning } from "../../../../lib/availabilityWindows";
 import { LOAD_TIER_LABELS, basicLoadOf, loadTierForUnits, type LoadAllowances, type LoadTier } from "../../../../lib/facultyLoad";
 import { employmentLabel } from "../EmploymentBadge";
@@ -248,30 +249,29 @@ export default function AutoAssignModal({
 
   const groups = useMemo<SectionGroup[]>(() => {
     const map = new Map<string, SectionGroup>();
-    schedules
-      .filter((schedule) => schedule.instructorAssignmentVisible !== false && INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status))
-      .forEach((schedule) => {
-        const key = `${schedule.courseId}:${schedule.sectionId}`;
-        const existing = map.get(key);
-        if (existing) {
-          existing.schedules.push(schedule);
-          if (schedule.facultyId) existing.assignedFacultyId = schedule.facultyId;
-          return;
-        }
-        map.set(key, {
-          key,
-          courseId: schedule.courseId,
-          yearLevel: Number(subjects.find((subject) => subject.id === schedule.courseId)?.yearLevel ?? 1),
-          sectionId: schedule.sectionId,
-          sectionName: schedule.sectionName,
-          courseCode: schedule.courseCode,
-          courseName: schedule.courseName,
-          units: schedule.totalUnits,
-          schedules: [schedule],
-          assignedFacultyId: null,
-        });
+    schedules.forEach((schedule) => {
+      const key = instructorMeetingGroupKey(schedule);
+      const existing = map.get(key);
+      if (existing) {
+        existing.schedules.push(schedule);
+        return;
+      }
+      map.set(key, {
+        key,
+        courseId: schedule.courseId,
+        yearLevel: Number(subjects.find((subject) => subject.id === schedule.courseId)?.yearLevel ?? 1),
+        sectionId: schedule.sectionId,
+        sectionName: schedule.sectionName,
+        courseCode: schedule.courseCode,
+        courseName: schedule.courseName,
+        units: schedule.totalUnits,
+        schedules: [schedule],
+        assignedFacultyId: null,
       });
+    });
     return [...map.values()]
+      .filter((group) => group.schedules.every((schedule) => schedule.instructorAssignmentVisible !== false
+        && INSTRUCTOR_ASSIGNABLE_STATUSES.includes(schedule.status)))
       .map((group) => ({
         ...group,
         assignedFacultyId: group.schedules.every((schedule) => Boolean(schedule.facultyId))
@@ -342,32 +342,33 @@ export default function AutoAssignModal({
   function restoreAssignments(saved: InstructorAssignmentDraftPayload): QueuedAssignment[] {
     const restored: QueuedAssignment[] = [];
     const seenKeys = new Set<string>();
-    const seenSchedules = new Set<string>();
+    const groupsBySchedule = new Map(groups.flatMap((group) => group.schedules.map((schedule) => [schedule.id, group] as const)));
     for (const item of saved.assignments ?? []) {
-      if (seenKeys.has(item.key)) continue;
-      const group = groups.find((candidate) => candidate.key === item.key);
       const faculty = faculties.find((candidate) => candidate.id === item.faculty_id);
-      if (!group || !faculty || group.assignedFacultyId) continue;
-      const open = new Set(group.schedules
-        .filter((schedule) => !schedule.facultyId && canManageScheduleFaculty(schedule))
-        .map((schedule) => schedule.id));
-      const scheduleIds = item.schedule_ids.map(String).filter((id) => open.has(id) && !seenSchedules.has(id));
-      if (scheduleIds.length === 0) continue;
-      seenKeys.add(item.key);
-      scheduleIds.forEach((id) => seenSchedules.add(id));
-      restored.push({
-        key: group.key,
-        facultyId: faculty.id,
-        facultyName: faculty.name,
-        courseCode: group.courseCode,
-        courseName: group.courseName,
-        sectionName: group.sectionName,
-        units: group.units,
-        schedule: scheduleLabel(group),
-        mode: modesLabel(group),
-        scheduleIds,
-        conflict: null,
-      });
+      if (!faculty) continue;
+      const savedIds = new Set(item.schedule_ids.map(String));
+      // Drafts created before meeting groups were split still carry the saved meeting IDs.
+      const matchingGroups = new Set([...savedIds].map((id) => groupsBySchedule.get(id)));
+      for (const group of matchingGroups) {
+        if (!group || seenKeys.has(group.key) || group.assignedFacultyId) continue;
+        const scheduleIds = group.schedules.filter((schedule) => savedIds.has(schedule.id)
+          && !schedule.facultyId && canManageScheduleFaculty(schedule)).map((schedule) => schedule.id);
+        if (scheduleIds.length === 0) continue;
+        seenKeys.add(group.key);
+        restored.push({
+          key: group.key,
+          facultyId: faculty.id,
+          facultyName: faculty.name,
+          courseCode: group.courseCode,
+          courseName: group.courseName,
+          sectionName: group.sectionName,
+          units: group.units,
+          schedule: scheduleLabel(group),
+          mode: modesLabel(group),
+          scheduleIds,
+          conflict: null,
+        });
+      }
     }
     return restored;
   }
@@ -420,7 +421,7 @@ export default function AutoAssignModal({
       year_level: yearLevel || null,
       course_id: courseId || null,
       assignments: assignments.map((assignment) => ({
-        key: assignment.key,
+        key: assignment.scheduleIds[0],
         faculty_id: assignment.facultyId,
         schedule_ids: assignment.scheduleIds.map(Number),
       })),

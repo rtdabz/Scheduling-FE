@@ -47,11 +47,11 @@ import DataTable from "../../components/ui/DataTable";
 import { useDataTable } from "../../components/ui/useDataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCachedData, hasCachedData, loadCachedData, setCachedData } from "../../lib/dataCache";
-import { isIncomingInstructorAssignment } from "./SchedulerPanel/instructorAssignmentScope";
+import { instructorMeetingGroupKey, isIncomingInstructorAssignment } from "./SchedulerPanel/instructorAssignmentScope";
 import { useLiveRevision } from "../../hooks/useLiveRefresh";
 import { invalidateCacheGroups } from "../../lib/cacheGroups";
 import { publishLiveTopics } from "../../lib/liveUpdates";
-import { apiErrorMessage } from "../../lib/apiError";
+import { apiErrorMessage, apiErrorStatus } from "../../lib/apiError";
 import { availabilityWarningMessage, isOutsideAvailability } from "../../lib/availabilityWindows";
 import { proBonoOptionNote, type LoadTier } from "../../lib/facultyLoad";
 import ConfirmModal from "../../components/ui/ConfirmModal";
@@ -169,6 +169,8 @@ interface ApiSchedule {
   subject_id?: number;
   faculty_id: number | null;
   faculty_assignment_done?: boolean | number;
+  instructor_assignment_incoming?: boolean;
+  instructor_assignment_returnable?: boolean;
   instructor_assignment_visible?: boolean;
   delegation_returned_from_department_id?: number | null;
   section_teaching_department_id?: number | null;
@@ -189,6 +191,16 @@ interface ApiSchedule {
   room?: { room_code?: string; building?: string | null } | null;
   faculty?: PersonNameParts | null;
 }
+
+const assignmentGroupKey = (schedule: ApiSchedule): string => instructorMeetingGroupKey({
+  semesterId: schedule.semester_id,
+  departmentId: schedule.department_id,
+  sectionId: String(schedule.section_id ?? schedule.section?.section_name ?? ""),
+  courseId: String(schedule.course_id ?? schedule.subject_id ?? ""),
+  splitGroupId: schedule.split_group_id,
+  isHybrid: Boolean(schedule.is_hybrid),
+  preferredPattern: schedule.preferred_pattern,
+});
 interface AssignmentResponse {
   active_semester: ApiSemester | null;
   current_department_id?: number | null;
@@ -464,6 +476,7 @@ interface InstructorAssignmentProps {
 export interface InstructorAssignmentWorkspaceState {
   selectedDepartmentId: number | null;
   scheduleIds: number[];
+  completionScheduleIds: number[];
   allAssigned: boolean;
   assignmentDone: boolean;
 }
@@ -507,7 +520,7 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     assignedCount: number;
   } | null>(null);
   const [isReturningSections, setIsReturningSections] = useState(false);
-  const [returnSectionsOpen, setReturnSectionsOpen] = useState(false);
+  const [returnSectionsTarget, setReturnSectionsTarget] = useState<{ scheduleId: number; label: string }[] | null>(null);
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<AssignmentWarning[]>([]);
 
@@ -516,6 +529,9 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
   }, [isLoading, onWorkflowReady]);
 
   const liveRevision = useLiveRevision(["assignments", "schedules", "faculty", "users"]);
+  const semesterRevision = useLiveRevision(["settings"], true);
+  const expectedSemesterId = activeSemester?.id;
+  const loadedSemesterId = useRef(expectedSemesterId);
 
   useEffect(() => {
     let active = true;
@@ -528,9 +544,17 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
         const data = await loadCachedData<AssignmentResponse>(assignmentsCacheKey, async () => {
           const response = await api.get<AssignmentResponse>("/instructor-assignments");
           return response.data;
-        }, refreshToken > 0);
+        }, refreshToken > 0 || liveRevision > 0 || semesterRevision > 0 || conflictsRevision > 0);
 
         if (!active) return;
+        const nextSemesterId = data.active_semester?.id;
+        if (loadedSemesterId.current !== nextSemesterId) {
+          loadedSemesterId.current = nextSemesterId;
+          setFacultyAssignmentPopup(null);
+          setClearSectionTarget(null);
+          setReturnSectionsTarget(null);
+          setRefusedConflict(null);
+        }
         setDepartments(data.departments);
         setSubjects(data.subjects);
         setFaculties(data.faculties);
@@ -554,7 +578,7 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     return () => {
       active = false;
     };
-  }, [assignmentsCacheKey, refreshToken, user.department_id, liveRevision, conflictsRevision]);
+  }, [assignmentsCacheKey, refreshToken, user.department_id, liveRevision, semesterRevision, conflictsRevision]);
 
   useEffect(() => {
     const semesterId = activeSemester ? Number(activeSemester.id) : null;
@@ -608,24 +632,25 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
       !subject ||
       !department ||
       schedule.instructor_assignment_visible === false ||
-      (user.role === "program_head" && teachingProgramId != null && Number(teachingProgramId) !== Number(user.program_id)) ||
-      Number(teachingDepartmentId ?? subject.department_id) !== Number(currentDepartmentId) ||
       // VPAA approval is the source of truth: Draft, Submitted and Dean-review rows stay out of
       // view even when they already carry a retained instructor.
       !ASSIGNMENT_STATUSES.includes(schedule.status)
     ) {
       return [];
     }
-    const incoming = isIncomingInstructorAssignment({
-      category: (subject.course_category ?? subject.subject_category) === 'major' ? 'major' : 'minor',
-      departmentId: subject.department_id,
-      programId: subject.program_id,
-      teachingDepartmentId,
-      teachingProgramId,
-    }, {
-      departmentId: schedule.department_id,
-      programId: schedule.section?.program_id ?? schedule.program_id,
-    }, currentDepartmentId, user.role === 'program_head' ? Number(user.program_id) : null);
+    const incoming = schedule.instructor_assignment_incoming ?? (
+      Number(teachingDepartmentId ?? subject.department_id) === Number(currentDepartmentId)
+      && isIncomingInstructorAssignment({
+        category: (subject.course_category ?? subject.subject_category) === 'major' ? 'major' : 'minor',
+        departmentId: subject.department_id,
+        programId: subject.program_id,
+        teachingDepartmentId,
+        teachingProgramId,
+      }, {
+        departmentId: schedule.department_id,
+        programId: schedule.section?.program_id ?? schedule.program_id,
+      }, currentDepartmentId, user.role === 'program_head' ? Number(user.program_id) : null)
+    );
     return incoming ? [{ ...schedule, subject, department }] : [];
   }), [currentDepartmentId, departmentMap, schedules, subjectMap, user.program_id, user.role]);
 
@@ -735,11 +760,16 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     [assignmentSchedules, selectedDepartmentId],
   );
   useEffect(() => {
+    const closedGroups = new Set(departmentSchedules
+      .filter((schedule) => !INSTRUCTOR_ASSIGNABLE_STATUSES.some((status) => status === schedule.status))
+      .map(assignmentGroupKey));
+    const completionRows = departmentSchedules.filter((schedule) => !closedGroups.has(assignmentGroupKey(schedule)));
     onWorkspaceStateChange?.({
       selectedDepartmentId,
       scheduleIds: departmentSchedules.map((schedule) => schedule.id),
-      allAssigned: departmentSchedules.length > 0 && departmentSchedules.every((schedule) => schedule.faculty_id !== null),
-      assignmentDone: departmentSchedules.length > 0 && departmentSchedules.every((schedule) => Boolean(schedule.faculty_assignment_done)),
+      completionScheduleIds: completionRows.map((schedule) => schedule.id),
+      allAssigned: completionRows.length > 0 && completionRows.every((schedule) => schedule.faculty_id !== null),
+      assignmentDone: completionRows.length > 0 && completionRows.every((schedule) => Boolean(schedule.faculty_assignment_done)),
     });
   }, [departmentSchedules, onWorkspaceStateChange, selectedDepartmentId]);
   const sections = [...new Set(departmentSchedules.map(
@@ -761,8 +791,7 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
       getFacultyName(schedule),
     ].some((field) => (field ?? "").toLowerCase().includes(query));
   });
-  // Sections this department could not staff can go back to the offering department. Only a
-  // class with no instructor on any meeting qualifies; a staffed class stays here.
+  // The server checks the delegation and all meetings, including rows outside this view.
   const returnableClasses = useMemo(() => {
     const classes = new Map<string, AssignmentSchedule[]>();
     for (const schedule of sectionSchedules) {
@@ -770,12 +799,16 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
       classes.set(key, [...(classes.get(key) ?? []), schedule]);
     }
     return [...classes.values()]
-      .filter((meetings) => meetings.every((meeting) => meeting.faculty_id === null && isAssignmentEditable(meeting)))
+      .filter((meetings) => meetings.every((meeting) => meeting.instructor_assignment_returnable === true
+        && meeting.faculty_id === null && isAssignmentEditable(meeting)))
       .map((meetings) => ({
-        scheduleId: meetings[0].id,
+        scheduleId: Number(meetings[0].id),
         label: `${meetings[0].subject.course_code ?? meetings[0].subject.subject_code ?? "Course"} (${meetings[0].section?.section_name ?? "section"})`,
       }));
   }, [sectionSchedules]);
+  const returnSectionsCount = returnSectionsTarget?.length ?? 0;
+  const canReturnSelectedSections = returnSectionsTarget?.every((target) => returnableClasses
+    .some((eligible) => eligible.scheduleId === target.scheduleId)) ?? false;
   const clearableSectionSchedules = sectionSchedules.filter((schedule) => (
     schedule.faculty_id !== null
     && isAssignmentEditable(schedule)
@@ -942,6 +975,17 @@ const selectedSchedule = assignmentSchedules.find(
     setRefusedConflict(null);
   };
 
+  const refreshAfterSemesterChange = (err: unknown): boolean => {
+    if (apiErrorStatus(err) !== 409) return false;
+    setFacultyAssignmentPopup(null);
+    setClearSectionTarget(null);
+    setReturnSectionsTarget(null);
+    resetConflictHelp();
+    toast.error("Active semester changed", apiErrorMessage(err, "Review the active semester before trying again."));
+    publishLiveTopics(["assignments"]);
+    return true;
+  };
+
   const openAssignment = (schedule: AssignmentSchedule) => {
     if (assignmentLocked || !isAssignmentEditable(schedule)) return;
     resetConflictHelp();
@@ -970,6 +1014,7 @@ const selectedSchedule = assignmentSchedules.find(
     try {
       const response = await api.patch<AssignmentUpdateResponse>(`/instructor-assignments/${schedule.id}`, {
         faculty_id: facultyId,
+        expected_active_semester_id: expectedSemesterId,
       });
       setWarnings(response.data.warnings ?? []);
 
@@ -1014,6 +1059,7 @@ const selectedSchedule = assignmentSchedules.find(
         );
       }
     } catch (err) {
+      if (refreshAfterSemesterChange(err)) return;
       const conflict = facultyId === null ? null : instructorConflictFrom(err);
       if (conflict !== null && facultyId !== null) {
         resetConflictHelp();
@@ -1093,6 +1139,7 @@ const selectedSchedule = assignmentSchedules.find(
     try {
       const response = await api.post<ClearSectionResponse>("/instructor-assignments/clear", {
         section_ids: clearSectionTarget.sectionIds,
+        expected_active_semester_id: expectedSemesterId,
       });
       const updatedScheduleMap = new Map(response.data.schedules.map((schedule) => [schedule.id, schedule]));
       const updatedFacultyMap = new Map(response.data.faculties.map((faculty) => [faculty.id, faculty]));
@@ -1116,20 +1163,22 @@ const selectedSchedule = assignmentSchedules.find(
       );
       invalidateAssignmentDependents();
     } catch (err) {
-      setError(apiErrorMessage(err, "Unable to clear the section's instructors. Please try again."));
+      if (!refreshAfterSemesterChange(err)) {
+        setError(apiErrorMessage(err, "Unable to clear the section's instructors. Please try again."));
+      }
     } finally {
       setIsClearingSection(false);
     }
   };
 
   const returnUnassignedSections = async () => {
-    if (isReturningSections || assignmentLocked || returnableClasses.length === 0) return;
+    if (isReturningSections || assignmentLocked || !returnSectionsTarget || !canReturnSelectedSections) return;
     setIsReturningSections(true);
     setError("");
     try {
       const response = await api.post<{ schedules: ApiSchedule[]; sections_returned: number; message: string }>(
         "/instructor-assignments/return-sections",
-        { schedule_ids: returnableClasses.map((item) => Number(item.scheduleId)) },
+        { schedule_ids: returnSectionsTarget.map((item) => item.scheduleId), expected_active_semester_id: expectedSemesterId },
       );
       // Returned rows carry the return mark, which drops them from this workspace.
       const updatedScheduleMap = new Map(response.data.schedules.map((schedule) => [schedule.id, schedule]));
@@ -1143,14 +1192,16 @@ const selectedSchedule = assignmentSchedules.find(
         faculties,
         schedules: nextSchedules,
       });
-      setReturnSectionsOpen(false);
+      setReturnSectionsTarget(null);
       toast.success("Sections Returned", response.data.message);
       invalidateCacheGroups("assignments", "courses");
       invalidateAssignmentDependents();
       publishLiveTopics(["assignments", "courses"]);
     } catch (err) {
-      setError(apiErrorMessage(err, "Unable to return the sections. Please try again."));
-      setReturnSectionsOpen(false);
+      if (!refreshAfterSemesterChange(err)) {
+        setError(apiErrorMessage(err, "Unable to return the sections. Please try again."));
+        setReturnSectionsTarget(null);
+      }
     } finally {
       setIsReturningSections(false);
     }
@@ -1194,12 +1245,9 @@ const selectedSchedule = assignmentSchedules.find(
 
   const worklistClasses = useMemo<WorklistClass[]>(() => {
     const grouped = new Map<string, AssignmentSchedule[]>();
+    const lockedGroups = new Set(departmentSchedules.filter((schedule) => !isAssignmentEditable(schedule)).map(assignmentGroupKey));
     for (const schedule of visibleSchedules) {
-      const key = [
-        schedule.semester_id,
-        schedule.section_id ?? schedule.section?.section_name ?? "none",
-        schedule.subject.id,
-      ].join(":");
+      const key = assignmentGroupKey(schedule);
       grouped.set(key, [...(grouped.get(key) ?? []), schedule]);
     }
 
@@ -1227,7 +1275,7 @@ const selectedSchedule = assignmentSchedules.find(
         sectionName: primary.section?.section_name ?? "Unspecified section",
         facultyId: primary.faculty_id,
         facultyName: getFacultyName(primary),
-        locked: Boolean(assignmentLocked) || meetings.some((meeting) => !isAssignmentEditable(meeting)),
+        locked: Boolean(assignmentLocked) || lockedGroups.has(key),
         meetings: meetings
           .slice()
           .sort((left, right) => DAYS.indexOf(left.day) - DAYS.indexOf(right.day))
@@ -1255,7 +1303,7 @@ const selectedSchedule = assignmentSchedules.find(
       };
     }).sort((left, right) => left.courseCode.localeCompare(right.courseCode));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assignmentLocked, modalFaculties, modalSubjects, visibleSchedules]);
+  }, [assignmentLocked, departmentSchedules, modalFaculties, modalSubjects, visibleSchedules]);
 
   const popupConflictWarning = facultyAssignmentPopup?.facultyId
     ? checkModalFacultyConflict(facultyAssignmentPopup.facultyId, facultyAssignmentPopup.scheduleId)
@@ -1569,10 +1617,10 @@ const selectedSchedule = assignmentSchedules.find(
               </button>
               <button
                 type="button"
-                onClick={() => setReturnSectionsOpen(true)}
+                onClick={() => setReturnSectionsTarget(returnableClasses)}
                 disabled={Boolean(assignmentLocked) || isSaving || isReturningSections || returnableClasses.length === 0}
                 className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                title="Hand sections without an instructor back to the offering department. Sections with an instructor stay with you."
+                title="Return explicitly delegated sections without an instructor to the offering program or department."
               >
                 <Undo2 className="h-4 w-4" />
                 Return Unassigned ({returnableClasses.length})
@@ -1735,15 +1783,18 @@ const selectedSchedule = assignmentSchedules.find(
 
       <ConfirmModal
         appearance="workflow"
-        isOpen={returnSectionsOpen}
+        isOpen={returnSectionsTarget !== null}
         eyebrow="Cross-Department Assignment"
         title="Return unassigned sections?"
-        message={`Return ${returnableClasses.length} ${returnableClasses.length === 1 ? "section" : "sections"} without an instructor to ${selectedDepartment?.department_name ?? "the offering department"}: ${returnableClasses.slice(0, 8).map((item) => item.label).join(", ")}${returnableClasses.length > 8 ? ` and ${returnableClasses.length - 8} more` : ""}. They will assign instructors themselves. Sections that already have an instructor stay with your department.`}
+        message={canReturnSelectedSections
+          ? `Return ${returnSectionsCount} ${returnSectionsCount === 1 ? "section" : "sections"} to the offering timetable: ${returnSectionsTarget?.slice(0, 8).map((item) => item.label).join(", ")}${returnSectionsCount > 8 ? ` and ${returnSectionsCount - 8} more` : ""}.`
+          : "The eligible sections changed. Close this dialog and review the updated list."}
         confirmLabel="Return Sections"
         variant="warning"
         isConfirming={isReturningSections}
+        confirmDisabled={!canReturnSelectedSections || Boolean(assignmentLocked)}
         onConfirm={returnUnassignedSections}
-        onCancel={() => !isReturningSections && setReturnSectionsOpen(false)}
+        onCancel={() => !isReturningSections && setReturnSectionsTarget(null)}
       />
 
       {isConflictsOpen && (

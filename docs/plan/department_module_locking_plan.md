@@ -17,8 +17,8 @@ evaluation found, the order the fixes were made in, and the decisions left open.
 not department-scoped and stays open).
 
 The only sources of truth are the department's `programs` rows (exposed to the
-UI as `scheduling_ready` and `department_program_count` on `/api/me`) and the VPAA approval state derived by
-`CrossDepartmentApprovalGate::isOpen`.
+UI as `scheduling_ready` and `department_program_count` on `/api/me`) and the active
+term's VPAA approval state checked by `CrossDepartmentApprovalGate::isOpenFor`.
 
 ## Program Rooms access (2026-11-13)
 
@@ -58,11 +58,13 @@ relocking/unlocking, and a forbidden save with cached data.
   capabilities while `scheduling_ready === false`; nav items and
   `CapabilityRoute` lock through it. A module therefore locked only if its gate
   capability happened to be program-bound.
-- **VPAA condition:** `CrossDepartmentApprovalGate` opens Course Assignment only
-  when every active section in the active semester derives to `approved` (final
-  VPAA). Dean approval, pending, returned, recalled, or reset sections keep it
-  closed. Enforced on the API (`CourseTeachingAssignmentController`), on the route
-  (`CrossDepartmentApprovalRoute`), and in the sidebar (`lockCrossDepartmentItems`).
+- **VPAA condition.** `CrossDepartmentApprovalGate` opens Course Assignment when
+  the VPAA has approved every active section in the current semester within the
+  sender's scope. Program Heads use their own program when it has active
+  sections. Department offices and Program Heads without active sections in
+  their program use the department timetable. This applies to the API, route
+  and sidebar. Receiving colleges use the recorded source program and offering
+  section to determine which incoming classes are ready for staffing.
 
 ## Findings, in fix order
 
@@ -72,15 +74,18 @@ relocking/unlocking, and a forbidden save with cached data.
 | 2 | High | Sections, Academic Scheduling (Schedules), Facilities (Rooms), Curriculum, Courses, and Schedule History stayed open without a program because they are gated on `schedule.view`, which cannot become program-bound: the Cross-Department page, the dashboard and the Department page read through it. | Add an explicit `requiresProgram` flag to those nav items and their office routes; it locks them while `scheduling_ready === false`. Children inherit the parent's lock. |
 | 3 | Medium | Backend: curriculum writes (`curriculum.manage`) were accepted for a department with no program; every other write in these modules was already program-bound (`schedule.create` for sections and courses, `room.assign_program`). | Mark `curriculum.manage` `requires_program`. Reads stay on `schedule.view` (see finding 2). |
 | 4 | Medium | The lock state refreshed only on page load or navigation, so adding or removing a program did not unlock or relock the sidebar until then. Program writes already publish the `departments` live topic. | `AppLayout` refetches `/api/me` when the `departments` topic changes. |
-| 5 | None | Course Assignment's VPAA rule already matches the brief: only final VPAA approval opens it; recall, return, reset or new sections relock it. | No change. |
+| 5 | High | A term with no active sections left Course Assignment open. The frontend could also retain the previous term's approval after a switch. | Require an approved timetable in the active term and refresh the sidebar and route on term changes. |
+
+## Active semester changes
+
+Course Assignment stays locked when there is no active semester, no active
+timetable in the sender's scope, or any applicable section lacks final VPAA
+approval. Activating an academic year or semester checks that term's saved
+timetable. Reactivating a term with a fully approved timetable restores access.
+The sidebar and direct route recheck approval on a semester settings update.
 
 ## Open decisions
 
-- **Department with programs but no active sections this semester.**
-  `isOpen` treats "no sections" as open, so Course Assignment is available
-  before any schedule exists. Room borrowing shares `isOpen`, so this was left
-  unchanged (the brief says not to change scheduling logic). Changing it means
-  deciding the room-borrowing rule at the same time.
 - **Dean navigation** gets the same program lock for the five modules, because
   the rule is department-level. A Dean in a department without programs still
   has the Dashboard, Department, Instructors, Reports and Schedule History.

@@ -104,6 +104,7 @@ export default function CurriculumDetailPage() {
               isRemoving={isRemoving}
               canEdit={canEditCourses}
               programs={programs}
+              classificationRules={curriculum.classification_rules}
               onInitiateRemove={(cId) => setRemovingCourseId(cId)}
               onCancelRemove={() => setRemovingCourseId(null)}
               onConfirmRemove={handleRemoveCourse}

@@ -1,129 +1,630 @@
 .room-transfer-modal[role='dialog'] {
-  max-width: 1240px;
+  width: min(99vw, 1800px);
+  max-width: 100%;
+  max-height: min(93dvh, calc(100dvh - 16px), 950px);
+  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
   transition-property: opacity, transform;
 }
 
-[role='presentation']:has(> .room-transfer-modal) { transition-property: opacity; }
-[role='presentation']:has(> .submitted-transfers-modal) { z-index: 10000; }
+.unresolved-transfers-modal[role='dialog'] {
+  max-height: min(88dvh, calc(100dvh - 24px), 800px);
+  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+  transition-property: opacity, transform;
+}
+
+.room-transfer-modal header p,
+.unresolved-transfers-modal header p {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(254, 243, 199, 0.85);
+}
+
+[role='presentation']:has(> .room-transfer-modal) {
+  align-items: center;
+  padding: max(8px, 1.25vh) max(8px, 0.5vw);
+  transition-property: opacity;
+}
+
+[role='presentation']:has(> .submitted-transfers-modal),
+[role='presentation']:has(> .unresolved-transfers-modal) {
+  z-index: 10000;
+  align-items: center;
+  padding: max(12px, 2vh) max(12px, 1.5vw);
+}
 
 .room-transfer {
   position: relative;
-  padding: 20px;
-  color: #1a1410;
-  font-size: 14px;
-  line-height: 1.5;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  padding: 14px 18px 16px;
+  color: #0f172a;
+  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.room-transfer h2,
+.room-transfer h3,
+.room-transfer h4 {
+  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
 }
 
 .room-transfer p { margin: 0; }
-.room-transfer input[type='checkbox'] { width: 18px; height: 18px; flex-shrink: 0; accent-color: #4e0a10; cursor: pointer; }
+.room-transfer input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: #5a1220;
+  cursor: pointer;
+}
 .room-transfer input:disabled { cursor: not-allowed; }
-.room-transfer :is(button, input, [tabindex]):focus-visible { outline: 2px solid #4e0a10; outline-offset: 3px; }
+.room-transfer :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid #f5a623;
+  outline-offset: 2px;
+}
 
-.transfer-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 20px; }
-.transfer-schedules, .transfer-review { min-width: 0; }
-.transfer-review { display: flex; flex-direction: column; max-height: calc(100dvh - 160px); }
-.transfer-review > .transfer-section-heading, .transfer-review > .transfer-description { flex-shrink: 0; }
-.transfer-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
-.transfer-section-heading h3 { display: flex; align-items: baseline; gap: 9px; margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600; }
-.transfer-step { color: #4e0a10; font-family: 'DM Sans', system-ui, sans-serif; font-size: 12px; font-weight: 700; }
-.transfer-selection-count { flex-shrink: 0; border: 1px solid #e2d9d0; border-radius: 5px; padding: 3px 8px; color: #4e0a10; background: #fff; font-size: 12px; font-weight: 600; }
-.room-transfer .transfer-description { margin: 5px 0 14px; color: #5f5752; font-size: 13px; }
-.room-transfer .transfer-meta { margin-top: 4px; color: #625a54; font-size: 12px; line-height: 1.5; font-weight: 400; }
-.transfer-course, .transfer-room-name { font-weight: 600; }
-.transfer-table-scroll { max-height: min(60dvh, 640px); overflow: auto; border: 1px solid #e2d9d0; border-radius: 8px; background: #fff; }
-.transfer-table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-size: 13px; }
-.transfer-table thead { position: sticky; top: 0; z-index: 1; background: #f9fafb; }
-.transfer-table th { padding: 10px 12px; border-bottom: 1px solid #e5e7eb; color: #6b7280; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.025em; }
-.transfer-table th:first-child { width: 44px; padding: 0; }
-.transfer-table td { padding: 12px; vertical-align: top; border-bottom: 1px solid #f3f4f6; overflow-wrap: anywhere; }
-.transfer-table tbody tr { transition: background-color 150ms; }
-.transfer-table tbody tr:hover { background: #f9fafb; }
-.transfer-table tr:last-child td { border-bottom: 0; }
-.transfer-table tr[data-selected='true'] { background: #fcf8f5; }
-.transfer-table .transfer-select-cell { padding: 9px 0 9px 4px; }
-.transfer-checkbox-target { display: flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; cursor: pointer; }
-.transfer-class-cell { width: 24%; }
-.transfer-room-cell { width: 34%; }
-.transfer-meeting-time { max-width: 180px; }
-.transfer-notice { display: inline-block; border-radius: 4px; padding: 3px 7px; background: #fff3d9; color: #804b0d; font-size: 12px; line-height: 1.5; font-weight: 600; }
-.transfer-table .transfer-table-empty { padding: 32px 20px; text-align: center; color: #625a54; }
-.transfer-table-empty svg { margin: 0 auto 10px; color: #52755a; }
-.room-transfer .transfer-help { display: flex; align-items: flex-start; gap: 7px; margin-top: 12px; color: #625a54; font-size: 12px; }
-.transfer-help svg { flex-shrink: 0; margin-top: 2px; }
-.transfer-workflow { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid #e2d9d0; border-radius: 8px; background: #fff; }
-.transfer-finder { flex-shrink: 0; padding: 15px 16px; border-bottom: 1px solid #eee7e0; }
-.transfer-time-option { display: flex; align-items: center; gap: 9px; min-height: 32px; font-size: 13px; font-weight: 600; cursor: pointer; }
-.transfer-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; border: 1px solid transparent; border-radius: var(--btn-radius); padding: 10px 12px; font-size: var(--btn-font-size); line-height: 1.5; font-weight: 600; cursor: pointer; transition: background-color 150ms, border-color 150ms; }
-.transfer-button-primary { border-color: var(--btn-primary); background: var(--btn-primary); color: #fff; }
-.transfer-button-primary:hover:not(:disabled) { border-color: var(--btn-primary-hover); background: var(--btn-primary-hover); }
-.transfer-button-primary:active:not(:disabled) { background: var(--btn-primary-active); }
-.transfer-button-secondary { border-color: var(--btn-secondary-border); background: var(--btn-secondary-bg); color: var(--btn-secondary-text); }
-.transfer-button-secondary:hover:not(:disabled) { border-color: #94a3b8; background: var(--btn-secondary-hover); }
-.transfer-button:disabled { cursor: not-allowed; border-color: var(--btn-disabled-border); background: var(--btn-disabled-bg); color: var(--btn-disabled-text); }
-.transfer-finder .transfer-button { margin-top: 14px; }
-.transfer-results { display: flex; flex-direction: column; min-height: 0; padding: 14px 16px 16px; }
-.transfer-results-heading { display: flex; flex-shrink: 0; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
-.transfer-results-heading h4 { margin: 0; font-size: 13px; font-weight: 600; }
-.transfer-results-heading > span { flex-shrink: 0; color: #625a54; font-size: 12px; }
-.transfer-results-scroll { min-height: 0; max-height: min(43dvh, 430px); overflow-y: auto; padding: 3px; margin: -3px; scrollbar-gutter: stable; }
-.transfer-empty { padding: 18px 12px; border-radius: 6px; background: #f7f4f0; color: #625a54; font-size: 13px; }
-.transfer-proposal { border: 1px solid #e2d9d0; border-radius: 6px; padding: 10px; }
-.transfer-proposal + .transfer-proposal { margin-top: 10px; }
-.transfer-proposal[data-selected='true'] { border-color: #bd9fa0; }
-.transfer-proposal-select { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; font-weight: 600; cursor: pointer; }
-.transfer-proposal-state { margin-left: auto; color: #4e0a10; font-size: 12px; }
-.transfer-proposal[data-selected='false'] .transfer-proposal-state { color: #625a54; }
-.transfer-proposal-meeting { margin-top: 8px; overflow-wrap: anywhere; font-size: 13px; }
-.transfer-proposal-meeting + .transfer-proposal-meeting { padding-top: 10px; border-top: 1px solid #eee7e0; }
-.transfer-replacement { margin-top: 7px; padding: 7px 9px; border-left: 2px solid #bd9fa0; background: #fcf8f5; }
-.transfer-replacement .transfer-meta:first-child { margin-top: 0; }
-.transfer-replacement strong { font-weight: 600; }
-.room-transfer .transfer-available { display: flex; align-items: center; gap: 5px; margin-top: 6px; color: #256040; font-size: 12px; }
-.transfer-available svg { flex-shrink: 0; }
-.transfer-unresolved { margin-top: 10px; padding: 12px; border: 1px solid #edcf99; border-radius: 6px; background: #fff8eb; color: #804b0d; font-size: 12px; }
-.transfer-unresolved ul { margin: 5px 0 8px; }
-.transfer-confirm { flex-shrink: 0; padding: 14px 16px 16px; border-top: 1px solid #e2d9d0; background: #fcfaf7; }
-.transfer-confirm-count { font-size: 13px; font-weight: 600; }
-.transfer-confirm .transfer-button { margin-top: 12px; }
-.transfer-alert { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px !important; padding: 12px; border: 1px solid; border-radius: 6px; }
-.transfer-alert svg { flex-shrink: 0; margin-top: 1px; }
-.transfer-success { border-color: #bbd9c7; background: #eff9f2; color: #205737; }
-.transfer-error { flex-wrap: wrap; border-color: #e6bdba; background: #fff1f0; color: #9a2621; }
-.transfer-error button { min-height: 32px; padding: 3px 8px; text-decoration: underline; font-weight: 600; }
-.transfer-loading { display: flex; align-items: center; gap: 8px; padding: 24px 0; color: #625a54; }
+.transfer-layout {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 20px;
+}
+
+.transfer-schedules,
+.transfer-review {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.transfer-panel-toolbar {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.transfer-selection-count {
+  flex-shrink: 0;
+  border: 1px solid #5a1220;
+  border-radius: 6px;
+  padding: 2px 8px;
+  color: #5a1220;
+  background: rgba(90, 18, 32, 0.05);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.transfer-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms, border-color 140ms;
+}
+
+.transfer-toolbar-btn:hover:not(:disabled) {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.transfer-toolbar-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.room-transfer .transfer-meta {
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 400;
+}
+
+.transfer-course,
+.transfer-room-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.transfer-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #ffffff;
+}
+
+.transfer-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 13px;
+}
+
+/* Sticky header reusing the system-wide maroon table header styling from index.css. */
+.room-transfer .transfer-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.room-transfer .transfer-table thead th {
+  padding: 9px 12px !important;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.room-transfer .transfer-table thead th:first-child {
+  width: 40px;
+  padding: 0 !important;
+}
+
+.room-transfer .transfer-table td {
+  padding: 9px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid #f1f5f9;
+  overflow-wrap: anywhere;
+}
+
+.room-transfer .transfer-table tbody > tr {
+  transition: background-color 140ms;
+}
+
+.room-transfer .transfer-table tbody > tr.transfer-row-interactive {
+  cursor: pointer;
+}
+
+.room-transfer .transfer-table tbody > tr.transfer-row-disabled {
+  opacity: 0.72;
+}
+
+.room-transfer .transfer-table tbody > tr:not(.animate-pulse):not(:has(> td[colspan])):hover {
+  background-color: #f8fafc !important;
+}
+
+.room-transfer .transfer-table tbody > tr:not(.animate-pulse):not(:has(> td[colspan])):hover > td:first-child {
+  box-shadow: none;
+}
+
+.room-transfer .transfer-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.room-transfer .transfer-table tbody > tr[data-selected='true'],
+.room-transfer .transfer-table tbody > tr[data-selected='true']:hover {
+  background-color: rgba(90, 18, 32, 0.035) !important;
+}
+
+.room-transfer .transfer-table tbody > tr[data-selected='true'] > td:first-child,
+.room-transfer .transfer-table tbody > tr[data-selected='true']:not(.animate-pulse):not(:has(> td[colspan])):hover > td:first-child {
+  box-shadow: inset 3px 0 0 #5a1220 !important;
+}
+
+.transfer-table .transfer-select-cell {
+  padding: 5px 0 5px 4px;
+}
+
+.transfer-checkbox-target {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.transfer-class-cell { width: 26%; }
+.transfer-room-cell { width: 32%; }
+.transfer-meeting-time { max-width: none; }
+
+.transfer-table .transfer-table-empty {
+  padding: 36px 20px;
+  text-align: center;
+  color: #64748b;
+}
+
+.transfer-table-empty svg {
+  margin: 0 auto 8px;
+  color: #16a34a;
+}
+
+.room-transfer .transfer-help {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 14px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.transfer-help svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #64748b;
+}
+
+.transfer-workflow {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.transfer-finder {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.transfer-time-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.transfer-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms;
+}
+
+.transfer-button-primary {
+  border-color: #5a1220;
+  background: #5a1220;
+  color: #ffffff;
+}
+
+.transfer-button-primary:hover:not(:disabled) {
+  border-color: #430c17;
+  background: #430c17;
+}
+
+.transfer-button-primary:active:not(:disabled) {
+  background: #34070a;
+}
+
+.transfer-button-secondary {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+}
+
+.transfer-button-secondary:hover:not(:disabled) {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.transfer-button:disabled {
+  cursor: not-allowed;
+  border-color: #e2e8f0;
+  background: #f1f5f9;
+  color: #94a3b8;
+}
+
+.transfer-finder .transfer-button {
+  margin-top: 8px;
+}
+
+.transfer-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.transfer-results-subheading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.transfer-results-subheading h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+}
+
+.transfer-results-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 14px 12px;
+  scrollbar-gutter: stable;
+}
+
+.transfer-empty {
+  padding: 14px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+}
+
+.transfer-proposal {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #ffffff;
+  transition: border-color 140ms, background-color 140ms;
+}
+
+.transfer-proposal[data-selected='true'] {
+  border-color: rgba(90, 18, 32, 0.35);
+  box-shadow: inset 3px 0 0 #5a1220;
+}
+
+.transfer-proposal[data-selected='false'] {
+  background: #f8fafc;
+  opacity: 0.85;
+}
+
+.transfer-proposal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.transfer-proposal-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.transfer-proposal-state {
+  color: #5a1220;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.transfer-proposal[data-selected='false'] .transfer-proposal-state {
+  color: #64748b;
+}
+
+.transfer-proposal-meeting {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.transfer-proposal-meeting + .transfer-proposal-meeting {
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.transfer-replacement {
+  padding: 8px 10px;
+  border: 1px solid rgba(90, 18, 32, 0.14);
+  border-left: 3px solid #f5a623;
+  border-radius: 6px;
+  background: #fcfaf7;
+}
+
+.transfer-replacement strong {
+  font-weight: 700;
+}
+
+.room-transfer .transfer-available {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.transfer-available svg {
+  flex-shrink: 0;
+}
+
+.transfer-unresolved-summary-card {
+  padding: 9px 11px;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid #f5a623;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.transfer-confirm {
+  flex-shrink: 0;
+  padding: 10px 14px 12px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.transfer-confirm-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.transfer-confirm .transfer-button {
+  margin-top: 9px;
+}
+
+.transfer-alert {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px !important;
+  padding: 8px 12px;
+  border: 1px solid;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.transfer-alert svg { flex-shrink: 0; }
+.transfer-success { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
+.transfer-error { flex-wrap: wrap; border-color: #fecaca; background: #fef2f2; color: #991b1b; }
+.transfer-error button { min-height: 28px; padding: 2px 8px; text-decoration: underline; font-weight: 600; }
+
 .transfer-spinner { animation: transfer-spin 1s linear infinite; }
 @keyframes transfer-spin { to { transform: rotate(360deg); } }
 
-@media (max-width: 1023px) {
-  .transfer-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .transfer-review { max-height: none; }
-  .transfer-table-scroll, .transfer-results-scroll { max-height: none; overflow: visible; }
-  .transfer-results-scroll { scrollbar-gutter: auto; }
+@media (min-width: 1024px) and (min-height: 600px) {
+  .room-transfer-modal[role='dialog'] {
+    height: min(93dvh, calc(100dvh - 16px), 950px);
+  }
+  .room-transfer-modal-body {
+    overflow: hidden;
+  }
 }
 
-@media (min-width: 1024px) and (max-height: 600px) {
-  .transfer-review { max-height: none; }
+@media (min-width: 1280px) {
+  .room-transfer {
+    padding: 16px 22px 18px;
+  }
+  .transfer-layout {
+    gap: 24px;
+  }
+  .transfer-panel-toolbar {
+    padding: 12px 16px;
+  }
+  .room-transfer .transfer-table thead th {
+    padding: 10px 14px !important;
+  }
+  .room-transfer .transfer-table td {
+    padding: 11px 14px;
+  }
+  .transfer-finder,
+  .transfer-confirm {
+    padding: 11px 16px;
+  }
+  .transfer-results-scroll {
+    padding: 12px 16px 14px;
+  }
+}
+
+@media (max-width: 1023px), (min-width: 1024px) and (max-height: 599px) {
+  .room-transfer-modal-body {
+    overflow-y: auto;
+  }
+  .room-transfer {
+    flex: none;
+  }
+  .transfer-layout {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    gap: 16px;
+  }
+  .transfer-schedules,
+  .transfer-review,
+  .transfer-workflow,
+  .transfer-results {
+    overflow: visible;
+    min-height: auto;
+    height: auto;
+  }
+  .transfer-table-scroll,
+  .transfer-results-scroll {
+    max-height: none;
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
 }
 
 @media (max-width: 639px) {
-  .room-transfer { padding: 16px; }
-  .transfer-section-heading h3 { font-size: 17px; }
-  .transfer-selection-count { padding: 3px 6px; font-size: 11px; }
-  .transfer-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .transfer-table, .transfer-table tbody { display: block; }
-  .transfer-table tbody > tr { display: grid; grid-template-columns: 36px minmax(0, 1fr); padding: 12px 8px 12px 0; border-bottom: 1px solid #e2d9d0; }
+  .room-transfer { padding: 12px; }
+  .transfer-panel-toolbar { padding: 10px 12px; }
+  .transfer-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .transfer-table,
+  .transfer-table tbody { display: block; }
+  .transfer-table tbody > tr {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    padding: 10px 10px 10px 0;
+    border-bottom: 1px solid #e2e8f0;
+  }
   .transfer-table tbody > tr:last-child { border-bottom: 0; }
   .transfer-table td { width: auto; padding: 0 6px; border: 0; }
+  .room-transfer .transfer-table td { border: 0; padding: 0 6px; }
   .transfer-table .transfer-select-cell { grid-column: 1; grid-row: 1 / span 3; padding: 0; }
   .transfer-checkbox-target { width: 36px; min-height: 36px; }
   .transfer-class-cell { grid-column: 2; }
-  .transfer-table .transfer-room-cell, .transfer-table .transfer-status-cell { grid-column: 2; padding-top: 9px; }
+  .transfer-table .transfer-room-cell,
+  .transfer-table .transfer-status-cell { grid-column: 2; padding-top: 6px; }
   .transfer-meeting-time { max-width: none; }
   .transfer-table .transfer-table-empty { grid-column: 1 / -1; padding: 20px 12px; }
-  .transfer-finder, .transfer-results, .transfer-confirm { padding: 14px; }
+  .transfer-finder,
+  .transfer-confirm { padding: 12px; }
+  .transfer-results-scroll { padding: 10px 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .transfer-spinner { animation: none; }
-  .transfer-button { transition: none; }
+  .transfer-spinner,
+  .room-transfer .skeleton-shimmer,
+  .room-transfer .animate-pulse,
+  .unresolved-transfers-modal .animate-pulse { animation: none; }
+  .transfer-button,
+  .transfer-toolbar-btn,
+  .transfer-proposal { transition: none; }
 }

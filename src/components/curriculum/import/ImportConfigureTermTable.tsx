@@ -42,7 +42,7 @@ const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, {
  * of date, but the rule it found still says what an untouched course will be saved as.
  */
 const statusText = (status: ConfigureStatus, row: DraftRow, rule: ResolvedRow['rule']) => {
-  const ruleText = rule ? `By rule · ${rule.match_value}` : null;
+  const ruleText = rule ? `By rule · ${rule.match_kind === 'exact' ? 'Exact code ' : ''}${rule.match_value}` : null;
   const overrideText = rule && row.category && rule.category !== row.category ? `Overrides ${CATEGORY_LABELS[rule.category]} rule` : null;
   if (status === 'rule') return ruleText ?? CONFIGURE_STATUS_LABELS.rule;
   if (status === 'override') return overrideText ?? CONFIGURE_STATUS_LABELS.override;

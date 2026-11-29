@@ -1160,8 +1160,8 @@ export default function CurriculumImportPage() {
             setSettings(saved);
             setSettingsOpen(false);
             markChanged();
-            invalidateCacheGroups('settings');
-            toast.success('Settings saved', 'They apply to this and later imports. Existing curricula were not changed.');
+            invalidateCacheGroups('settings', 'curriculum');
+            toast.success('Settings saved', 'The current draft will use the new settings when you validate it again.');
           }}
         />
       )}

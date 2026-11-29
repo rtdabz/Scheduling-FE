@@ -28,13 +28,13 @@ vi.mock('../../lib/currentUser', () => ({ fetchCurrentUser: vi.fn(async () => JS
 import RoomRequests from './RoomRequests';
 import { clearDataCache, getCachedData, isCacheFresh, setCachedData } from '../../lib/dataCache';
 import { resetTimeGrid } from '../../lib/timeGrid';
-import { publishLiveTopics, stopLiveUpdates } from '../../lib/liveUpdates';
-import type { RoomOccupancyBlock, RoomRequest } from '../../lib/roomRequests';
+import { LIVE_UPDATE_EVENT, publishLiveTopics, stopLiveUpdates } from '../../lib/liveUpdates';
+import type { RoomBorrowingStatus, RoomOccupancyBlock, RoomRequest } from '../../lib/roomRequests';
 
 const SEMESTER = { id: 7, academic_year: '2026-2027', semester: '1st', is_active: true };
 const CACHE_KEY = 'page:rooms:room-requests:1';
 
-type Occupancy = { occupied: RoomOccupancyBlock[]; schedules: unknown[] };
+type Occupancy = { occupied: RoomOccupancyBlock[]; schedules: unknown[]; borrowing?: RoomBorrowingStatus };
 
 const occupancyOf = (occupied: RoomOccupancyBlock[] = [], schedules: unknown[] = []): Occupancy => ({ occupied, schedules });
 
@@ -64,10 +64,11 @@ const renderPage = (entry = '/') => render(
   </MemoryRouter>,
 );
 
-const openRequestForm = async () => {
+const openRequestForm = async (beforeOpen?: () => void) => {
   renderPage('/?room=102');
   await screen.findByRole('button', { name: /Request Room/i });
   await waitFor(() => expect((screen.getByRole('button', { name: /Request Room/i }) as HTMLButtonElement).disabled).toBe(false));
+  beforeOpen?.();
   fireEvent.click(screen.getByRole('button', { name: /Request Room/i }));
   return screen.findByRole('dialog', { name: 'Request Room' });
 };
@@ -276,8 +277,9 @@ describe('RoomRequests', () => {
 
   it('blocks choosing and submitting when availability fails, then allows it after retry (RR-04)', async () => {
     let fail = true;
-    occupancy = () => (fail ? Promise.reject(new Error('timeout')) : Promise.resolve({ data: occupancyOf() }));
-    const dialog = await openRequestForm();
+    const dialog = await openRequestForm(() => {
+      occupancy = () => (fail ? Promise.reject(new Error('timeout')) : Promise.resolve({ data: occupancyOf() }));
+    });
     fireEvent.change(within(dialog).getByLabelText(/Why do you need this room/), { target: { value: 'IT 1A lectures' } });
 
     const picker = await openPicker();
@@ -376,10 +378,11 @@ describe('RoomRequests', () => {
 
   it('ignores a late availability response from the previous semester (RR-06)', async () => {
     let releaseOld: (value: { data: Occupancy }) => void = () => undefined;
-    occupancy = (_roomId, params) => (params?.semester_id === 7
-      ? new Promise((resolve) => { releaseOld = resolve; })
-      : Promise.resolve({ data: occupancyOf() }));
-    const dialog = await openRequestForm();
+    const dialog = await openRequestForm(() => {
+      occupancy = (_roomId, params) => (params?.semester_id === 7
+        ? new Promise((resolve) => { releaseOld = resolve; })
+        : Promise.resolve({ data: occupancyOf() }));
+    });
 
     activeSemester = { ...SEMESTER, id: 8, semester: '2nd' };
     act(() => publishLiveTopics(['settings']));
@@ -392,13 +395,53 @@ describe('RoomRequests', () => {
     expect((within(picker).getByRole('button', { name: 'Start Monday 7:00 AM to 8:30 AM' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('locks new requests while changing semesters and until the owner timetable is approved', async () => {
+    const message = "Borrowing opens after final VPAA approval of the owning department's timetable for this semester.";
+    let ownerApproved = false;
+    occupancy = async (_roomId, params) => ({
+      data: {
+        ...occupancyOf(),
+        borrowing: params?.semester_id === 7 || ownerApproved
+          ? { open: true, message: null }
+          : { open: false, message },
+      },
+    });
+    renderPage('/?room=102');
+    const requestButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Request Room' });
+    await waitFor(() => expect(requestButton().disabled).toBe(false));
+
+    activeSemester = { ...SEMESTER, id: 8, semester: '2nd' };
+    act(() => window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['settings'] } })));
+    expect(requestButton().disabled).toBe(true);
+    await waitFor(() => expect(requestButton().title).toBe(message));
+    expect(post).not.toHaveBeenCalled();
+
+    ownerApproved = true;
+    act(() => publishLiveTopics(['approvals']));
+    await waitFor(() => expect(requestButton().disabled).toBe(false));
+  });
+
+  it('keeps Reject available when the room cannot be lent', async () => {
+    const message = "Borrowing opens after final VPAA approval of the owning department's timetable for this semester.";
+    occupancy = async () => ({ data: { ...occupancyOf(), borrowing: { open: false, message } } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /View request for NEE 201/ }));
+
+    expect(await screen.findByText(message)).toBeDefined();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Approve' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' }).disabled).toBe(false);
+  });
+
   it('updates the page cache and invalidates grant-dependent caches after a local change (RR-07)', async () => {
     post.mockResolvedValue({ data: { message: 'Room request approved.', data: { ...requestList[0], status: 'approved' } } });
     setCachedData('scheduler:initial-data:7', { rooms: [] });
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
     fireEvent.click(await screen.findByRole('button', { name: /View request for NEE 201/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /Approve/ }));
+    const approve = await screen.findByRole<HTMLButtonElement>('button', { name: /Approve/ });
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    fireEvent.click(approve);
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/room-requests/1/approve', { remarks: undefined }));
     await waitFor(() => {

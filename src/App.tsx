@@ -11,6 +11,7 @@ import { CROSS_DEPARTMENT_LOCKED_MESSAGE, useDepartmentScheduleStatus } from './
 import { lazyPage, registerPagePrefetch } from './lib/pagePrefetch';
 import ModuleArchiveTabs from './pages/vpaa/archive/ModuleArchiveTabs';
 import ArchiveRedirect from './pages/vpaa/archive/ArchiveRedirect';
+import InstructorAssignmentRedirect from './pages/ClassSchedules/InstructorAssignmentRedirect';
 import { dashboardPathForRole } from './lib/roles';
 
 const Dashboard = lazyPage(() => import('./pages/Dashboard'));
@@ -36,7 +37,6 @@ const ProgramHeadScheduleBuilder = lazyPage(() => import('./pages/program_head/S
 const ProgramHeadSchedules = lazyPage(() => import('./pages/program_head/Schedules'));
 const ProgramHeadSectionTimetables = lazyPage(() => import('./pages/program_head/SectionTimetables'));
 const Designations = lazyPage(() => import('./pages/shared/Designations'));
-const InstructorAssignment = lazyPage(() => import('./pages/ClassSchedules/InstructorAssignment'));
 const CrossDepartmentAssignments = lazyPage(() => import('./pages/ClassSchedules/CrossDepartmentAssignments'));
 const CourseTeachingAssignments = lazyPage(() => import('./pages/ClassSchedules/CourseTeachingAssignments'));
 const SecretaryCourses = lazyPage(() => import('./pages/secretary/Courses'));
@@ -61,16 +61,15 @@ registerPagePrefetch([
   [VpaaScheduleHistory, ['/schedule-history', '/dean/schedule-history', '/secretary/schedule-history', '/director/schedule-history', '/program_head/schedule-history']],
   [Settings, ['/settings']],
   [DeanSchedules, ['/dean/schedules']],
-  [SecretaryScheduleBuilder, ['/secretary/schedule-management', '/director/schedule-management']],
+  [SecretaryScheduleBuilder, ['/secretary/schedule-management', '/director/schedule-management', '/secretary/instructor-assignment', '/director/instructor-assignment']],
   [SecretarySchedules, ['/secretary/schedules', '/director/schedules']],
   [SecretarySectionTimetables, ['/secretary/section-timetables', '/director/section-timetables']],
   [SecretaryProgramRooms, ['/secretary/program-rooms', '/director/program-rooms']],
   [SecretaryCourses, ['/secretary/courses', '/director/courses', '/program_head/courses', '/dean/courses']],
   [SecretarySections, ['/secretary/sections', '/director/sections', '/program_head/sections', '/dean/sections']],
-  [InstructorAssignment, ['/secretary/instructor-assignment', '/director/instructor-assignment', '/program_head/instructor-assignment']],
   [CrossDepartmentAssignments, ['/secretary/cross-department-assignments', '/director/cross-department-assignments', '/program_head/cross-department-assignments']],
   [CourseTeachingAssignments, ['/secretary/course-assignments', '/director/course-assignments', '/program_head/course-assignments']],
-  [ProgramHeadScheduleBuilder, ['/program_head/schedule-management']],
+  [ProgramHeadScheduleBuilder, ['/program_head/schedule-management', '/program_head/instructor-assignment']],
   [ProgramHeadSchedules, ['/program_head/schedules']],
   [ProgramHeadSectionTimetables, ['/program_head/section-timetables']],
 ]);
@@ -194,13 +193,13 @@ const CrossDepartmentApprovalRoute = ({
   moduleName: string;
   children: React.ReactNode;
 }) => {
-  const { crossDepartmentUnlocked, loading } = useDepartmentScheduleStatus(getStoredUser()?.department_id);
+  const { crossDepartmentUnlocked, checkingCourseAssignment } = useDepartmentScheduleStatus(getStoredUser()?.department_id);
 
   // Every program of the office's department has a Program Head: Course Assignment is theirs.
   if (officeManagesNoProgram()) {
     return <LockedModuleView moduleName={moduleName} message={OFFICE_COURSE_ASSIGNMENT_LOCK_MESSAGE} />;
   }
-  if (loading) {
+  if (checkingCourseAssignment) {
     return <div className="flex min-h-[60vh] items-center justify-center" aria-label="Checking schedule approval" />;
   }
 
@@ -239,7 +238,7 @@ const SIGN_IN_PARAMS = ['reset_token', 'google_code', 'google_state', 'google_er
  * before the landing page existed, and the landing page code is never loaded. Set to true to
  * publish it.
  */
-const LANDING_PAGE_ENABLED = false;
+const LANDING_PAGE_ENABLED = true;
 
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
 
@@ -289,7 +288,7 @@ const departmentOfficeRoutes = (base: '/secretary' | '/director') => [
     <Route key={`${base}/curriculum/:id`} path={`${base}/curriculum/:id`} element={<CapabilityRoute requiresProgram capability="schedule.view" moduleName="Curriculum"><CurriculumDetailPage /></CapabilityRoute>} />,
     <Route key={`${base}/sections`} path={`${base}/sections`} element={<CapabilityRoute requiresProgram capability="schedule.view" moduleName="Sections"><SecretarySections /></CapabilityRoute>} />,
     <Route key={`${base}/instructors`} path={`${base}/instructors`} element={<CapabilityRoute capability="schedule.view" moduleName="Instructors"><Faculty /></CapabilityRoute>} />,
-    <Route key={`${base}/instructor-assignment`} path={`${base}/instructor-assignment`} element={<CapabilityRoute capability="schedule.assign_instructor" moduleName="Instructor Assignment"><InstructorAssignment /></CapabilityRoute>} />,
+    <Route key={`${base}/instructor-assignment`} path={`${base}/instructor-assignment`} element={<CapabilityRoute capability="schedule.assign_instructor" moduleName="Instructor Assignment"><InstructorAssignmentRedirect base={base} /></CapabilityRoute>} />,
     <Route key={`${base}/reports`} path={`${base}/reports`} element={<CapabilityRoute capability="schedule.view" moduleName="Reports"><Reports /></CapabilityRoute>} />,
     <Route key={`${base}/schedule-history`} path={`${base}/schedule-history`} element={<CapabilityRoute requiresProgram capability="schedule.view" moduleName="Schedule History"><VpaaScheduleHistory /></CapabilityRoute>} />,
     <Route key={`${base}/cross-department-assignments`} path={`${base}/cross-department-assignments`} element={<CapabilityRoute capability="schedule.assign_instructor" moduleName="Cross-Department"><CrossDepartmentAssignments /></CapabilityRoute>} />,
@@ -357,7 +356,7 @@ const appRouter = createBrowserRouter(createRoutesFromElements(
             <Route path="/program_head/curriculum/import" element={<CapabilityRoute requiresProgram capability="curriculum.manage" moduleName="Curriculum Import"><CurriculumImportPage /></CapabilityRoute>} />
             <Route path="/program_head/curriculum/:id" element={<CapabilityRoute requiresProgram capability="schedule.view" moduleName="Curriculum"><CurriculumDetailPage /></CapabilityRoute>} />
             <Route path="/program_head/sections" element={<CapabilityRoute requiresProgram capability="schedule.view" moduleName="Sections"><SecretarySections /></CapabilityRoute>} />
-            <Route path="/program_head/instructor-assignment" element={<CapabilityRoute capability="schedule.assign_instructor" moduleName="Instructor Assignment"><InstructorAssignment /></CapabilityRoute>} />
+            <Route path="/program_head/instructor-assignment" element={<CapabilityRoute capability="schedule.assign_instructor" moduleName="Instructor Assignment"><InstructorAssignmentRedirect base="/program_head" /></CapabilityRoute>} />
             <Route path="/program_head/reports" element={<CapabilityRoute capability="schedule.view" moduleName="Reports"><Reports /></CapabilityRoute>} />
             <Route path="/program_head/schedule-history" element={<CapabilityRoute requiresProgram capability="schedule.view" moduleName="Schedule History"><VpaaScheduleHistory /></CapabilityRoute>} />
             <Route path="/program_head/cross-department-assignments" element={<CapabilityRoute capability="schedule.assign_instructor" moduleName="Cross-Department"><CrossDepartmentAssignments /></CapabilityRoute>} />

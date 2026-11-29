@@ -2,9 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarSchedule, GanttDay } from '../vpaa/calendar/ganttLayout';
 import { clearDataCache } from '../../lib/dataCache';
+import { publishLiveTopics } from '../../lib/liveUpdates';
 import InstructorAssignment from './InstructorAssignment';
 import CrossDepartmentAssignments from './CrossDepartmentAssignments';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
+import type { ScheduleItem } from './SchedulerPanel/types';
 
 const { get, patch, post, useScheduler, autoAssign } = vi.hoisted(() => ({
   get: vi.fn(), patch: vi.fn(), post: vi.fn(), useScheduler: vi.fn(), autoAssign: vi.fn(),
@@ -42,6 +44,9 @@ const scheduleDefaults = {
   program_id: null as number | null,
   faculty_assignment_done: false, status: 'approved', day: 'Monday', start_time: '08:00:00', end_time: '09:30:00',
   instructor_assignment_visible: true,
+  instructor_assignment_incoming: undefined as boolean | undefined,
+  instructor_assignment_returnable: false,
+  split_group_id: null as string | null,
   section: { section_name: 'BLIS 1A' } as { section_name: string; program_id?: number | null }, room: { room_code: 'LIB-101' },
   faculty: { first_name: 'IT', last_name: 'Instructor' } as { first_name: string; last_name: string } | null,
 };
@@ -53,7 +58,7 @@ let payload: {
   subjects: ReturnType<typeof course>[]; schedules: ReturnType<typeof schedule>[]; faculties: typeof faculty[];
 };
 const scheduler = {
-  schedules: [] as Array<{ id: string; departmentId: number; programId: number | null; courseId: string; status: string; facultyAssignmentDone: boolean; instructorAssignmentVisible: boolean }>,
+  schedules: [] as Array<Pick<ScheduleItem, 'id' | 'departmentId' | 'programId' | 'courseId' | 'sectionId' | 'semesterId' | 'splitGroupId' | 'facultyAssignmentDone' | 'instructorAssignmentVisible'> & { status: string }>,
   subjects: [] as Array<{ id: string; category: string; departmentId: number; teachingDepartmentId: number | null; teachingProgramId: number | null; programId: number | null }>,
   faculties: [{ id: '10', departmentId: 6 }], userDepartmentId: 6, userProgramId: null as number | null,
   isLoading: false, facultyActionSlotId: null, canManageScheduleFaculty: () => true,
@@ -64,6 +69,7 @@ const scheduler = {
 const syncScheduler = () => {
   scheduler.schedules = payload.schedules.map((row) => ({
     id: String(row.id), departmentId: row.department_id, courseId: String(row.course_id),
+    sectionId: String(row.section_id), semesterId: row.semester_id, splitGroupId: row.split_group_id,
     programId: row.section.program_id ?? row.program_id,
     status: row.status, facultyAssignmentDone: row.faculty_assignment_done,
     instructorAssignmentVisible: row.instructor_assignment_visible,
@@ -176,6 +182,31 @@ describe('cross-department assignment visibility', () => {
     expect(screen.queryByRole('button', { name: 'Class 4' })).toBeNull();
   });
 
+  it('returns only the explicitly delegated class while keeping the implicit class available for staffing', async () => {
+    localStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 6, program_id: 8 }));
+    payload.subjects = [
+      course(1, { course_code: 'EXPLICIT 1', department_id: 6, program_id: 9, teaching_department_id: 6, teaching_program_id: 8 }),
+      course(2, { course_code: 'IMPLICIT 2', department_id: 6, program_id: 8, course_category: 'major', teaching_department_id: null }),
+    ];
+    const unstaffed = { department_id: 6, program_id: 9, faculty_id: null, faculty: null, section: { section_name: 'BSCD 1A', program_id: 9 } };
+    payload.schedules = [
+      schedule(1, { ...unstaffed, instructor_assignment_returnable: true }),
+      schedule(2, { ...unstaffed, instructor_assignment_returnable: true, day: 'Wednesday' }),
+      schedule(3, { ...unstaffed, course_id: 2 }),
+    ];
+    post.mockResolvedValue({ data: { schedules: [], sections_returned: 1, message: 'One section returned.' } });
+
+    render(<InstructorAssignment />);
+    await openDepartment('CIT');
+    expect(screen.getByText('IMPLICIT 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Return Unassigned (1)' }));
+    expect(screen.getByText(/Return 1 section to the offering timetable: EXPLICIT 1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Return Sections' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/instructor-assignments/return-sections', {
+      schedule_ids: [1], expected_active_semester_id: 1,
+    }));
+  });
+
   it('excludes denied receiving-program rows from departments, counts and deep links', async () => {
     payload.schedules[0].instructor_assignment_visible = false;
     window.history.replaceState(null, '', '/secretary/cross-department-assignments?department=7');
@@ -185,6 +216,18 @@ describe('cross-department assignment visibility', () => {
     expect(screen.queryByRole('button', { name: 'View CLIS timetable' })).toBeNull();
     expect(screen.queryByText('IT 101')).toBeNull();
     expect(workspace.mock.calls.at(-1)?.[0].scheduleIds).toEqual([]);
+  });
+
+  it('uses the same server classification as the pending badge for local and incoming classes', async () => {
+    payload.subjects = [course(1), course(2, { course_code: 'LOCAL 2' })];
+    payload.schedules = [
+      schedule(1, { instructor_assignment_incoming: true, faculty_id: null, faculty: null }),
+      schedule(2, { instructor_assignment_incoming: false, faculty_id: null, faculty: null, course_id: 2 }),
+    ];
+    render(<InstructorAssignment />);
+    await openDepartment();
+    expect(screen.getByText('IT 101')).toBeTruthy();
+    expect(screen.queryByText('LOCAL 2')).toBeNull();
   });
 
   it('excludes another receiving program even when the offering department differs', async () => {
@@ -282,7 +325,18 @@ describe('cross-department assignment visibility', () => {
     expect(clear.disabled).toBe(true); fireEvent.click(clear);
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Remove instructor from IT 101 BLIS 1A' }));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith('/instructor-assignments/1', { faculty_id: null }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/instructor-assignments/1', { faculty_id: null, expected_active_semester_id: 1 }));
+  });
+
+  it('refreshes assignments after the server detects a semester change', async () => {
+    patch.mockRejectedValueOnce({ response: { status: 409, data: { message: 'The active semester changed.' } } });
+    render(<InstructorAssignment />);
+    await openDepartment();
+    const remove = screen.getByRole('button', { name: 'Remove instructor from IT 101 BLIS 1A' });
+    fireEvent.click(remove);
+    await waitFor(() => expect(publishLiveTopics).toHaveBeenCalledWith(['assignments']));
+    expect(screen.getByRole('button', { name: 'Remove instructor from IT 101 BLIS 1A' })).toBeTruthy();
+    expect(patch).toHaveBeenCalledTimes(1);
   });
 
   it('does not offer another sibling teaching program to a program head', async () => {
@@ -348,5 +402,36 @@ describe('Cross-Department bulk actions', () => {
     await openDepartment();
     fireEvent.click(screen.getByRole('button', { name: 'Done Assigning' }));
     await waitFor(() => expect(scheduler.handleFacultyAssignmentDone).toHaveBeenCalledExactlyOnceWith(true, ['1']));
+  });
+
+  it.each([false, true])('excludes finalized classes from completion updates when the editable class is done: %s', async (done) => {
+    payload.schedules = [
+      schedule(1, { status: 'finalized', faculty_assignment_done: true }),
+      schedule(2, { section_id: 32, section: { section_name: 'BLIS 1B' }, faculty_assignment_done: done }),
+      schedule(3, { day: 'Wednesday' }),
+    ];
+    syncScheduler();
+    render(<CrossDepartmentAssignments />);
+    await openDepartment();
+    expect(screen.getByRole('region', { name: 'Section BLIS 1A' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: done ? 'Reassignment' : 'Done Assigning' }));
+    await waitFor(() => expect(scheduler.handleFacultyAssignmentDone).toHaveBeenCalledExactlyOnceWith(!done, ['2']));
+  });
+
+  it('uses the refreshed staffing state when an instructor is archived after completion', async () => {
+    scheduler.handleFacultyAssignmentDone.mockImplementationOnce(async () => {
+      payload.schedules = [schedule(1, { faculty_id: null, faculty: null, faculty_assignment_done: false })];
+      syncScheduler();
+      return true;
+    });
+    render(<CrossDepartmentAssignments />);
+    await openDepartment();
+    fireEvent.click(screen.getByRole('button', { name: 'Done Assigning' }));
+
+    await screen.findByText('0 of 1 classes assigned');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Done Assigning' }) as HTMLButtonElement).disabled).toBe(true));
+    expect((screen.getByRole('button', { name: 'Assign' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('combobox', { name: 'Instructor for IT 101 BLIS 1A' })).toBeTruthy();
   });
 });

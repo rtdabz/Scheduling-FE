@@ -1,5 +1,5 @@
 import { majorTeachingDepartmentId, requiredTeachingProgramId } from './facultyEligibility';
-import type { Subject } from './types';
+import type { ScheduleItem, Subject } from './types';
 
 type TeachingSubject = Pick<Subject, 'category' | 'departmentId' | 'programId' | 'teachingDepartmentId' | 'teachingProgramId'>;
 
@@ -8,6 +8,17 @@ interface OfferingScope {
   /** Program of the section receiving the class, independent of course ownership. */
   programId?: number | null;
 }
+
+type InstructorMeeting = Pick<ScheduleItem, 'semesterId' | 'departmentId' | 'sectionId' | 'courseId' | 'splitGroupId' | 'isHybrid' | 'preferredPattern'>;
+
+/** Match the server's InstructorAssignmentMeetings grouping. */
+export const instructorMeetingGroupKey = (meeting: InstructorMeeting): string => {
+  const scope = [meeting.semesterId, meeting.departmentId, meeting.sectionId, meeting.courseId];
+  const pattern = meeting.splitGroupId != null
+    ? ['split', meeting.splitGroupId]
+    : meeting.isHybrid ? ['hybrid'] : ['pattern', meeting.preferredPattern ?? null];
+  return JSON.stringify([...scope, ...pattern]);
+};
 
 /** Call with the effective per-class subject, after applying any returned-section assignment. */
 export const isIncomingInstructorAssignment = (

@@ -23,6 +23,8 @@ describe('notificationLink', () => {
     expect(notificationLink('incoming_cross_department_courses', 'secretary')).toBe('/secretary/cross-department-assignments');
     expect(notificationLink('incoming_cross_department_courses', 'program_head')).toBe('/program_head/cross-department-assignments');
     expect(notificationLink('incoming_cross_department_courses', 'dean')).toBeUndefined();
+    expect(notificationLink('incoming_cross_department_courses', 'secretary', { awaiting_vpaa_approval: true })).toBeUndefined();
+    expect(notificationLink('incoming_cross_department_course', 'program_head', { awaiting_vpaa_approval: false })).toBe('/program_head/cross-department-assignments');
     expect(notificationLink('cross_department_instructors_released', 'secretary')).toBe('/secretary/cross-department-assignments');
     // Returned sections are the offering department's to staff again.
     expect(notificationLink('cross_department_sections_returned', 'secretary')).toBe('/secretary/instructor-assignment');
@@ -34,6 +36,15 @@ describe('notificationLink', () => {
     expect(notificationLink('schedule_submitted', 'secretary')).toBe('/secretary/schedules');
     expect(notificationLink('schedule_approved_by_dean', 'vpaa')).toBe('/schedules/approval');
     expect(notificationLink('schedule_approved_by_dean', 'dean')).toBe('/dean/schedules');
+  });
+
+  it('opens the offering department in Cross-Department for receiving-side staffing updates', () => {
+    expect(notificationLink('instructor_assigned', 'program_head', { source_department_id: 7 }))
+      .toBe('/program_head/cross-department-assignments?department=7');
+    expect(notificationLink('instructor_assignment_released', 'secretary', { source_department_id: 4 }))
+      .toBe('/secretary/cross-department-assignments?department=4');
+    expect(notificationLink('instructor_assigned', 'program_head', { department_id: 7 }))
+      .toBe('/program_head/instructor-assignment');
   });
 
   it('sends returned schedules back to the builder for schedulers', () => {

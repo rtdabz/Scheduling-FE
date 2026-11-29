@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { CalendarDays, ChevronDown, Plus } from 'lucide-react';
 import type { CurriculumCourse, CurriculumCourseHours, CurriculumHoursDefaults, CurriculumSemester, Program } from '../../types/curriculum';
 import CourseTable from './CourseTable';
-import AddCourseModal from './AddCourseModal';
+import AddCourseModal, { type CoursePayload } from './AddCourseModal';
+import type { ClassificationRule } from '../../lib/curriculumImport/types';
 import EditCourseModal, { type EditCourseFormData } from './EditCourseModal';
 import EditCourseHoursModal from './EditCourseHoursModal';
 
@@ -19,18 +20,12 @@ interface SemesterCardProps {
   isRemoving: boolean;
   canEdit?: boolean;
   programs?: Program[];
+  classificationRules?: readonly ClassificationRule[];
   onInitiateRemove: (courseId: number) => void;
   onCancelRemove: () => void;
   onConfirmRemove: (courseId: number, courseCode: string) => void;
   onAddCourseToSemester: (
-    courses: Array<{
-      rowId: string;
-      courseCode: string;
-      courseName: string;
-      courseCategory: 'major' | 'minor';
-      lecUnits: number;
-      labUnits: number;
-    }>,
+    courses: CoursePayload[],
     yearLevel: number,
     semester: number,
     onProgress?: (rowId: string, status: 'saving' | 'success' | 'error', errorMsg?: string) => void
@@ -61,6 +56,7 @@ export default function SemesterCard({
   isRemoving,
   canEdit = true,
   programs = [],
+  classificationRules,
   onInitiateRemove,
   onCancelRemove,
   onConfirmRemove,
@@ -78,14 +74,7 @@ export default function SemesterCard({
   const [isEditing, setIsEditing] = useState(false);
 
   const handleSaveCourses = async (
-    courseRequests: Array<{
-      rowId: string;
-      courseCode: string;
-      courseName: string;
-      courseCategory: 'major' | 'minor';
-      lecUnits: number;
-      labUnits: number;
-    }>,
+    courseRequests: CoursePayload[],
     yearLevel: number,
     semester: number,
     onProgress?: (rowId: string, status: 'saving' | 'success' | 'error', errorMsg?: string) => void
@@ -204,6 +193,7 @@ export default function SemesterCard({
           isOpen={isAddOpen}
           yearLevel={semester.year_level}
           semester={semester.semester}
+          classificationRules={classificationRules}
           onClose={() => setIsAddOpen(false)}
           onSaveCourses={handleSaveCourses}
         />

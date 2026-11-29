@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../lib/api';
-import { getCachedData, hasCachedData, loadCachedData } from '../lib/dataCache';
+import { getCachedData, hasCachedData, setCachedData } from '../lib/dataCache';
 import { useLiveRevision } from './useLiveRefresh';
 import { getStoredUser } from '../lib/storedUser';
 
@@ -34,7 +34,7 @@ export const DEAN_REQUIRED_MESSAGE =
   'Submission unavailable. Please assign a Department Dean before submitting the schedule.';
 
 export const CROSS_DEPARTMENT_LOCKED_MESSAGE =
-  'Cross-Department assignments will be available once all schedules are approved by the VPAA.';
+  'Course Assignment opens after final VPAA approval of the timetable for the active semester.';
 
 interface StageCounts {
   draft: number;
@@ -57,8 +57,9 @@ interface UseDepartmentScheduleStatusReturn {
   canSubmit: boolean;
   hasDean: boolean;
   crossDepartmentPending: number;
-  /** True once every schedule of the department has final VPAA approval. */
+  /** True once the current term's applicable timetable has final VPAA approval. */
   crossDepartmentUnlocked: boolean;
+  checkingCourseAssignment: boolean;
   loading: boolean;
   error: string | null;
   refetch: () => void;
@@ -81,13 +82,15 @@ export function useDepartmentScheduleStatus(
   const [departmentName, setDepartmentName] = useState(cachedStatus?.department_name ?? '');
   const [hasDean, setHasDean] = useState(cachedStatus?.has_dean ?? true);
   const [crossDepartmentPending, setCrossDepartmentPending] = useState(cachedStatus?.cross_department_pending ?? 0);
-  const [crossDepartmentUnlocked, setCrossDepartmentUnlocked] = useState(cachedStatus?.cross_department_unlocked ?? false);
+  const [approval, setApproval] = useState<{ key: string; unlocked: boolean } | null>(null);
   const [loading, setLoading] = useState(!!departmentId && !hasCachedData(statusCacheKey));
   const [error, setError] = useState<string | null>(null);
   const [fetchKey, setFetchKey] = useState(0);
 
   const refetch = useCallback(() => setFetchKey(k => k + 1), []);
-  const liveRevision = useLiveRevision(['approvals', 'schedules', 'sections', 'assignments', 'users']);
+  const liveRevision = useLiveRevision(['approvals', 'schedules', 'sections', 'assignments', 'users'], true);
+  const semesterRevision = useLiveRevision(['settings']);
+  const approvalKey = `${statusCacheKey}:${semesterRevision}`;
 
   useEffect(() => {
     if (!departmentId) return;
@@ -98,26 +101,21 @@ export function useDepartmentScheduleStatus(
       setLoading(liveRevision === 0 && !hasCachedData(statusCacheKey));
       setError(null);
       try {
-        const data = await loadCachedData<DepartmentScheduleStatusData>(
-          statusCacheKey,
-          async () => {
-            const res = await api.get<DepartmentScheduleStatusData>(
-              `/departments/${departmentId}/schedule-status`
-            );
-            return res.data;
-          },
-          true
+        const { data } = await api.get<DepartmentScheduleStatusData>(
+          `/departments/${departmentId}/schedule-status`
         );
         if (!cancelled) {
+          setCachedData(statusCacheKey, data);
           setSections(data.sections);
           setDepartmentName(data.department_name);
           setHasDean(data.has_dean ?? true);
           setCrossDepartmentPending(data.cross_department_pending ?? 0);
-          setCrossDepartmentUnlocked(data.cross_department_unlocked ?? false);
+          setApproval({ key: approvalKey, unlocked: data.cross_department_unlocked === true });
         }
       } catch {
         if (!cancelled) {
           setError('Failed to load department schedule status.');
+          setApproval({ key: approvalKey, unlocked: false });
         }
       } finally {
         if (!cancelled) {
@@ -131,7 +129,7 @@ export function useDepartmentScheduleStatus(
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [departmentId, fetchKey, statusCacheKey, liveRevision]);
+  }, [departmentId, fetchKey, statusCacheKey, liveRevision, approvalKey]);
 
   const stageCounts: StageCounts = useMemo(() => ({
     draft: sections.filter(s => s.status === 'draft' || s.status === 'revision').length,
@@ -181,7 +179,8 @@ export function useDepartmentScheduleStatus(
     canSubmit,
     hasDean,
     crossDepartmentPending,
-    crossDepartmentUnlocked,
+    crossDepartmentUnlocked: Boolean(departmentId && approval?.key === approvalKey && approval.unlocked),
+    checkingCourseAssignment: Boolean(departmentId && approval?.key !== approvalKey),
     loading,
     error,
     refetch,

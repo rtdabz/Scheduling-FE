@@ -205,10 +205,23 @@ includes its expected active semester so a stale save cannot silently move work
 into another semester. A new semester's assignment sends a new notification even
 when the target department is the same as before.
 
-**A major is never delegated.** It belongs to the department and program that
-offers it, so `PATCH /api/course-teaching-assignments/{course}` refuses one with
-422. Only a minor — a GEC or GEE service subject — may be handed to another
-college.
+**Cross-college handoffs follow the source offering's VPAA approval.** Program
+Heads can send a handoff after final approval of their program's timetable. Its
+own offerings become available to the receiving college at that same approval
+scope. A handoff for a returned section uses its offering program's approval.
+Other offerings of a shared course and existing handoffs without a recorded
+source program use the offering college's approval. The receiving worklist,
+pending count and staffing actions apply the same rule. Saved handoffs whose
+plotted offerings are still waiting for approval are announced without a
+staffing link.
+
+**Majors and minors can be delegated.** A major may go to another college as
+a whole, to a named program in another college, or to an eligible sibling
+program in its own college. A handoff within its own college requires a named
+program. A named teaching program limits instructor eligibility to that
+program. Department-only handoffs use the receiving college's instructor pool.
+The Course Assignment API reports `delegable` for both categories and
+`is_major` identifies courses that need the same-college program check.
 
 **Anyone may record the decision; the list is not shared.** The colleges settle
 between themselves who teaches what, so any secretary or program head may record
@@ -562,17 +575,30 @@ When Course Assignment hands a course from program A to a different program B an
 programs have active assigned Program Heads, exclude that course from A's course list,
 scheduling choices, and instructor-assignment list, including the source department office.
 B retains its existing instructor-assignment workflow. If either program lacks an active
-Program Head, retain the existing visibility rules. Course Assignment itself remains available
-for reviewing/removing the delegation. The backend enforces these selections; saved timetable
-rows and conflict occupancy remain intact. Retained course references are read-only and returned
+Program Head, retain the existing visibility rules. Course Assignment allows reviewing and
+removing the delegation when its active term has final VPAA approval. The backend enforces
+these selections and retains saved timetable rows and conflict occupancy. Retained course references are read-only and returned
 classes follow their own section assignment. User/assignment changes refresh the filtered lists.
 
-Cross-Department keeps existing assigned instructors visible when the source
-schedule returns to draft, revision, submission, or review. Visibility does not
-permit editing: instructor changes and completion actions still require the
-existing assignment stage. Unassigned classes before VPAA approval remain hidden.
-Delegations between different programs in the same college also belong in this
-workspace; ordinary classes taught by their own program do not.
+Course Assignment requires an active semester and a timetable with final VPAA approval
+in the sender's program or department scope. A newly activated academic period stays
+locked until its timetable is approved. Returning to a fully approved period restores access.
+
+Cross-Department shows classes after final VPAA approval of the applicable
+offering timetable. Classes in draft, revision, submission or review stay out of
+the workspace. Any existing instructor is retained in the saved schedule.
+Instructor changes and completion require the assignment stage.
+
+Plain Instructor Assignment links open local staffing in Schedule Management.
+A saved Instructor Assignment link with a department points to that offering
+department in Cross-Department.
+
+Cross-Department identifies an incoming class using the offering section's
+program and the effective semester-specific teaching assignment. This includes
+handovers between different programs in the same college. The pending badge
+counts one class per section and course when an approved meeting still needs an
+instructor. Course Assignment reports the receiver's visible meeting count,
+class count and pending class count.
 
 Ranked instructor suggestions and generated conflict reassignment options are
 retired. Users choose instructors through the existing manual selection and
@@ -716,12 +742,12 @@ Implemented from [curriculum_document_import_plan](curriculum_document_import_pl
 - Terms stay `1` First Semester, `2` Second Semester, `3` Summer. A term comes only from the document's own label or Summer heading, never from column order or code. An absent Summer is not created; an explicitly empty group is reported and not created.
 - Source values and reviewer values are kept separately. Every difference between them (code, title, credits), every extraction flag (look-alike codes, blank or merged numeric cells), every printed-versus-calculated group total mismatch, every group without a printed total, and every category override is a **required review**: import is blocked until the reviewer records a reason. Nothing is silently repaired or dropped.
 - Prerequisites are `none`, confirmed `courses` (draft rows, with an explicit all/any connector when there are several), or a recorded `condition`. Unreviewed source text blocks import. Self-references and cycles are errors; references to the same or a later term are flagged for review, not converted into co-requisites. Conditions are recorded, not enforced.
-- Classification precedence: reviewer choice (override needs a reason), exact code rule, longest prefix rule, otherwise the reviewer must choose. Unknown codes are never defaulted to Major. A prefix ends at a space, digit, or separator (`IT` matches `IT 101`/`IT101`, not `ITEM 101`).
+- Department classification rules normalize course codes by trimming, collapsing whitespace, and uppercasing. An exact rule matches the complete code and takes priority over prefix rules. Among prefixes, the longest literal match supplies the default. For example, with prefix `IT` set to Major and exact `IT 101` set to Minor, `IT 1010` still follows the `IT` prefix. An explicit category selection takes precedence. Imports and direct course creation require a choice when no rule matches. In the manual curriculum batch form, the Major default applies to unmatched new courses and an automatic choice retains a reused course's stored category.
 - Existing department courses with the same normalized code are reused unchanged only when category and credits match; mismatches block, a title mismatch needs review, archived matches block. Import never edits, reclassifies, or re-delegates an existing course.
 - Credits stay in whole units (the course schema is integer); fractional credits are rejected. New courses store credits in the legacy `lecture_hours`/`lab_hours`/`units` fields exactly as manual encoding does, so scheduling behaves identically. Per-placement minutes are frozen from the department's rates (`lecture_minutes = lec × rate`, `laboratory_minutes = lab × rate`; total credits are independent of minutes).
 - The scheduler still uses the legacy 60/180 minutes-per-unit derivation. Saving other rates is allowed, but every import under them must acknowledge that the recorded minutes are not yet used for scheduling.
 - A row describing total hours (for example `Practicum (486 hours)`) must have an explicit basis: `weekly` from credits, or `total_hours` (no weekly minutes). Both require review. Weekly hours are never inferred from total hours. The scheduler does not yet honour `total_hours`; such a course would still be scheduled from its credits, so it should not be scheduled until a supported basis exists.
-- Only the department Secretary or Director may change import settings; other `curriculum.manage` holders can read them. Saving replaces rates and rules atomically with an expected revision, rejects duplicate rules, requires acknowledgment of more specific rules that override broader prefixes, and never recalculates existing placements, courses, or schedules.
+- The department Secretary or Director can open **Classification rules** from the Curriculum list or **Import settings** in the import wizard. Other `curriculum.manage` holders can read the settings. Saving replaces rates and rules atomically with an expected revision and rejects duplicate normalized values within each match type. Confirmation applies when a longer prefix sets a different category from a shorter prefix. The settings apply when a new course is saved or a draft import is revalidated.
 - Commit reruns authorization and validation inside one transaction with the department row locked, rejects a changed settings revision or a changed draft/catalog fingerprint (409), and rolls back everything on any failure. A repeated `request_key` with the same body returns the recorded outcome; with a different body it conflicts.
 
 ## Person names: title and credentials

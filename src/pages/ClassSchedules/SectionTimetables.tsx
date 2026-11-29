@@ -72,7 +72,7 @@ export default function SectionTimetables() {
   const [isLoading, setIsLoading] = useState(!cached);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
-  const liveRevision = useLiveRevision(["schedules", "sections"]);
+  const liveRevision = useLiveRevision(["schedules", "sections", "settings"], true);
 
   useEffect(() => {
     const controller = new AbortController();

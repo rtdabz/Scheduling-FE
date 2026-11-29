@@ -313,11 +313,7 @@ export const mapApiSections = (
   semester: ApiSemesterRecord | null,
 ): Section[] =>
   sections
-    .filter((s) => {
-      if (!semester) return true;
-      if (s.semester_id && Number(s.semester_id) === Number(semester.id)) return true;
-      return !!(semester.semester && s.semester === semester.semester && s.academic_semester?.academic_year === semester.academic_year);
-    })
+    .filter((s) => semester !== null && Number(s.semester_id) === Number(semester.id))
     .map((s): Section => ({
       id: s.id.toString(),
       name: s.section_name,
@@ -382,7 +378,7 @@ export const mapInitialData = (
   const filteredSections = mapApiSections(initialData.sections, semester);
 
   const filteredSchedules = mapApiSchedulesWithSignatories(
-    initialData.schedules.filter((item) => !semester || Number(item.semester_id) === Number(semester.id)),
+    initialData.schedules.filter((item) => semester && Number(item.semester_id) === Number(semester.id)),
     initialData.schedule_signatories,
   );
 
@@ -401,7 +397,7 @@ export const mapInitialData = (
     canEditProgramIds: initialData.can_edit_program_ids?.map(Number) ?? null,
     hasDean: initialData.has_dean !== false,
     schedulesTruncated: initialData.schedules_truncated === true,
-    occupancy: mapOccupancy(initialData.schedule_occupancy, semester?.id),
+    occupancy: semester ? mapOccupancy(initialData.schedule_occupancy, semester.id) : [],
   };
 };
 

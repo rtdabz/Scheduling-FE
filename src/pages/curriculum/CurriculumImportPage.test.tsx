@@ -512,7 +512,9 @@ describe('curriculum import page', () => {
     const source = (code: string) => categorySelect(code).nextElementSibling!.textContent;
     const resolvedRow = (row_id: string, code: string, semesterValue: 1 | 2, rule: 'major' | 'minor' | null) => ({
       row_id, code, title: code, year_level: 1, semester: semesterValue, lecture_units: 2, lab_units: 1, total_credits: 3, category: null,
-      rule: rule && { id: 1, match_kind: 'prefix' as const, match_value: code.split(' ')[0], category: rule },
+      rule: rule && (code === 'GEC 1'
+        ? { id: 2, match_kind: 'exact' as const, match_value: code, category: rule }
+        : { id: 1, match_kind: 'prefix' as const, match_value: code.split(' ')[0], category: rule }),
       catalog: { action: 'create' as const, course_id: null, course: null },
       lecture_minutes: 120, laboratory_minutes: 180, weekly_contact_minutes: 300,
     });
@@ -544,7 +546,7 @@ describe('curriculum import page', () => {
     expect(category('IT 101')).toBe('');
     expect(categorySelect('IT 101').selectedOptions[0].textContent).toBe('Major (rule)');
     expect(categorySelect('GEC 1').selectedOptions[0].textContent).toBe('Minor (rule)');
-    expect([source('IT 101'), source('GEC 1'), source('NSTP 1')]).toEqual(['By rule · IT', 'By rule · GEC', 'Needs category']);
+    expect([source('IT 101'), source('GEC 1'), source('NSTP 1')]).toEqual(['By rule · IT', 'By rule · Exact code GEC 1', 'Needs category']);
     expect(document.querySelector('[data-row-id="r1"]')?.textContent).toContain('5 h');
     expect(document.querySelector('[data-row-id="r1"]')?.textContent).toContain('2 h lec, 3 h lab');
     expect(document.querySelector('[data-row-id="r1"]')?.textContent).not.toContain('existing course');

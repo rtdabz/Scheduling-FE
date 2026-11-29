@@ -1,12 +1,43 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Info, LoaderCircle, Search } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  DoorOpen,
+  FlaskConical,
+  Info,
+  LoaderCircle,
+  MapPin,
+  Presentation,
+  Search,
+} from 'lucide-react';
 import Modal from '../ui/Modal';
 import ConfirmModal from '../ui/ConfirmModal';
+import Skeleton from '../ui/Skeleton';
 import SecretaryRoomTransferRequests from './SecretaryRoomTransferRequests';
 import RoomTransferRequests from './RoomTransferRequests';
+import UnsuccessfulTransfersModal from './UnsuccessfulTransfersModal';
 import api from '../../lib/api';
-import { getRecovery, recoveryError, recoveryGroupWorkflow, roomReassignmentActivity, ROOM_TRANSFER_STATUS_LABELS, type RecoveryData, type RecoveryPlan, type RoomReassignmentActivity, type RoomTransferRequest } from '../../lib/roomRecovery';
+import {
+  buildUnresolvedFailureRecords,
+  getRecovery,
+  recoveryError,
+  recoveryGroupWorkflow,
+  roomReassignmentActivity,
+  ROOM_TRANSFER_STATUS_LABELS,
+  summarizeFailureRecords,
+  type FailureRecordSummary,
+  type RecoveryData,
+  type RecoveryMeeting,
+  type RecoveryPlan,
+  type RecoveryRoom,
+  type RecoverySchedule,
+  type RoomReassignmentActivity,
+  type RoomTransferRequest,
+} from '../../lib/roomRecovery';
 import { getStoredUser, hasStoredCapability, PROGRAM_HEAD_MANAGED_MESSAGE } from '../../lib/storedUser';
 import { publishLiveTopics } from '../../lib/liveUpdates';
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
@@ -14,8 +45,438 @@ import { formatTime12h } from '../../lib/timeGrid';
 import './RoomReassignmentPanel.css';
 import { isDepartmentOfficeRole } from '../../lib/roles';
 
-const roomTypeLabel = (type?: string | null) => type === 'laboratory' ? 'Laboratory' : type === 'field' ? 'Field' : 'Lecture room';
+const MAX_SELECTED_SCHEDULES = 30;
+
+const roomTypeLabel = (type?: string | null) => (type === 'laboratory' ? 'Laboratory' : type === 'field' ? 'Field' : 'Lecture room');
 const meetingTime = (row: { day: string; start_time: string; end_time: string }) => `${row.day} ${formatTime12h(row.start_time)}–${formatTime12h(row.end_time)}`;
+
+const RoomTypeIcon = ({ type }: { type?: string | null }) => {
+  if (type === 'laboratory') return <FlaskConical size={12} aria-hidden="true" className="shrink-0 text-[#5A1220]" />;
+  if (type === 'field') return <MapPin size={12} aria-hidden="true" className="shrink-0 text-slate-500" />;
+  return <Presentation size={12} aria-hidden="true" className="shrink-0 text-slate-500" />;
+};
+
+interface ScheduleRowProps {
+  row: RecoverySchedule;
+  isSelected: boolean;
+  isDisabled: boolean;
+  restrictedNote: string;
+  onToggle: (id: number) => void;
+}
+
+function ScheduleSelectionRow({ row, isSelected, isDisabled, restrictedNote, onToggle }: ScheduleRowProps) {
+  const requiredType = row.required_room_type ?? row.meeting_type;
+  const revisionRequired = row.revision_required ?? !['draft', 'completed', 'revision', 'faculty_assignment'].includes(row.status);
+  const statusText = row.pending_transfer_id
+    ? ROOM_TRANSFER_STATUS_LABELS[row.pending_transfer_status ?? 'pending_dean']
+    : row.attention_reason ?? 'Room needs attention';
+  const statusTone = row.pending_transfer_id
+    ? 'bg-sky-50 text-sky-900 ring-sky-200'
+    : revisionRequired || row.can_reassign === false
+      ? 'bg-rose-50 text-rose-900 ring-rose-200'
+      : 'bg-amber-50 text-amber-900 ring-amber-200';
+  const statusDot = row.pending_transfer_id ? 'bg-sky-500' : revisionRequired || row.can_reassign === false ? 'bg-rose-500' : 'bg-[#F5A623]';
+
+  return (
+    <tr
+      role="row"
+      data-selected={isSelected}
+      data-disabled={isDisabled}
+      onClick={(event) => {
+        if (isDisabled) return;
+        const target = event.target as HTMLElement;
+        if (target.closest('input, label, button, a')) return;
+        onToggle(row.id);
+      }}
+      className={isDisabled ? 'transfer-row-disabled' : 'transfer-row-interactive'}
+    >
+      <td role="cell" className="transfer-select-cell">
+        <label className="transfer-checkbox-target">
+          <input
+            aria-label={`Select ${row.course} ${row.section}, ${meetingTime(row)}`}
+            type="checkbox"
+            disabled={isDisabled}
+            checked={isSelected}
+            onChange={() => onToggle(row.id)}
+          />
+        </label>
+      </td>
+      <td role="cell" className="transfer-class-cell">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+          <p className="transfer-course text-slate-900">{row.course}</p>
+          <p className="text-xs font-medium text-slate-600">{row.section}</p>
+        </div>
+        <p className="transfer-meta inline-flex items-center gap-1 text-slate-500">
+          <RoomTypeIcon type={requiredType} />
+          <span>{roomTypeLabel(requiredType)}</span>
+        </p>
+      </td>
+      <td role="cell" className="transfer-room-cell">
+        <p className="transfer-room-name text-slate-800">{row.room}</p>
+        <p className="transfer-meta transfer-meeting-time tabular-nums text-slate-600">{meetingTime(row)}</p>
+      </td>
+      <td role="cell" className="transfer-status-cell">
+        <span className={`transfer-notice inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusTone}`}>
+          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />
+          <span>{statusText}</span>
+        </span>
+        {row.can_reassign === false && (
+          <p className="transfer-meta text-rose-700" title={PROGRAM_HEAD_MANAGED_MESSAGE}>{restrictedNote}</p>
+        )}
+        {row.temporarily_online && (
+          <p className="transfer-meta">Meets online until a replacement room is approved</p>
+        )}
+        {row.status === 'faculty_assignment' && (
+          <p className="transfer-meta">Day/time changes allowed when enabled</p>
+        )}
+        {revisionRequired && (
+          <p className="transfer-meta text-rose-700">Revision required</p>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function SuggestionGroupCard({
+  group,
+  selected,
+  disabled,
+  rooms,
+  meeting,
+  roomName,
+  onToggle,
+}: {
+  group: RecoveryPlan['groups'][number];
+  selected: boolean;
+  disabled: boolean;
+  rooms: RecoveryRoom[];
+  meeting: (id: number) => RecoveryMeeting | undefined;
+  roomName: (id: number | null, fallback?: string) => string;
+  onToggle: (key: string) => void;
+}) {
+  const workflow = recoveryGroupWorkflow(group);
+  const groupLabel = [...new Set(group.after.map(row => {
+    const label = meeting(row.id);
+    return label ? `${label.course} ${label.section}` : 'linked meeting';
+  }))].join(', ');
+
+  return (
+    <div className="transfer-proposal" data-selected={selected}>
+      <div className="transfer-proposal-header">
+        <label className="transfer-proposal-select">
+          <input
+            aria-label={`Transfer ${groupLabel}`}
+            type="checkbox"
+            disabled={disabled}
+            checked={selected}
+            onChange={() => onToggle(group.key)}
+          />
+          <span>Transfer this class</span>
+        </label>
+        <div className="flex items-center gap-2">
+          <span className="transfer-proposal-state">{selected ? 'Selected' : 'Not selected'}</span>
+        </div>
+      </div>
+
+      <p className={`mt-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+        workflow === 'apply'
+          ? 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200/80'
+          : 'bg-amber-50 text-amber-900 ring-1 ring-inset ring-amber-200/80'
+      }`}>
+        {workflow === 'apply' ? 'Draft schedule · Applies immediately' : 'Submitted schedule · Requires Dean and VPAA approval'}
+      </p>
+
+      <div className="mt-2.5 space-y-2.5">
+        {group.after.map(row => {
+          const before = group.before.find(item => item.id === row.id);
+          if (!before) return null;
+          const label = meeting(row.id);
+          const sameTime = meetingTime(before) === meetingTime(row);
+          const unchanged = sameTime && before.room_id === row.room_id;
+          // Classes moved online by a room closure keep their temporary label; planned online sessions stay "Online".
+          const location = label?.temporarily_online ? label.room : label?.mode === 'online' ? 'Online' : roomName(before.room_id, label?.room);
+          const online = (row.mode ?? label?.mode) === 'online';
+          const replacement = rooms.find(room => room.id === row.room_id);
+          const capacityText = typeof replacement?.capacity === 'number' ? `Capacity: ${replacement.capacity}` : 'Capacity not recorded';
+
+          return (
+            <div key={row.id} className="transfer-proposal-meeting">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <p className="transfer-course text-slate-900">{label ? `${label.course} · ${label.section}` : 'Linked meeting'}</p>
+              </div>
+              {unchanged ? (
+                <p className="transfer-meta text-slate-500">{location} · {meetingTime(row)} · Unchanged linked meeting</p>
+              ) : (
+                <div className="mt-1.5 space-y-1.5">
+                  <p className="transfer-meta text-slate-500">Current: {location} · {meetingTime(before)}</p>
+                  <div className="transfer-replacement">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A1220]">Replacement</span>
+                      <span className="transfer-available">
+                        <CheckCircle2 size={13} aria-hidden="true" />
+                        <span>Available for this schedule</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-slate-900">
+                      <ArrowRight size={13} aria-hidden="true" className="shrink-0 text-[#5A1220]" />
+                      <strong>{online ? 'Online' : roomName(row.room_id)} · {meetingTime(row)}</strong>
+                    </p>
+                    {!online && (
+                      <p className="transfer-meta text-slate-600">
+                        {replacement ? roomTypeLabel(replacement.room_type) : 'Room type not recorded'} · {capacityText}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {label?.temporarily_online && !online && (
+                      <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                        Returns to face-to-face after final approval
+                      </span>
+                    )}
+                    {sameTime ? (
+                      <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        Day and time unchanged
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 ring-1 ring-inset ring-amber-200/80">
+                        <CalendarClock size={11} aria-hidden="true" />
+                        Day or time adjusted
+                      </span>
+                    )}
+                    {row.day === 'Sunday' && before.day !== 'Sunday' && (
+                      <span className="inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 ring-1 ring-inset ring-amber-300/70">
+                        Moves to Sunday. If Sunday classes are off for your department, final approval turns them on.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function UnresolvedTransfersSummary({
+  suggestionsCount,
+  summary,
+  searchLimitReached,
+  hasGroups,
+}: {
+  suggestionsCount: number;
+  summary: FailureRecordSummary;
+  searchLimitReached: boolean;
+  hasGroups: boolean;
+}) {
+  return (
+    <div className="transfer-unresolved-summary-card" aria-label="Unsuccessful room transfers">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <AlertTriangle size={14} aria-hidden="true" className="shrink-0 text-[#F5A623]" />
+          <h5 className="text-xs font-bold tracking-tight text-slate-900">Transfer Summary</h5>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!hasGroups && (
+            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+              No transfers ready
+            </span>
+          )}
+          {searchLimitReached && (
+            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+              Search limit reached
+            </span>
+          )}
+        </div>
+      </div>
+
+      <dl className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        <div className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1">
+          <dt className="text-[10px] font-semibold leading-tight text-slate-500">
+            Unsuccessful
+          </dt>
+          <dd className="mt-0.5 text-sm font-bold leading-tight tabular-nums text-slate-900">
+            {summary.total}
+          </dd>
+        </div>
+        <div className="rounded-md border border-amber-200/80 bg-amber-50/60 px-2 py-1">
+          <dt className="text-[10px] font-semibold leading-tight text-amber-900">
+            Room availability
+          </dt>
+          <dd className="mt-0.5 text-sm font-bold leading-tight tabular-nums text-amber-950">
+            {summary.roomAvailability}
+          </dd>
+        </div>
+        <div className="rounded-md border border-[#5A1220]/15 bg-[#5A1220]/[0.03] px-2 py-1">
+          <dt className="text-[10px] font-semibold leading-tight text-[#5A1220]">
+            Scheduling restrictions
+          </dt>
+          <dd className="mt-0.5 text-sm font-bold leading-tight tabular-nums text-[#5A1220]">
+            {summary.schedulingRestrictions}
+          </dd>
+        </div>
+        <div className="rounded-md border border-emerald-200/80 bg-emerald-50/60 px-2 py-1">
+          <dt className="text-[10px] font-semibold leading-tight text-emerald-900">
+            Room suggestions
+          </dt>
+          <dd className="mt-0.5 text-sm font-bold leading-tight tabular-nums text-emerald-950">
+            {suggestionsCount}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+const SKELETON_ROWS = [
+  { course: 'w-20', section: 'w-14', type: 'w-20', room: 'w-24', time: 'w-36', status: 'w-32', note: 'w-44' },
+  { course: 'w-24', section: 'w-16', type: 'w-24', room: 'w-20', time: 'w-40', status: 'w-28', note: 'w-36' },
+  { course: 'w-16', section: 'w-14', type: 'w-20', room: 'w-28', time: 'w-32', status: 'w-36', note: 'w-40' },
+  { course: 'w-20', section: 'w-16', type: 'w-24', room: 'w-24', time: 'w-36', status: 'w-32', note: 'w-44' },
+  { course: 'w-24', section: 'w-12', type: 'w-20', room: 'w-20', time: 'w-32', status: 'w-28', note: 'w-36' },
+] as const;
+
+function RoomReassignmentSkeleton({ showNotificationSkeleton }: { showNotificationSkeleton: boolean }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" aria-busy="true">
+      {showNotificationSkeleton && (
+        <div
+          aria-hidden="true"
+          className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+        >
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+            <Skeleton className="h-6 w-6 shrink-0 rounded-md" />
+            <Skeleton className="h-3.5 w-44 rounded" />
+            <Skeleton className="h-5 w-24 rounded-md" />
+            <Skeleton className="hidden h-3 w-40 rounded sm:block" />
+          </div>
+          <Skeleton className="h-8 w-24 shrink-0 rounded-md" />
+        </div>
+      )}
+
+      <div className="transfer-layout" aria-hidden="true">
+        <section className="transfer-schedules">
+          <div className="transfer-panel-toolbar">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-4 w-20 rounded" />
+                <Skeleton className="h-5 w-24 rounded-md" />
+                <Skeleton className="hidden h-3 w-24 rounded sm:block" />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Skeleton className="h-5 w-20 rounded-md" />
+                <Skeleton className="h-[26px] w-16 rounded-md" />
+                <Skeleton className="h-[26px] w-12 rounded-md" />
+              </div>
+            </div>
+          </div>
+
+          <div className="transfer-table-scroll">
+            <table className="transfer-table">
+              <thead>
+                <tr>
+                  <th scope="col"><span className="sr-only">Select</span></th>
+                  <th scope="col">Class / section</th>
+                  <th scope="col">Room / time</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {SKELETON_ROWS.map((row, index) => (
+                  <tr key={index} className="animate-pulse pointer-events-none">
+                    <td className="transfer-select-cell">
+                      <div className="transfer-checkbox-target">
+                        <Skeleton className="h-4 w-4 rounded" />
+                      </div>
+                    </td>
+                    <td className="transfer-class-cell">
+                      <div className="flex items-center gap-1.5">
+                        <Skeleton className={`h-3.5 ${row.course}`} />
+                        <Skeleton className={`h-3 ${row.section}`} />
+                      </div>
+                      <Skeleton className={`mt-1.5 h-3 ${row.type}`} />
+                    </td>
+                    <td className="transfer-room-cell">
+                      <Skeleton className={`h-3.5 ${row.room}`} />
+                      <Skeleton className={`mt-1.5 h-3 ${row.time}`} />
+                    </td>
+                    <td className="transfer-status-cell">
+                      <Skeleton className={`h-5 rounded-md ${row.status}`} />
+                      <Skeleton className={`mt-1.5 h-3 ${row.note}`} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="transfer-help items-center">
+            <Skeleton className="h-3.5 w-3.5 shrink-0 rounded-full" />
+            <Skeleton className="h-3 w-3/4 rounded" />
+          </div>
+        </section>
+
+        <section className="transfer-review">
+          <div className="transfer-panel-toolbar">
+            <div className="flex items-center justify-between gap-2">
+              <Skeleton className="h-4 w-40 rounded" />
+              <Skeleton className="h-5 w-24 rounded-md" />
+            </div>
+            <Skeleton className="mt-1.5 h-3 w-4/5 rounded" />
+          </div>
+
+          <div className="transfer-workflow">
+            <div className="transfer-finder">
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-4 w-4 shrink-0 rounded" />
+                <Skeleton className="h-3.5 w-44 rounded" />
+              </div>
+              <Skeleton className="mt-2 h-3 w-full rounded" />
+              <Skeleton className="mt-1 h-3 w-3/4 rounded" />
+              <Skeleton className="mt-2.5 h-[38px] w-full rounded-[7px]" />
+            </div>
+
+            <div className="transfer-results">
+              <div className="transfer-results-scroll space-y-3">
+                <div className="transfer-results-subheading">
+                  <Skeleton className="h-3 w-40 rounded" />
+                </div>
+                {[0, 1].map(card => (
+                  <div key={card} className="rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-4 w-4 rounded" />
+                        <Skeleton className="h-3 w-28 rounded" />
+                      </div>
+                      <Skeleton className="h-3 w-14 rounded" />
+                    </div>
+                    <Skeleton className="mt-2 h-5 w-44 rounded" />
+                    <Skeleton className="mt-2.5 h-3.5 w-32 rounded" />
+                    <Skeleton className="mt-1.5 h-3 w-48 rounded" />
+                    <div className="mt-2 rounded-md border border-slate-200 border-l-[3px] border-l-[#F5A623]/40 bg-slate-50/70 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Skeleton className="h-2.5 w-20 rounded" />
+                        <Skeleton className="h-3 w-28 rounded" />
+                      </div>
+                      <Skeleton className="mt-1.5 h-3.5 w-48 rounded" />
+                      <Skeleton className="mt-1.5 h-3 w-36 rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div role="status" className="mt-2.5 flex shrink-0 items-center justify-center gap-2 text-xs font-medium text-slate-500">
+        <LoaderCircle size={14} className="transfer-spinner text-[#5A1220]" aria-hidden="true" />
+        <span>Preparing room reassignment workspace…</span>
+      </div>
+    </div>
+  );
+}
 
 export default function RoomReassignmentPanel({ semesterId, onTransferred, onPendingCountChange, onActivityChange }: { semesterId?: number; onTransferred?: () => void; onPendingCountChange?: (count: number) => void; onActivityChange?: (activity: Record<string, RoomReassignmentActivity>) => void }) {
   const [params, setParams] = useSearchParams();
@@ -25,6 +486,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [allowTime, setAllowTime] = useState(false);
   const [plan, setPlan] = useState<RecoveryPlan | null>(null);
   const [groups, setGroups] = useState<string[]>([]);
+  const [failuresOpen, setFailuresOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -52,7 +514,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [previousScope, setPreviousScope] = useState(linkedScope);
   if (previousScope !== linkedScope) {
     setPreviousScope(linkedScope);
-    setPlan(null); setSelected([]); setGroups([]); setMessage(''); setAllowTime(false);
+    setPlan(null); setSelected([]); setGroups([]); setMessage(''); setAllowTime(false); setFailuresOpen(false);
   }
   useEffect(() => {
     if (activePendingCount !== null) onPendingCountChange?.(activePendingCount);
@@ -75,7 +537,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       // Reuse the just-fetched list when opening the modal. Source changes always invalidate it.
       const key = `${caseId}|${semesterId}|${refresh}|${live}`;
       const cached = loaded.current?.key === key && Date.now() - loaded.current.at < 10000 ? loaded.current.data : null;
-      setLoading(!cached); setPlan(null); setConfirmSubmit(false); setError(''); setSelected([]);
+      setLoading(!cached); setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setError(''); setSelected([]);
       const load = async () => {
         // The API detects the active semester. Only a verified incident can select an older term.
         let data = cached;
@@ -99,7 +561,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
         setData(data);
         setDataRevision(live);
         const ids = incident?.schedule_ids ?? data.schedules.filter(row => row.needs_attention).map(row => row.id);
-        setSelected(ids.filter(id => data.schedules.some(row => row.id === id && !row.pending_transfer_id && row.can_reassign !== false)).slice(0, 30));
+        setSelected(ids.filter(id => data.schedules.some(row => row.id === id && !row.pending_transfer_id && row.can_reassign !== false)).slice(0, MAX_SELECTED_SCHEDULES));
       };
       void load().catch(error => { if (!controller.signal.aborted) { setData(null); setError(recoveryError(error)); } })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -115,7 +577,13 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     if (!open) return;
     const previousFocus = document.activeElement;
     const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
-    const dialog = requestsOpen ? document.querySelector<HTMLElement>('.submitted-transfers-modal') : confirmSubmit ? dialogs[dialogs.length - 1] : modalContent.current?.closest<HTMLElement>('[role="dialog"]');
+    const dialog = failuresOpen
+      ? document.querySelector<HTMLElement>('.unresolved-transfers-modal')
+      : requestsOpen
+        ? document.querySelector<HTMLElement>('.submitted-transfers-modal')
+        : confirmSubmit
+          ? dialogs[dialogs.length - 1]
+          : modalContent.current?.closest<HTMLElement>('[role="dialog"]');
     const controls = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]') ?? []);
     const timer = window.setTimeout(() => { if (!dialog?.contains(document.activeElement)) controls()[0]?.focus(); }, 0);
     const trapFocus = (event: KeyboardEvent) => {
@@ -131,12 +599,12 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     document.addEventListener('keydown', trapFocus);
     return () => {
       window.clearTimeout(timer); document.removeEventListener('keydown', trapFocus);
-      if ((confirmSubmit || requestsOpen) && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+      if ((confirmSubmit || requestsOpen || failuresOpen) && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
-  }, [open, confirmSubmit, requestsOpen]);
-  const invalidate = () => { setPlan(null); setConfirmSubmit(false); setGroups([]); setMessage(''); ++requestVersion.current; };
+  }, [open, confirmSubmit, requestsOpen, failuresOpen]);
+  const invalidate = () => { setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setGroups([]); setMessage(''); ++requestVersion.current; };
   const close = () => {
-    if (busy || confirmSubmit || requestsOpen) return;
+    if (busy || confirmSubmit || requestsOpen || failuresOpen) return;
     setParams(current => {
       const next = new URLSearchParams(current);
       ['recovery', 'recovery_semester', 'recovery_room', 'room_transfer', 'transfer_requests'].forEach(key => next.delete(key));
@@ -146,7 +614,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const preview = async () => {
     if (!canEdit || !selected.length || selected.some(id => !data?.schedules.some(row => row.id === id && row.can_reassign !== false))) return;
     const version = ++requestVersion.current;
-    setBusy(true); setError(''); setPlan(null); setMessage('');
+    setBusy(true); setError(''); setPlan(null); setMessage(''); setFailuresOpen(false);
     try {
       const { data } = await api.post<RecoveryPlan>('/room-recovery/preview', { schedule_ids: selected, destination_room_ids: [], allow_time_changes: allowTime });
       if (version === requestVersion.current) { setPlan(data); setGroups(data.groups.map(group => group.key)); }
@@ -158,7 +626,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     setBusy(true); setError('');
     try {
       const { data } = await api.post<{ message: string; applied: boolean }>(`/room-recovery/plans/${plan.plan_id}/submit`, { group_keys: groups });
-      setMessage(data.message); setPlan(null); setGroups([]); setRefresh(v => v + 1);
+      setMessage(data.message); setPlan(null); setGroups([]); setFailuresOpen(false); setRefresh(v => v + 1);
       publishLiveTopics(data.applied ? ['approvals', 'rooms', 'schedules', 'notifications'] : ['approvals', 'rooms', 'notifications']);
       if (data.applied) onTransferred?.();
     } catch (error) { setError(recoveryError(error)); setPlan(null); }
@@ -166,7 +634,49 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   };
   const roomName = (id: number | null, fallback?: string) => data?.rooms.find(room => room.id === id)?.room_code ?? fallback ?? (id === null ? 'Room TBA' : 'Room details unavailable');
   const meeting = (id: number) => plan?.meetings?.find(row => row.id === id) ?? data?.schedules.find(row => row.id === id);
+  const unresolvedRecords = useMemo(
+    () => (
+      plan
+        ? buildUnresolvedFailureRecords(
+            plan.unresolved,
+            id => plan.meetings?.find(row => row.id === id) ?? data?.schedules.find(row => row.id === id),
+          )
+        : []
+    ),
+    [plan, data],
+  );
+  const unresolvedSummary = useMemo(
+    () => summarizeFailureRecords(unresolvedRecords),
+    [unresolvedRecords],
+  );
   const affected = data?.schedules.filter(row => row.needs_attention) ?? [];
+  const eligibleIds = affected
+    .filter(row => !row.pending_transfer_id && row.can_reassign !== false)
+    .map(row => row.id);
+  const canSelectMore = canEdit && !busy && selected.length < MAX_SELECTED_SCHEDULES && eligibleIds.some(id => !selected.includes(id));
+
+  const toggleSchedule = (id: number) => {
+    invalidate();
+    setSelected(ids => (ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id].slice(0, MAX_SELECTED_SCHEDULES)));
+  };
+  const selectAllEligible = () => {
+    if (!canSelectMore) return;
+    invalidate();
+    setSelected(ids => {
+      const next = [...ids];
+      for (const id of eligibleIds) {
+        if (next.length >= MAX_SELECTED_SCHEDULES) break;
+        if (!next.includes(id)) next.push(id);
+      }
+      return next;
+    });
+  };
+  const clearSelection = () => {
+    if (!selected.length || busy) return;
+    invalidate();
+    setSelected([]);
+  };
+
   const term = data?.semesters.find(item => item.id === data.semester_id);
   const termName = term?.semester === '2nd' ? 'Second Semester' : term?.semester === '1st' ? 'First Semester' : term?.semester;
   const incidentTerm = term?.is_active != null && !term.is_active;
@@ -182,116 +692,360 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     approval: { title: 'Submit room schedule reassignment', message: 'Are you sure you want to submit this room schedule reassignment for approval?', label: 'Submit request' },
     mixed: { title: 'Apply and submit room schedule reassignments', message: `${applyCount} draft ${applyCount === 1 ? 'class' : 'classes'} will be reassigned immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class' : 'classes'} will be sent for Dean and VPAA approval and stay unchanged until approved. Continue?`, label: 'Apply and submit' },
   }[workflow];
+
   return <>
-    {!open && error && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Unable to check room availability. <button type="button" onClick={() => setRefresh(v => v + 1)} className="font-semibold underline">Retry</button></p>}
-    <Modal isOpen={open} onClose={close} title="Reassign Room Schedule" description={loading ? 'Loading semester…' : term ? `${incidentTerm ? 'Incident semester' : 'Current semester'}: ${term.academic_year} · ${termName}` : error ? 'Semester details unavailable' : 'No active semester configured'} size="xl" className="room-transfer-modal" inert={requestsOpen} closeOnEscape={!busy && !confirmSubmit && !requestsOpen} closeOnOverlayClick={!busy && !confirmSubmit && !requestsOpen} showCloseButton={!busy && !confirmSubmit && !requestsOpen}>
-      <div ref={modalContent} className="room-transfer">
-        {message && <p role="status" className="transfer-alert transfer-success"><CheckCircle2 size={18} aria-hidden="true" />{message}</p>}
-        {error && <div role="alert" className="transfer-alert transfer-error"><p>{error}</p><button type="button" disabled={busy} onClick={() => setRefresh(v => v + 1)}>Refresh</button></div>}
-        {loading && <p role="status" className="transfer-loading"><LoaderCircle size={18} className="transfer-spinner" aria-hidden="true" />Loading schedules…</p>}
-        {data && isDepartmentOffice && <SecretaryRoomTransferRequests requests={data.transfers ?? []} isOpen={requestsOpen} loading={loading} linkedId={transferId}
-          onOpen={() => setParams(current => { const next = new URLSearchParams(current); next.delete('room_transfer'); next.set('transfer_requests', 'open'); return next; }, { replace: true })}
-          onClose={() => setParams(current => { const next = new URLSearchParams(current); next.delete('room_transfer'); next.delete('transfer_requests'); return next; }, { replace: true })} />}
+    {!open && error && (
+      <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        Unable to check room availability. <button type="button" onClick={() => setRefresh(v => v + 1)} className="font-semibold underline">Retry</button>
+      </p>
+    )}
+    <Modal
+      isOpen={open}
+      onClose={close}
+      title="Reassign Room Schedule"
+      description={loading ? 'Loading semester…' : term ? `${incidentTerm ? 'Incident semester' : 'Current semester'}: ${term.academic_year} · ${termName}` : error ? 'Semester details unavailable' : 'No active semester configured'}
+      size="full"
+      className="room-transfer-modal"
+      headerClassName="!items-center border-b border-[#F5A623]/25 bg-[#5A1220] !px-4 !py-2 sm:!px-5 sm:!py-2.5"
+      titleClassName="text-[15px] font-bold leading-5 tracking-tight text-white"
+      bodyClassName="room-transfer-modal-body flex min-h-0 flex-1 flex-col bg-[#F8FAFC]"
+      leading={
+        <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#F5A623]/40 bg-white/[0.08] text-[#F5A623]">
+          <DoorOpen size={16} />
+        </span>
+      }
+      inert={requestsOpen || failuresOpen}
+      closeOnEscape={!busy && !confirmSubmit && !requestsOpen && !failuresOpen}
+      closeOnOverlayClick={!busy && !confirmSubmit && !requestsOpen && !failuresOpen}
+      showCloseButton={!busy && !confirmSubmit && !requestsOpen && !failuresOpen}
+    >
+      <div ref={modalContent} data-workflow-guide-scope="room-reassignment" className="room-transfer">
+        {message && (
+          <p role="status" className="transfer-alert transfer-success">
+            <CheckCircle2 size={16} aria-hidden="true" />
+            <span>{message}</span>
+          </p>
+        )}
+        {error && (
+          <div role="alert" className="transfer-alert transfer-error">
+            <AlertCircle size={16} aria-hidden="true" />
+            <p className="flex-1">{error}</p>
+            <button type="button" disabled={busy} onClick={() => setRefresh(v => v + 1)}>Refresh</button>
+          </div>
+        )}
+        {data && isDepartmentOffice && (
+          <SecretaryRoomTransferRequests
+            requests={data.transfers ?? []}
+            isOpen={requestsOpen}
+            loading={loading}
+            linkedId={transferId}
+            onOpen={() => setParams(current => { const next = new URLSearchParams(current); next.delete('room_transfer'); next.set('transfer_requests', 'open'); return next; }, { replace: true })}
+            onClose={() => setParams(current => { const next = new URLSearchParams(current); next.delete('room_transfer'); next.delete('transfer_requests'); return next; }, { replace: true })}
+          />
+        )}
+        {loading && <RoomReassignmentSkeleton showNotificationSkeleton={!data} />}
         {data && !loading && !isDepartmentOffice && <RoomTransferRequests transfers={data.transfers ?? []} />}
-        {data && !loading && <div className="transfer-layout">
-          <section aria-label="Schedules" className="transfer-schedules">
-            <div className="transfer-section-heading">
-              <h3><span className="transfer-step" aria-hidden="true">1</span>Schedules</h3>
-              <span role="status" className="transfer-selection-count">{selected.length} selected</span>
-            </div>
-            <p className="transfer-description">{affected.length > 0 ? `${affected.length} need a room. Select up to 30 schedules.` : data.semester_id ? 'No schedules currently need a replacement room.' : 'An active semester is needed to load schedules.'}</p>
-            <div className="transfer-table-scroll" role="region" aria-label="Schedule list" tabIndex={0}>
-              <table className="transfer-table" role="table">
-                <caption className="sr-only">Schedules requiring a replacement room</caption>
-                <thead role="rowgroup"><tr role="row"><th scope="col"><span className="sr-only">Select</span></th><th scope="col">Class / section</th><th scope="col">Room / time</th><th scope="col">Status</th></tr></thead>
-                <tbody role="rowgroup">
-                  {affected.map(row => <tr key={row.id} role="row" data-selected={selected.includes(row.id)}>
-                    <td role="cell" className="transfer-select-cell"><label className="transfer-checkbox-target"><input aria-label={`Select ${row.course} ${row.section}, ${meetingTime(row)}`} type="checkbox" disabled={busy || !canEdit || row.can_reassign === false || !!row.pending_transfer_id || (!selected.includes(row.id) && selected.length >= 30)} checked={selected.includes(row.id)} onChange={() => { invalidate(); setSelected(ids => ids.includes(row.id) ? ids.filter(id => id !== row.id) : [...ids, row.id]); }} /></label></td>
-                    <td role="cell" className="transfer-class-cell"><p className="transfer-course">{row.course}</p><p>{row.section}</p><p className="transfer-meta">{roomTypeLabel(row.required_room_type ?? row.meeting_type)}</p></td>
-                    <td role="cell" className="transfer-room-cell"><p className="transfer-room-name">{row.room}</p><p className="transfer-meta transfer-meeting-time">{meetingTime(row)}</p></td>
-                    <td role="cell" className="transfer-status-cell"><span className="transfer-notice">{row.pending_transfer_id ? ROOM_TRANSFER_STATUS_LABELS[row.pending_transfer_status ?? 'pending_dean'] : row.attention_reason ?? 'Room needs attention'}</span>{row.can_reassign === false && <p className="transfer-meta" title={PROGRAM_HEAD_MANAGED_MESSAGE}>{restrictedNote}</p>}{row.temporarily_online && <p className="transfer-meta">Meets online until a replacement room is approved</p>}{row.status === 'faculty_assignment' && <p className="transfer-meta">Day/time changes allowed when enabled</p>}{(row.revision_required ?? !['draft', 'completed', 'revision', 'faculty_assignment'].includes(row.status)) && <p className="transfer-meta">Revision required</p>}</td>
-                  </tr>)}
-                  {affected.length === 0 && <tr><td colSpan={4} className="transfer-table-empty"><CheckCircle2 size={22} aria-hidden="true" /><p>{data.schedules.length === 0 ? 'No on-site schedules in this semester.' : 'No room schedule reassignments needed.'}</p></td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <p className="transfer-help"><Info size={15} aria-hidden="true" /><span>Lab classes need a lab. Locked schedules require revision. Classes moved online by a room closure return to face-to-face after final approval.</span></p>
-          </section>
-          <section aria-label="Review proposed room schedule reassignments" className="transfer-review">
-            <div className="transfer-section-heading"><h3><span className="transfer-step" aria-hidden="true">2</span>Review proposed room schedule reassignments</h3></div>
-            <p className="transfer-description">Find rooms, review changes, then apply them to draft schedules or submit them for approval.</p>
-            <div role="group" aria-label="Room schedule reassignment actions" className="transfer-workflow">
-              <div className="transfer-finder">
-                <label className="transfer-time-option"><input type="checkbox" disabled={busy || !canEdit} checked={allowTime} onChange={event => { invalidate(); setAllowTime(event.target.checked); }} />Allow day and time changes</label>
-                <p className="transfer-meta">Search all days, including Sunday, while keeping linked schedules and instructors conflict-free.</p>
-                {!canEdit && <p className="transfer-meta">View only. Only schedules belonging to programs you manage can be reassigned.</p>}
-                <button type="button" disabled={busy || !canEdit || !selected.length || !data.semester_id} onClick={preview} className={`transfer-button ${plan && plan.groups.length > 0 ? 'transfer-button-secondary' : 'transfer-button-primary'}`}>{busy && !plan ? <LoaderCircle size={17} className="transfer-spinner" aria-hidden="true" /> : <Search size={17} aria-hidden="true" />}{busy && !plan ? 'Finding rooms…' : 'Find suitable rooms'}</button>
-                {!selected.length && affected.length > 0 && <p className="transfer-meta">Select at least one schedule to find rooms.</p>}
-              </div>
-              <article aria-label="Proposed room schedule reassignments" className="transfer-results">
-                <div className="transfer-results-heading"><h4>Available room suggestions</h4>{plan && <span>{plan.groups.length} ready</span>}</div>
-                <p role="status" className="sr-only">{busy ? (plan ? (workflow === 'apply' ? 'Applying room schedule reassignments…' : 'Submitting room schedule reassignments…') : 'Checking room availability…') : plan ? `${plan.groups.length} proposed transfers. ${plan.unresolved.length} unresolved.` : ''}</p>
-                <div className="transfer-results-scroll" role="region" aria-label="Room suggestions" tabIndex={0} aria-busy={busy}>
-                  {!plan && <div className="transfer-empty"><p>{busy ? 'Checking room availability…' : affected.length ? 'Available rooms will appear here.' : 'No room suggestions needed.'}</p><p className="transfer-meta">{busy ? 'Matching room types and checking schedule conflicts.' : !affected.length ? 'Room suggestions appear when schedules need a replacement.' : selected.length ? 'Find suitable rooms for the selected schedules.' : 'Choose schedules from the list to get started.'}</p></div>}
-                  {plan && <>
-                    {plan.groups.map(group => <div key={group.key} className="transfer-proposal" data-selected={groups.includes(group.key)}>
-                      <label className="transfer-proposal-select"><input aria-label={`Transfer ${[...new Set(group.after.map(row => { const label = meeting(row.id); return label ? `${label.course} ${label.section}` : 'linked meeting'; }))].join(', ')}`} type="checkbox" disabled={busy || !canEdit} checked={groups.includes(group.key)} onChange={() => setGroups(keys => keys.includes(group.key) ? keys.filter(key => key !== group.key) : [...keys, group.key])} /><span>Transfer this class</span><span className="transfer-proposal-state">{groups.includes(group.key) ? 'Selected' : 'Not selected'}</span></label>
-                      <p className="transfer-meta">{recoveryGroupWorkflow(group) === 'apply' ? 'Draft schedule · Applies immediately' : 'Submitted schedule · Requires Dean and VPAA approval'}</p>
-                      {group.after.map(row => {
-                        const before = group.before.find(item => item.id === row.id);
-                        if (!before) return null;
-                        const label = meeting(row.id);
-                        const sameTime = meetingTime(before) === meetingTime(row);
-                        const unchanged = sameTime && before.room_id === row.room_id;
-                        // Classes moved online by a room closure keep their temporary label; planned online sessions stay "Online".
-                        const location = label?.temporarily_online ? label.room : label?.mode === 'online' ? 'Online' : roomName(before.room_id, label?.room);
-                        const online = (row.mode ?? label?.mode) === 'online';
-                        const replacement = data.rooms.find(room => room.id === row.room_id);
-                        return <div key={row.id} className="transfer-proposal-meeting">
-                          <p className="transfer-course">{label ? `${label.course} · ${label.section}` : 'Linked meeting'}</p>
-                          {unchanged ? <p className="transfer-meta">{location} · {meetingTime(row)} · Unchanged linked meeting</p> : <>
-                            <p className="transfer-meta">Current: {location} · {meetingTime(before)}</p>
-                            <div className="transfer-replacement"><p className="transfer-meta">Replacement</p><p><strong>{online ? 'Online' : roomName(row.room_id)} · {meetingTime(row)}</strong></p>
-                              {!online && <p className="transfer-meta">{replacement ? roomTypeLabel(replacement.room_type) : 'Room type not recorded'} · Capacity not recorded</p>}
-                              <p className="transfer-available"><CheckCircle2 size={14} aria-hidden="true" />Available for this schedule</p>
-                            </div>
-                            {label?.temporarily_online && !online && <p className="transfer-meta">Returns to face-to-face after final approval</p>}
-                            {sameTime && <p className="transfer-meta">Day and time unchanged</p>}
-                            {row.day === 'Sunday' && before.day !== 'Sunday' && <p className="transfer-meta">Moves to Sunday. If Sunday classes are off for your department, final approval turns them on.</p>}
-                          </>}
-                        </div>;
-                      })}
-                    </div>)}
-                    {plan.groups.length === 0 && <p className="transfer-empty">No transfers ready. See the reasons below.</p>}
-                    {plan.unresolved.map((item, index) => {
-                      const meetings = item.schedule_ids.map(meeting).filter(row => row !== undefined);
-                      const classes = [...new Set(meetings.map(row => `${row.course} · ${row.section}`))];
-                      return <div key={index} className="transfer-unresolved">
-                        <p className="font-semibold">Could not transfer: {classes.join(', ') || 'Class details unavailable'}</p>
-                        <ul>{meetings.map(row => <li key={row.id}>{meetingTime(row)} · {row.mode === 'online' && !row.temporarily_online ? 'Online' : row.room}</li>)}</ul>
-                        <p>{item.reason}</p>
-                      </div>;
-                    })}
-                    {plan.search_limit_reached && plan.unresolved.length > 0 && <p className="transfer-unresolved">Search limit reached. Try fewer classes.</p>}
-                  </>}
+        {data && !loading && (
+          <div className="transfer-layout">
+            <section aria-label="Schedules" className="transfer-schedules">
+              <div className="transfer-panel-toolbar">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold tracking-tight text-slate-900">Schedules</h3>
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+                      {affected.length > 0 ? `${affected.length} need a room` : data.semester_id ? 'All assigned' : 'No active semester'}
+                    </span>
+                    {affected.length > 0 && (
+                      <span className="text-[11px] font-medium tabular-nums text-slate-500">
+                        Up to {MAX_SELECTED_SCHEDULES} per search
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span role="status" className="transfer-selection-count tabular-nums">{selected.length} selected</span>
+                    {affected.length > 0 && canEdit && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!canSelectMore}
+                          onClick={selectAllEligible}
+                          className="transfer-toolbar-btn"
+                        >
+                          Select all
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || selected.length === 0}
+                          onClick={clearSelection}
+                          className="transfer-toolbar-btn"
+                        >
+                          Clear
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </article>
-              {plan && plan.groups.length > 0 && <div className="transfer-confirm">
-                <p role="status" className="transfer-confirm-count">{groups.length} of {plan.groups.length} classes selected for transfer</p>
-                <p className="transfer-meta">{workflow === 'apply'
-                  ? 'Draft schedules are updated immediately. No Dean or VPAA approval is needed. Linked meetings stay together and availability is rechecked when applied.'
-                  : workflow === 'mixed'
-                    ? `${applyCount} draft ${applyCount === 1 ? 'class is' : 'classes are'} updated immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class stays' : 'classes stay'} unchanged until Dean and VPAA approval.`
-                    : 'Existing schedules stay unchanged until Dean and VPAA approval. Linked meetings stay together and availability is rechecked at final approval.'}</p>
-                {!canSubmit && <p className="transfer-meta">Only the department Secretary, Director or the program's Program Head can submit room schedule reassignments.</p>}
-                <button type="button" disabled={busy || !groups.length || !canSubmit} onClick={() => setConfirmSubmit(true)} className="transfer-button transfer-button-primary">{busy && <LoaderCircle size={17} className="transfer-spinner" aria-hidden="true" />}{busy ? busyLabel : actionLabel}</button>
-              </div>}
-            </div>
-          </section>
-        </div>}
+              </div>
+
+              <div className="transfer-table-scroll" role="region" aria-label="Schedule list" tabIndex={0}>
+                <table className="transfer-table" role="table">
+                  <caption className="sr-only">Schedules requiring a replacement room</caption>
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th scope="col"><span className="sr-only">Select</span></th>
+                      <th scope="col">Class / section</th>
+                      <th scope="col">Room / time</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody role="rowgroup">
+                    {affected.map(row => {
+                      const isSelected = selected.includes(row.id);
+                      const isDisabled = busy || !canEdit || row.can_reassign === false || !!row.pending_transfer_id || (!isSelected && selected.length >= MAX_SELECTED_SCHEDULES);
+                      return (
+                        <ScheduleSelectionRow
+                          key={row.id}
+                          row={row}
+                          isSelected={isSelected}
+                          isDisabled={isDisabled}
+                          restrictedNote={restrictedNote}
+                          onToggle={toggleSchedule}
+                        />
+                      );
+                    })}
+                    {affected.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="transfer-table-empty">
+                          <CheckCircle2 size={20} aria-hidden="true" />
+                          <p>{data.schedules.length === 0 ? 'No on-site schedules in this semester.' : 'No room schedule reassignments needed.'}</p>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <p className="transfer-help">
+                <Info size={14} aria-hidden="true" />
+                <span>Lab classes need a lab. Locked schedules require revision. Classes moved online by a room closure return to face-to-face after final approval.</span>
+              </p>
+            </section>
+
+            <section aria-label="Review proposed room schedule reassignments" className="transfer-review">
+              <div className="transfer-panel-toolbar">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-bold tracking-tight text-slate-900">Room reassignment review</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Find rooms, review changes, then apply them to draft schedules or submit them for approval.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {!plan ? (
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+                        {busy ? 'Checking…' : 'Ready to search'}
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                            plan.groups.length > 0
+                              ? 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200'
+                              : 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200'
+                          }`}
+                        >
+                          {plan.groups.length} ready
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                            unresolvedSummary.total > 0
+                              ? 'bg-amber-50 text-amber-900 ring-1 ring-inset ring-amber-200'
+                              : 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200'
+                          }`}
+                        >
+                          {unresolvedSummary.total} failed
+                        </span>
+                        {unresolvedSummary.total > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setFailuresOpen(true)}
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[#5A1220] bg-[#5A1220] px-2.5 text-xs font-semibold text-white transition hover:bg-[#430c17] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5A623]"
+                          >
+                            <span>View Transfer Details</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div role="group" aria-label="Room schedule reassignment actions" className="transfer-workflow">
+                <div className="transfer-finder">
+                  <label className="transfer-time-option">
+                    <input
+                      type="checkbox"
+                      disabled={busy || !canEdit}
+                      checked={allowTime}
+                      onChange={event => { invalidate(); setAllowTime(event.target.checked); }}
+                    />
+                    <span>Allow day and time changes</span>
+                  </label>
+                  <p className="transfer-meta">
+                    Searches permitted days and times (including Sunday only when department policy allows) while keeping linked schedules and instructors conflict-free.
+                  </p>
+                  {!canEdit && (
+                    <p className="transfer-meta text-rose-700">View only. Only schedules belonging to programs you manage can be reassigned.</p>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || !canEdit || !selected.length || !data.semester_id}
+                    onClick={preview}
+                    className={`transfer-button ${plan && plan.groups.length > 0 ? 'transfer-button-secondary' : 'transfer-button-primary'}`}
+                  >
+                    {busy && !plan ? <LoaderCircle size={16} className="transfer-spinner" aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
+                    <span>{busy && !plan ? 'Finding rooms…' : 'Find suitable rooms'}</span>
+                  </button>
+                  {!selected.length && affected.length > 0 && (
+                    <p className="transfer-meta text-amber-800">Select at least one schedule to find rooms.</p>
+                  )}
+                </div>
+
+                <article aria-label="Proposed room schedule reassignments" className="transfer-results">
+                  <p role="status" className="sr-only">
+                    {busy
+                      ? (plan ? (workflow === 'apply' ? 'Applying room schedule reassignments…' : 'Submitting room schedule reassignments…') : 'Checking room availability…')
+                      : plan
+                        ? `${plan.groups.length} proposed transfers. ${unresolvedSummary.total} unresolved.`
+                        : ''}
+                  </p>
+                  <div className="transfer-results-scroll" role="region" aria-label="Room suggestions" tabIndex={0} aria-busy={busy}>
+                    <div className="transfer-results-subheading">
+                      <h4>Available room suggestions</h4>
+                    </div>
+                    {!plan && (
+                      <div className="transfer-empty">
+                        {busy ? (
+                          <div className="flex flex-col items-center justify-center py-6 text-center">
+                            <LoaderCircle size={22} className="transfer-spinner text-[#5A1220]" aria-hidden="true" />
+                            <p className="mt-2 font-semibold text-slate-800">Checking room availability…</p>
+                            <p className="transfer-meta max-w-xs">Matching room types and checking schedule conflicts.</p>
+                          </div>
+                        ) : affected.length ? (
+                          <div>
+                            <div className="flex items-center gap-2 text-slate-800">
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#5A1220]/[0.07] text-[#5A1220]">
+                                <DoorOpen size={15} aria-hidden="true" />
+                              </span>
+                              <div>
+                                <p className="text-[13px] font-bold text-slate-900">Available rooms will appear here.</p>
+                                <p className="text-[11px] text-slate-500">Find suitable rooms for the selected schedules.</p>
+                              </div>
+                            </div>
+                            <ul className="mt-3 space-y-1.5 border-t border-slate-200/80 pt-3 text-xs text-slate-600">
+                              <li className="flex items-start gap-2">
+                                <CheckCircle2 size={13} aria-hidden="true" className="mt-0.5 shrink-0 text-[#5A1220]" />
+                                <span>Matches room type (lecture, laboratory, or field) and valid room access.</span>
+                              </li>
+                              <li className="flex items-start gap-2">
+                                <CheckCircle2 size={13} aria-hidden="true" className="mt-0.5 shrink-0 text-[#5A1220]" />
+                                <span>Checks section, instructor, and linked meeting conflicts together.</span>
+                              </li>
+                              <li className="flex items-start gap-2">
+                                <CheckCircle2 size={13} aria-hidden="true" className="mt-0.5 shrink-0 text-[#5A1220]" />
+                                <span>Separates immediate draft updates from Dean and VPAA approval requests.</span>
+                              </li>
+                            </ul>
+                            {!selected.length && <p className="transfer-meta mt-2.5 font-medium text-slate-700">Choose schedules from the list to get started.</p>}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center justify-center py-6 text-center">
+                            <CheckCircle2 size={22} aria-hidden="true" className="text-emerald-600" />
+                            <p className="mt-2 font-semibold text-slate-800">No room suggestions needed.</p>
+                            <p className="transfer-meta">Room suggestions appear when schedules need a replacement.</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {plan && (
+                      <div className="space-y-2.5">
+                        {unresolvedSummary.total > 0 && (
+                          <UnresolvedTransfersSummary
+                            suggestionsCount={plan.groups.length}
+                            summary={unresolvedSummary}
+                            searchLimitReached={plan.search_limit_reached}
+                            hasGroups={plan.groups.length > 0}
+                          />
+                        )}
+                        {plan.groups.map(group => (
+                          <SuggestionGroupCard
+                            key={group.key}
+                            group={group}
+                            selected={groups.includes(group.key)}
+                            disabled={busy || !canEdit}
+                            rooms={data.rooms}
+                            meeting={meeting}
+                            roomName={roomName}
+                            onToggle={key => setGroups(keys => keys.includes(key) ? keys.filter(item => item !== key) : [...keys, key])}
+                          />
+                        ))}
+                        {plan.groups.length === 0 && unresolvedSummary.total === 0 && (
+                          <p className="transfer-empty text-center">No transfers ready.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </article>
+
+                {plan && plan.groups.length > 0 && (
+                  <div className="transfer-confirm">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p role="status" className="transfer-confirm-count">{groups.length} of {plan.groups.length} classes selected for transfer</p>
+                    </div>
+                    <p className="transfer-meta">
+                      {workflow === 'apply'
+                        ? 'Draft schedules are updated immediately. No Dean or VPAA approval is needed. Linked meetings stay together and availability is rechecked when applied.'
+                        : workflow === 'mixed'
+                          ? `${applyCount} draft ${applyCount === 1 ? 'class is' : 'classes are'} updated immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class stays' : 'classes stay'} unchanged until Dean and VPAA approval.`
+                          : 'Existing schedules stay unchanged until Dean and VPAA approval. Linked meetings stay together and availability is rechecked at final approval.'}
+                    </p>
+                    {!canSubmit && (
+                      <p className="transfer-meta text-rose-700">Only the department Secretary, Director or the program&apos;s Program Head can submit room schedule reassignments.</p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy || !groups.length || !canSubmit}
+                      onClick={() => setConfirmSubmit(true)}
+                      className="transfer-button transfer-button-primary"
+                    >
+                      {busy && <LoaderCircle size={16} className="transfer-spinner" aria-hidden="true" />}
+                      <span>{busy ? busyLabel : actionLabel}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
       </div>
     </Modal>
-    <ConfirmModal isOpen={open && confirmSubmit} title={confirmCopy.title} message={confirmCopy.message}
-      confirmLabel={confirmCopy.label} variant="maroon" isConfirming={busy} onConfirm={submit} onCancel={() => { if (!busy) setConfirmSubmit(false); }} />
+    <UnsuccessfulTransfersModal
+      isOpen={open && failuresOpen}
+      onClose={() => setFailuresOpen(false)}
+      records={unresolvedRecords}
+      searchLimitReached={Boolean(plan?.search_limit_reached)}
+      formatMeetingTime={meetingTime}
+    />
+    <ConfirmModal
+      isOpen={open && confirmSubmit}
+      title={confirmCopy.title}
+      message={confirmCopy.message}
+      confirmLabel={confirmCopy.label}
+      variant="maroon"
+      isConfirming={busy}
+      onConfirm={submit}
+      onCancel={() => { if (!busy) setConfirmSubmit(false); }}
+    />
   </>;
 }

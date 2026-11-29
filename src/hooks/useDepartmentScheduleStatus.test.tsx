@@ -32,3 +32,37 @@ it.each(['users', 'assignments'])('refreshes pending counts after %s change rece
   await waitFor(() => expect(result.current.crossDepartmentPending).toBe(2));
   expect(get).toHaveBeenCalledTimes(2);
 });
+
+it('locks immediately on a term change and reopens after approval for the active term', async () => {
+  const approved = { data: { ...status(0), cross_department_unlocked: true } };
+  get.mockResolvedValue(approved);
+  const { result } = renderHook(() => useDepartmentScheduleStatus(6));
+  await waitFor(() => expect(result.current.crossDepartmentUnlocked).toBe(true));
+
+  let finishStatusRequest!: (response: typeof approved) => void;
+  get.mockReturnValueOnce(new Promise<typeof approved>((resolve) => { finishStatusRequest = resolve; }));
+  act(() => window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['settings'] } })));
+  expect(result.current.crossDepartmentUnlocked).toBe(false);
+  expect(result.current.checkingCourseAssignment).toBe(true);
+
+  act(() => finishStatusRequest({ data: { ...status(0), cross_department_unlocked: false } }));
+  await waitFor(() => expect(result.current.checkingCourseAssignment).toBe(false));
+  expect(result.current.crossDepartmentUnlocked).toBe(false);
+
+  act(() => window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['approvals'] } })));
+  await waitFor(() => expect(result.current.crossDepartmentUnlocked).toBe(true));
+});
+
+it('requires a fresh approval when a cached status was unlocked and the request fails', async () => {
+  setCachedData('department-schedule-status:v2:6:secretary:17:all', {
+    ...status(0),
+    cross_department_unlocked: true,
+  });
+  get.mockRejectedValueOnce(new Error('Offline'));
+  const { result } = renderHook(() => useDepartmentScheduleStatus(6));
+  expect(result.current.crossDepartmentUnlocked).toBe(false);
+  expect(result.current.checkingCourseAssignment).toBe(true);
+
+  await waitFor(() => expect(result.current.checkingCourseAssignment).toBe(false));
+  expect(result.current.crossDepartmentUnlocked).toBe(false);
+});

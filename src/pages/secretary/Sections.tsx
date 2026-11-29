@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useToast } from '../../context/ToastContext';
 import DataTable from '../../components/ui/DataTable';
 import ConfirmModal from '../../components/ui/ConfirmModal';
@@ -78,7 +78,7 @@ interface SectionsPageData {
   sections: Section[];
   departments: Department[];
   programs: Program[];
-  semesters: Semester[];
+  activeSemester: Semester | null;
 }
 
 const YEAR_LEVEL_OPTIONS = [
@@ -106,12 +106,15 @@ const mapApiSection =(s: ApiSection): Section => ({
 export default function SecretarySections() {
   const { toast } = useToast();
   const user = getStoredUser();
-  const sectionsCacheKey = `page:sections:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}`;
+  const sectionsCacheKey = `page:sections:v2:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}`;
   const cachedSectionsData = getCachedData<SectionsPageData>(sectionsCacheKey);
   const [sections, setSections] = useState<Section[]>(cachedSectionsData?.sections ?? []);
   const [departments, setDepartments] = useState<Department[]>(cachedSectionsData?.departments ?? []);
   const [programs, setPrograms] = useState<Program[]>(cachedSectionsData?.programs ?? []);
-  const [semesters, setSemesters] = useState<Semester[]>(cachedSectionsData?.semesters ?? []);
+  const [activeSemester, setActiveSemester] = useState<Semester | null>(cachedSectionsData?.activeSemester ?? null);
+  const [createSemester, setCreateSemester] = useState<Semester | null>(null);
+  const loadRevision = useRef(0);
+  const discardSectionLoad = useCallback(() => { loadRevision.current++; }, []);
   const [isLoading, setIsLoading] = useState(!hasCachedData(sectionsCacheKey));
   const [loadError, setLoadError] = useState(false);
 
@@ -134,7 +137,6 @@ export default function SecretarySections() {
     [visiblePrograms, user?.can_edit_program_ids?.join(',')],
   );
 
-  const activeSemester = useMemo(() => semesters.find((t) => t.is_active) ?? semesters[0], [semesters]);
 
   const [yearLevelFilter, setYearLevelFilter] = useState('all');
   const [programFilter, setProgramFilter] = useState('all');
@@ -186,41 +188,47 @@ export default function SecretarySections() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [idToDelete, setIdToDelete] = useState<number | null>(null);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  useLiveRefresh(['sections', 'departments', 'settings'], () => { void fetchData(true, true); });
-
-  const fetchData = async (forceRefresh = false, silent = false) => {
-    if (!silent) setIsLoading(forceRefresh || !hasCachedData(sectionsCacheKey));
+  const fetchData = useCallback(async (forceRefresh = false) => {
+    const revision = ++loadRevision.current;
     try {
       const data = await loadCachedData<SectionsPageData>(sectionsCacheKey, async () => {
-        const [sectionsRes, deptsRes, semestersRes, programsRes] = await Promise.all([
+        const [sectionsRes, deptsRes, semester, programsRes] = await Promise.all([
           api.get<ApiSection[]>('/sections'),
           api.get<Department[]>('/departments'),
-          api.get<Semester[]>('/semesters'),
+          api.get<Semester>('/semesters/active').then(({ data }) => data).catch((error: unknown) => {
+            if ((error as { response?: { status?: number } })?.response?.status === 404) return null;
+            throw error;
+          }),
           api.get<Program[]>('/programs')
         ]);
         return {
           sections: sectionsRes.data.map(mapApiSection),
           departments: deptsRes.data,
-          semesters: semestersRes.data,
+          activeSemester: semester,
           programs: programsRes.data,
         };
       }, forceRefresh);
+      if (revision !== loadRevision.current) return;
       setSections(data.sections);
       setDepartments(data.departments);
-      setSemesters(data.semesters);
+      setActiveSemester(data.activeSemester);
       setPrograms(data.programs);
       setLoadError(false);
     } catch {
+      if (revision !== loadRevision.current) return;
       setLoadError(true);
       toast.error('Error', 'Failed to load sections, departments, and semesters data.');
     } finally {
-      setIsLoading(false);
+      if (revision === loadRevision.current) setIsLoading(false);
     }
-  };
+  }, [sectionsCacheKey, toast]);
+
+  useEffect(() => {
+    void fetchData();
+    return discardSectionLoad;
+  }, [discardSectionLoad, fetchData]);
+
+  useLiveRefresh(['sections', 'departments', 'settings'], () => { void fetchData(true); }, true);
 
   const handleEditClick = (section: Section) => {
     setEditingId(section.id);
@@ -240,7 +248,7 @@ export default function SecretarySections() {
         invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards');
         setSections(prev => {
           const nextSections = prev.filter(s => s.id !== idToDelete);
-          setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, semesters });
+          setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, activeSemester });
           return nextSections;
         });
         toast.success('Deleted', 'Section deleted successfully');
@@ -270,7 +278,7 @@ export default function SecretarySections() {
       invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards');
       setSections((prev) => {
         const nextSections = prev.map((s) => (s.id === editingId ? updatedSection : s));
-        setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, semesters });
+        setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, activeSemester });
         return nextSections;
       });
       toast.success('Updated', 'Section updated successfully');
@@ -282,6 +290,7 @@ export default function SecretarySections() {
     deptId: number, programId: number
   ) => {
     const batchPayload = {
+      expected_active_semester_id: createSemester?.id ?? null,
       sections: batchSections.map((s) => ({
         section_name: s.section_name,
         year_level: s.year_level,
@@ -289,12 +298,15 @@ export default function SecretarySections() {
         program_id: programId,
       })),
     };
-    const res = await api.post<{ message: string; sections: ApiSection[] }>('/sections/batch', batchPayload);
+    const res = await api.post<{ message: string; sections: ApiSection[] }>('/sections/batch', batchPayload).catch((error: unknown) => {
+      if ((error as { response?: { status?: number } })?.response?.status === 409) void fetchData(true);
+      throw error;
+    });
     const createdSections = res.data.sections.map(mapApiSection);
     invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards');
     setSections((prev) => {
       const nextSections = [...createdSections, ...prev];
-      setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, semesters });
+      setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, activeSemester });
       return nextSections;
     });
     toast.success('Sections Saved', res.data.message || `${createdSections.length} sections created successfully.`);
@@ -482,13 +494,14 @@ export default function SecretarySections() {
             </div>
           )}
 
-          {canManageSections && (
+          {canManageSections && activeSemester && !loadError && (
             <button
               id="sections-add-button"
               type="button"
               onClick={() => {
                 setIsEditMode(false);
                 setEditingId(null);
+                setCreateSemester(activeSemester);
                 setIsModalOpen(true);
               }}
               className="bg-[#5A1220] text-white px-5 py-2.5 rounded-xl hover:bg-[#410b15] hover:scale-[1.02] transition-all duration-200 flex items-center justify-center gap-1.5 font-bold text-xs shadow-md cursor-pointer ml-auto sm:ml-0 whitespace-nowrap"
@@ -501,16 +514,19 @@ export default function SecretarySections() {
       </FilterBar>
 
       <WorkflowGuideButton guideId="sections" />
+      {!isLoading && !loadError && !activeSemester && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Sections are available after an academic semester is activated.</p>
+      )}
       <div id="sections-table" className="font-sans">
         <DataTable
           table={table}
           isLoading={isLoading}
           totalLabel="sections"
           ariaLabel="Sections"
-          emptyTitle="No sections found."
-          emptyDescription={canManageSections ? 'Try another year level or add a new section.' : 'Try another year level.'}
+          emptyTitle={activeSemester ? 'No sections found.' : 'Sections unavailable'}
+          emptyDescription={activeSemester ? (canManageSections ? 'Try another year level or add a new section.' : 'Try another year level.') : undefined}
           emptyState={
-            !isLoading && sections.length === 0 ? (
+            !isLoading && activeSemester && scopedSections.length === 0 ? (
               <div className="py-12 text-center flex flex-col items-center justify-center">
                 <Users className="w-12 h-12 text-gray-300 mb-3" />
                 <h3 className="text-base font-bold text-gray-800">No sections added yet</h3>
@@ -530,7 +546,7 @@ export default function SecretarySections() {
         isOpen={isModalOpen}
         isEditMode={isEditMode}
         editingSection={sections.find((s) => s.id === editingId)}
-        activeSemester={activeSemester ?? null}
+        activeSemester={isEditMode ? activeSemester : createSemester}
         departments={departments}
         programs={selectablePrograms}
         userDepartmentId={user?.department_id}

@@ -45,6 +45,7 @@ vi.mock('../../context/ToastContext', () => ({ useToast: () => toastContext }));
 
 import CurriculumListPage from './CurriculumListPage';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
+import { curriculumImportService } from '../../services/curriculum/curriculumImportService';
 
 const renderPage = () => render(<MemoryRouter><CurriculumListPage /></MemoryRouter>);
 const statusButton = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label}\\s*\\d+$`, 'i') });
@@ -74,6 +75,24 @@ describe('curriculum help context', () => {
     expect(screen.getByText('Active One')).toBeTruthy();
   });
 
+  it('opens the department classification editor without starting an import', async () => {
+    role.headed = true;
+    const getSettings = vi.spyOn(curriculumImportService, 'getSettings').mockResolvedValue({
+      department_id: 1, revision: 1, lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 180,
+      slot_minutes: 30, max_minutes_per_unit: 600, can_manage: true,
+      rules: [{ match_kind: 'prefix', match_value: 'GEC', category: 'minor' }], overlaps: [],
+    });
+    try {
+      renderPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Classification rules' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Curriculum import settings' });
+      expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
+      expect(within(dialog).getByLabelText('Classification for rule 1')).toHaveProperty('value', 'minor');
+    } finally {
+      getSettings.mockRestore();
+    }
+  });
+
   it('explains import without requiring navigation or claiming an import', async () => {
     renderPage();
     await screen.findByText('Active One');
@@ -89,6 +108,7 @@ describe('curriculum help context', () => {
     renderPage();
     await screen.findByText('Active One');
     expect(screen.queryByRole('button', { name: 'Create Curriculum' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Classification rules' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Import Curriculum' })).toBeTruthy();
     expect(steps().some((step) => step.element === '#curriculum-import-button')).toBe(true);
     expect(steps().some((step) => step.element === '#curriculum-create-button')).toBe(false);

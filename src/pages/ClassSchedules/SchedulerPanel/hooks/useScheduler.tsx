@@ -81,6 +81,8 @@ import { getStoredUser, hasStoredCapability } from "../../../../lib/storedUser";
 import { buildPreferredPattern, consecutiveDayCount, fixedSplitPatternForDays, FULL_DAY_NAMES, parsePreferredPattern, slotCount } from "../../../../lib/timeGrid";
 import { isConfiguredFieldCourse, isHybridSplitEligible, savedMeetingPairShape } from "../schedulingConfigurationEligibility";
 import { resolveManualOperationStatus, validateManualMeetingRooms } from "../manualScheduleOperation";
+import { apiErrorStatus } from "../../../../lib/apiError";
+import { publishLiveTopics } from "../../../../lib/liveUpdates";
 import {
   consecutiveDayRuns,
   consecutivePattern,
@@ -460,11 +462,50 @@ export const useScheduler = () => {
   }, [activeSemester, occupancy, schedulerCacheKey, schedulesTruncated, selectedSectionId]);
 
 
+  const refreshData = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!silent) setIsLoading(true);
+    const seq = ++scheduleLoadSeqRef.current;
+    try {
+      clearCachedKey(schedulerCacheKey);
+      const sectionId = selectedSectionIdRef.current;
+      const response = await api.get<InitialDataResponse>('/initial-data', {
+        params: { ...SCHEDULER_INITIAL_DATA_PARAMS, ...(sectionId ? { schedule_section_id: sectionId } : {}) },
+      });
+      // A newer load started meanwhile and will apply its own, more recent answer.
+      if (seq !== scheduleLoadSeqRef.current) return;
+      const freshData = mapInitialData(response.data, { isVpaa, userDepartmentId: user?.department_id });
+
+      setCachedData<SchedulerCacheData>(schedulerCacheKey, freshData);
+      setRooms(freshData.rooms);
+      setSubjects(freshData.subjects);
+      setFaculties(freshData.faculties);
+      setActiveSemester(freshData.activeSemester);
+      setSchedulingReady(freshData.schedulingReady);
+      setCanEditProgramIds(freshData.canEditProgramIds ?? null);
+      setHasDean(freshData.hasDean);
+      setDepartments(freshData.departments);
+      setUsers(freshData.users);
+      setFieldCourseAssignmentEnabled(freshData.fieldCourseAssignmentEnabled);
+      setFieldCourseCodes(freshData.fieldCourseCodes);
+      setSections(freshData.sections);
+      setSelectedSectionId((current) => freshData.sections.some((section) => section.id === current) ? current : (freshData.sections[0]?.id ?? ""));
+      setSchedules(freshData.schedules);
+      setSchedulesTruncated(freshData.schedulesTruncated === true);
+      setOccupancy(freshData.occupancy ?? []);
+      if (!silent) toast.success("Synchronized", "Successfully loaded fresh sections and schedules from database.");
+    } catch {
+      if (seq === scheduleLoadSeqRef.current) toast.error("Synchronize Failed", "Could not load fresh data from database.");
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVpaa, schedulerCacheKey, user?.department_id]);
+
   const refreshSchedules = useCallback(async () => {
     const seq = ++scheduleLoadSeqRef.current;
     try {
       const sectionId = selectedSectionIdRef.current;
-      const res = await api.get<Pick<InitialDataResponse, "sections" | "schedules" | "schedules_truncated" | "schedule_signatories" | "schedule_occupancy">>('/initial-data', {
+      const res = await api.get<Pick<InitialDataResponse, "active_semester" | "sections" | "schedules" | "schedules_truncated" | "schedule_signatories" | "schedule_occupancy">>('/initial-data', {
         params: {
           ...SCHEDULER_INITIAL_DATA_PARAMS,
           include: 'schedules,sections',
@@ -473,6 +514,10 @@ export const useScheduler = () => {
       });
       // Live updates and actions refresh concurrently; only the most recently started answer applies.
       if (seq !== scheduleLoadSeqRef.current) return;
+      if (res.data.active_semester !== undefined && String(res.data.active_semester?.id ?? "") !== String(activeSemester?.id ?? "")) {
+        await refreshData({ silent: true });
+        return;
+      }
       if (!Array.isArray(res.data.schedules)) return;
       if (Array.isArray(res.data.sections)) {
         const freshSections = mapApiSections(res.data.sections, activeSemester ?? null);
@@ -500,7 +545,7 @@ export const useScheduler = () => {
       toast.error("Timetable Not Refreshed", "The timetable could not be refreshed. What you see may be out of date; reload to try again.");
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSemester, schedulerCacheKey]);
+  }, [activeSemester, refreshData, schedulerCacheKey]);
 
   const handleAcceptedRecommendation = useCallback(
     async (newSchedules?: ApiScheduleRecord[]) => {
@@ -531,41 +576,6 @@ export const useScheduler = () => {
     [refreshSchedules, schedulerCacheKey]
   );
 
-  const refreshData = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
-    if (!silent) setIsLoading(true);
-    const seq = ++scheduleLoadSeqRef.current;
-    try {
-      clearCachedKey(schedulerCacheKey);
-      const sectionId = selectedSectionIdRef.current;
-      const response = await api.get<InitialDataResponse>('/initial-data', {
-        params: { ...SCHEDULER_INITIAL_DATA_PARAMS, ...(sectionId ? { schedule_section_id: sectionId } : {}) },
-      });
-      // A newer load started meanwhile and will apply its own, more recent answer.
-      if (seq !== scheduleLoadSeqRef.current) return;
-      const freshData = mapInitialData(response.data, { isVpaa, userDepartmentId: user?.department_id });
-
-      setCachedData<SchedulerCacheData>(schedulerCacheKey, freshData);
-      setRooms(freshData.rooms);
-      setSubjects(freshData.subjects);
-      setFaculties(freshData.faculties);
-      setActiveSemester(freshData.activeSemester);
-      setDepartments(freshData.departments);
-      setUsers(freshData.users);
-      setFieldCourseAssignmentEnabled(freshData.fieldCourseAssignmentEnabled);
-      setFieldCourseCodes(freshData.fieldCourseCodes);
-      setSections(freshData.sections);
-      setSchedules(freshData.schedules);
-      setSchedulesTruncated(freshData.schedulesTruncated === true);
-      setOccupancy(freshData.occupancy ?? []);
-      if (!silent) toast.success("Synchronized", "Successfully loaded fresh sections and schedules from database.");
-    } catch {
-      if (seq === scheduleLoadSeqRef.current) toast.error("Synchronize Failed", "Could not load fresh data from database.");
-    } finally {
-      if (!silent) setIsLoading(false);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVpaa, schedulerCacheKey, user?.department_id]);
-
   const refreshFaculties = useCallback(async () => {
     try {
       const response = await api.get<Pick<InitialDataResponse, "faculties">>('/initial-data', { params: { include: 'faculties' } });
@@ -588,22 +598,15 @@ export const useScheduler = () => {
     }
   }, [schedulerCacheKey]);
 
-  const refreshSections = useCallback(async () => {
-    try {
-      const response = await api.get<Pick<InitialDataResponse, "sections" | "active_semester">>('/initial-data', { params: { include: 'sections' } });
-      if (!Array.isArray(response.data.sections)) return;
-      const fresh = mapApiSections(response.data.sections, response.data.active_semester ?? null);
-      setSections(fresh);
-      patchCachedData<SchedulerCacheData>(schedulerCacheKey, { sections: fresh });
-    } catch {
+  useLiveRefresh(["schedules", "approvals", "courses", "assignments", "users", "settings", "sections", "faculty"], (changed) => {
+    if (changed.length === 0 || changed.some((topic) => ["settings", "sections", "courses", "assignments"].includes(topic))) {
+      void refreshData({ silent: true });
+      return;
     }
-  }, [schedulerCacheKey]);
-
-  useLiveRefresh(["schedules", "approvals"], () => { void refreshSchedules(); });
-  useLiveRefresh(["faculty", "assignments"], () => { void refreshFaculties(); });
-  useLiveRefresh(["courses", "assignments", "users"], () => { void refreshData({ silent: true }); });
-  useLiveRefresh(["sections"], () => { void refreshSections(); });
-  useLiveRefresh(["users"], () => { void refreshUsers(); });
+    if (changed.includes("schedules") || changed.includes("approvals")) void refreshSchedules();
+    if (changed.includes("faculty")) void refreshFaculties();
+    if (changed.includes("users")) void refreshUsers();
+  }, true);
 
   const applyUpdatedSchedules = useCallback((updatedSchedules: ScheduleItem[]) => {
     const updatedScheduleMap = new Map(updatedSchedules.map((schedule) => [schedule.id, schedule]));
@@ -2394,7 +2397,9 @@ export const useScheduler = () => {
 
     try {
       setIsEditingSection(true);
-      const response = await api.patch<{ schedules?: ApiScheduleRecord[] }>("/schedules/batch-status", { ids, status: "reassignment" });
+      const response = await api.patch<{ schedules?: ApiScheduleRecord[] }>("/schedules/batch-status", {
+        ids, status: "reassignment", expected_active_semester_id: activeSemester?.id,
+      });
       applyUpdatedSchedules((response.data.schedules ?? []).map(mapApiScheduleToItem));
       toast.success(
         chosen.length === 1 ? "Reassignment Enabled" : `Reassignment Enabled for ${chosen.length} Sections`,
@@ -2404,11 +2409,15 @@ export const useScheduler = () => {
       invalidateCacheGroups('schedules', 'dashboards', 'faculty', 'assignments');
       void refreshSchedules();
     } catch (err) {
+      if (apiErrorStatus(err) === 409) {
+        setIsReassignSectionsModalOpen(false);
+        publishLiveTopics(["assignments"]);
+      }
       toast.error("Failed to enable reassignment", getApiErrorMessage(err) ?? "Please try again.");
     } finally {
       setIsEditingSection(false);
     }
-  }, [isEditingSection, sectionReassignCandidates, applyUpdatedSchedules, refreshSchedules, toast]);
+  }, [activeSemester?.id, isEditingSection, sectionReassignCandidates, applyUpdatedSchedules, refreshSchedules, toast]);
 
   const handleFinalize = useCallback(async () => {
     if (!selectedSectionId || isFinalizing) return;
@@ -2433,7 +2442,7 @@ export const useScheduler = () => {
 
     try {
       setIsFinalizing(true);
-      await api.patch("/schedules/batch-status", { ids, status: "finalized" });
+      await api.patch("/schedules/batch-status", { ids, status: "finalized", expected_active_semester_id: activeSemester?.id });
 
       const finalizedIds = new Set(ids.map(String));
       setSchedules((previousSchedules) =>
@@ -2453,11 +2462,15 @@ export const useScheduler = () => {
       invalidateCacheGroups('schedules', 'dashboards', 'faculty', 'assignments');
       refreshSchedules().catch(() => {});
     } catch (err) {
+      if (apiErrorStatus(err) === 409) {
+        setIsFinalizeSectionsModalOpen(false);
+        publishLiveTopics(["assignments"]);
+      }
       toast.error("Failed to finalize", getApiErrorMessage(err) ?? "An error occurred.");
     } finally {
       setIsFinalizing(false);
     }
-  }, [isFinalizing, sectionFinalizeCandidates, refreshSchedules, toast]);
+  }, [activeSemester?.id, isFinalizing, sectionFinalizeCandidates, refreshSchedules, toast]);
 
   const handlePopupFacultyChange = useCallback((fId: string) => {
     if (!facultyAssignmentPopup) return;
@@ -2500,18 +2513,21 @@ export const useScheduler = () => {
           && Number(subject.teachingProgramId) !== Number(subject.programId)
           && !ownsProgram(sections.find((section) => section.id === targetSchedule.sectionId)?.programId));
       const faculty_id = facultyId === null ? null : Number(facultyId);
+      const expected_active_semester_id = activeSemester?.id;
       // Delegated classes use teaching-department permissions; ordinary local edits retain their history path.
       const response = delegated
         ? await api.patch<FacultyAssignResponse>("/schedules/batch-faculty", {
           assignments: [{ schedule_ids: [Number(slotId)], faculty_id }],
+          expected_active_semester_id,
         })
-        : await api.put<FacultyAssignResponse>(`/schedules/${slotId}`, { faculty_id });
+        : await api.put<FacultyAssignResponse>(`/schedules/${slotId}`, { faculty_id, expected_active_semester_id });
       const resData = response.data;
       const rawList: ApiScheduleRecord[] = resData.schedules
         ?? (resData.schedule ? [resData.schedule] : (resData.id ? [resData as ApiScheduleRecord] : []));
 
       return { status: "ok", schedules: rawList.map(mapApiScheduleToItem) };
     } catch (err: unknown) {
+      if (apiErrorStatus(err) === 409) publishLiveTopics(["assignments"]);
       if (isNotFoundError(err)) {
         toast.error("Sync Error", "This schedule has been removed or modified externally. Refreshing timetable...");
         clearCachedKey(schedulerCacheKey);
@@ -2614,25 +2630,27 @@ export const useScheduler = () => {
   const handleRemoveFacultyFromClass = async (scheduleIds: string[]): Promise<boolean> => {
     if (scheduleIds.length === 0 || facultyActionSlotId !== null) return false;
 
+    const targets = [...new Set(scheduleIds)];
     setFacultyActionSlotId("bulk");
-    const cleared = new Set<string>();
     try {
-      for (const slotId of scheduleIds) {
-        if (cleared.has(slotId)) continue;
-        const outcome = await mutateScheduleFaculty(slotId, null);
-        if (outcome.status === "restricted") throw new Error(outcome.message);
-        if (outcome.status === "failed") throw new Error(outcome.message);
-        if (outcome.status !== "ok") return false;
-        applyUpdatedSchedules(outcome.schedules);
-        outcome.schedules.filter((schedule) => !schedule.facultyId).forEach((schedule) => cleared.add(schedule.id));
-        cleared.add(slotId);
+      for (const id of targets) {
+        const target = schedules.find((schedule) => schedule.id === id);
+        if (!target || !canManageScheduleFaculty(target)) {
+          throw new Error(target ? getFacultyRestrictionMessage(target) : "A selected schedule is no longer available.");
+        }
       }
+      const response = await api.patch<{ schedules?: ApiScheduleRecord[] }>("/schedules/batch-faculty", {
+        expected_active_semester_id: activeSemester?.id,
+        assignments: [{ schedule_ids: targets.map(Number), faculty_id: null }],
+      });
+      applyUpdatedSchedules((response.data.schedules ?? []).map(mapApiScheduleToItem));
       toast.success("Instructor Removed", "The class no longer has an instructor and can be assigned again.");
       invalidateCacheGroups('schedules', 'dashboards', 'faculty');
       void refreshSchedules();
       return true;
     } catch (err: unknown) {
-      toast.error("Unable to remove instructor", err instanceof Error ? err.message : "Please try again.");
+      if (apiErrorStatus(err) === 409) publishLiveTopics(["assignments"]);
+      toast.error("Unable to remove instructor", getApiErrorMessage(err) ?? (err instanceof Error ? err.message : "Please try again."));
       void refreshSchedules();
       return false;
     } finally {
@@ -2661,20 +2679,22 @@ export const useScheduler = () => {
         }
       }
 
-      const response = await api.patch<{ schedules?: ApiScheduleRecord[] }>("/schedules/batch-faculty", {
+      const response = await api.patch<{ schedules?: ApiScheduleRecord[]; schedules_updated?: number }>("/schedules/batch-faculty", {
+        expected_active_semester_id: activeSemester?.id,
         assignments: assignments.map((assignment) => ({
           schedule_ids: assignment.scheduleIds.map(Number),
           faculty_id: Number(assignment.facultyId),
         })),
       });
 
-      const assignedCount = assignments.reduce((total, assignment) => total + assignment.scheduleIds.length, 0);
+      const assignedCount = response.data.schedules_updated ?? assignments.reduce((total, assignment) => total + assignment.scheduleIds.length, 0);
 
       applyUpdatedSchedules((response.data.schedules ?? []).map(mapApiScheduleToItem));
       toast.success("Auto-Assign Complete", `${assignedCount} schedule${assignedCount === 1 ? "" : "s"} assigned successfully.`);
       void refreshSchedules();
       return true;
     } catch (err: unknown) {
+      if (apiErrorStatus(err) === 409) publishLiveTopics(["assignments"]);
       toast.error("Auto-Assign Failed", getApiErrorMessage(err) || (err instanceof Error ? err.message : "The assignments could not be completed."));
       void refreshSchedules();
       return false;
@@ -2687,16 +2707,19 @@ export const useScheduler = () => {
     const ids = (scheduleIds ?? sectionSchedules.map((schedule) => schedule.id)).map(Number);
     if (ids.length === 0) return false;
     try {
-      const response = await api.patch<{ schedules?: ApiScheduleRecord[] }>("/schedules/batch-faculty-done", { ids, done });
+      const response = await api.patch<{ schedules?: ApiScheduleRecord[] }>("/schedules/batch-faculty-done", {
+        ids, done, expected_active_semester_id: activeSemester?.id,
+      });
       applyUpdatedSchedules((response.data.schedules ?? []).map(mapApiScheduleToItem));
       toast.success(done ? "Instructor Assignment Done" : "Instructor Assignment Editing", done ? "The receiving department can now view the assigned instructors." : "Instructor assignments are editable again.");
       void refreshSchedules();
       return true;
     } catch (err) {
+      if (apiErrorStatus(err) === 409) publishLiveTopics(["assignments"]);
       toast.error("Unable to update instructor assignment", getApiErrorMessage(err) ?? "Please try again.");
       return false;
     }
-  }, [applyUpdatedSchedules, refreshSchedules, sectionSchedules, toast]);
+  }, [activeSemester?.id, applyUpdatedSchedules, refreshSchedules, sectionSchedules, toast]);
 
   const isClearableInstructorSchedule = useCallback((schedule: ScheduleItem) => Boolean(schedule.facultyId)
     && !schedule.facultyAssignmentDone
@@ -2724,7 +2747,7 @@ export const useScheduler = () => {
       const response = await api.post<{
         schedules?: ApiScheduleRecord[];
         courses_cleared?: number;
-      }>("/instructor-assignments/clear", { section_ids: sectionIds });
+      }>("/instructor-assignments/clear", { section_ids: sectionIds, expected_active_semester_id: activeSemester?.id });
       applyUpdatedSchedules((response.data.schedules ?? []).map(mapApiScheduleToItem));
       const coursesCleared = Number(response.data.courses_cleared ?? 0);
       toast.success(
@@ -2735,12 +2758,13 @@ export const useScheduler = () => {
       void refreshSchedules();
       return true;
     } catch (err) {
+      if (apiErrorStatus(err) === 409) publishLiveTopics(["assignments"]);
       toast.error("Unable to clear instructors", getApiErrorMessage(err) ?? "Please try again.");
       return false;
     } finally {
       setIsClearingSectionInstructors(false);
     }
-  }, [applyUpdatedSchedules, clearableDepartmentInstructorCount, clearableDepartmentInstructorSchedules, clearableSectionInstructorCount, isClearingSectionInstructors, refreshSchedules, selectedSectionId, toast]);
+  }, [activeSemester?.id, applyUpdatedSchedules, clearableDepartmentInstructorCount, clearableDepartmentInstructorSchedules, clearableSectionInstructorCount, isClearingSectionInstructors, refreshSchedules, selectedSectionId, toast]);
 
   const getClassesCountForDay = useCallback((dayIdx: number) =>
     sectionSchedules.filter((s) => s.dayIndex === dayIdx).length, [sectionSchedules]);

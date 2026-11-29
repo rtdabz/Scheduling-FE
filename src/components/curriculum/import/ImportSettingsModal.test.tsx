@@ -16,8 +16,8 @@ const settings = (overrides: Partial<ImportSettings> = {}): ImportSettings => ({
   slot_minutes: 30, max_minutes_per_unit: 600,
   can_manage: true,
   rules: [
-    { id: 1, match_value: 'IT', category: 'major', sample_matches: ['IT 101', 'IT 102'] },
-    { id: 2, match_value: 'GEC', category: 'minor', sample_matches: [] },
+    { id: 1, match_kind: 'prefix', match_value: 'IT', category: 'major', sample_matches: ['IT 101', 'IT 102'] },
+    { id: 2, match_kind: 'prefix', match_value: 'GEC', category: 'minor', sample_matches: [] },
   ],
   overlaps: [],
   ...overrides,
@@ -87,24 +87,25 @@ describe('curriculum import settings modal', () => {
     expect(screen.getByTestId('laboratory_minutes_per_unit-draft-note').textContent).toBe('3 courses in this curriculum have laboratory units. At 0 hours their laboratory is not scheduled.');
   });
 
-  it('adds, edits, and deletes prefix rules without a match type or status, confirming only for saved rules', async () => {
+  it('adds an exact rule alongside a prefix with the same value and confirms deletion of saved rules', async () => {
     const onSaved = vi.fn();
     service.updateSettings.mockResolvedValue(settings({ revision: 4 }));
     confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={onSaved} />);
 
     expect(screen.getByText('Matches IT 101, IT 102')).toBeDefined();
-    expect(screen.queryByText('Match type')).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Match type' })).toBeDefined();
     expect(screen.queryByText('Status')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByLabelText(/Match type/)).toBeNull();
+    expect(screen.getByLabelText('Match type for rule 1')).toHaveProperty('value', 'prefix');
 
     fireEvent.click(screen.getByRole('button', { name: /Add rule/ }));
     expect(screen.getByText('Enter a prefix.')).toBeDefined();
     expect(saveButton().disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Prefix for rule 3'), { target: { value: 'gec' } });
     expect(screen.getByText('Same as rule 2.')).toBeDefined();
-    fireEvent.change(screen.getByLabelText('Prefix for rule 3'), { target: { value: 'PATH FIT' } });
+    fireEvent.change(screen.getByLabelText('Match type for rule 3'), { target: { value: 'exact' } });
+    expect(screen.getByLabelText('Course code for rule 3')).toHaveProperty('value', 'gec');
     fireEvent.change(screen.getByLabelText('Classification for rule 3'), { target: { value: 'minor' } });
     expect(saveButton().disabled).toBe(false);
 
@@ -128,8 +129,8 @@ describe('curriculum import settings modal', () => {
       lecture_minutes_per_unit: 60,
       laboratory_minutes_per_unit: 180,
       rules: [
-        { match_value: 'GEC', category: 'major' },
-        { match_value: 'PATH FIT', category: 'minor' },
+        { match_kind: 'prefix', match_value: 'GEC', category: 'major' },
+        { match_kind: 'exact', match_value: 'gec', category: 'minor' },
       ],
       acknowledge_overlaps: false,
     });
@@ -147,6 +148,26 @@ describe('curriculum import settings modal', () => {
     expect(screen.getByLabelText('Prefix for rule 2').getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('shows a longer literal prefix taking priority before saving the rule', async () => {
+    service.updateSettings.mockResolvedValue(settings({ revision: 4 }));
+    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Add rule/ }));
+    fireEvent.change(screen.getByLabelText('Prefix for rule 3'), { target: { value: ' ite ' } });
+    fireEvent.change(screen.getByLabelText('Classification for rule 3'), { target: { value: 'minor' } });
+
+    expect(screen.getByText('ITE is minor, overriding prefix IT (major)')).toBeDefined();
+    expect(saveButton().disabled).toBe(true);
+    expect(service.updateSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /intentionally override/ }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(service.updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      acknowledge_overlaps: true,
+      rules: expect.arrayContaining([{ match_kind: 'prefix', match_value: ' ite ', category: 'minor' }]),
+    })));
+  });
+
   it('is read-only for users who cannot manage settings', () => {
     const onClose = vi.fn();
     render(<ImportSettingsModal settings={settings({ can_manage: false })} onClose={onClose} onSaved={vi.fn()} />);
@@ -156,6 +177,7 @@ describe('curriculum import settings modal', () => {
     expect(screen.queryByRole('button', { name: /Delete rule/ })).toBeNull();
     expect((screen.getByLabelText('Lecture') as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText('Prefix for rule 1') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Match type for rule 1') as HTMLSelectElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
