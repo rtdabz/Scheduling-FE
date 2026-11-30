@@ -49,6 +49,8 @@ export interface RoomReportSummary {
   rooms?: InitialDataResponse['rooms'];
   requests: {
     id: number;
+    semester_id?: number | null;
+    term?: ReportTerm | null;
     room_code: string | null;
     requester: string | null;
     requested_by: string | null;
@@ -61,6 +63,7 @@ export interface RoomReportSummary {
 
 export interface ReportData extends SchedulerCacheData {
   roomSummary?: RoomReportSummary;
+  terms?: ReportTerm[];
 }
 
 export const fetchReportsOverview = async (semesterId: number | null = null): Promise<ReportsOverview> =>
@@ -80,9 +83,13 @@ export const fetchReportData = async (
   const params: Record<string, number> = {};
   if (programId !== null) params.program_id = programId;
   if (semesterId !== null) params.semester_id = semesterId;
-  const response = await api.get<InitialDataResponse & { room_summary?: RoomReportSummary }>(`/reports/departments/${departmentId}`, {
+  const response = await api.get<InitialDataResponse & { room_summary?: RoomReportSummary; terms?: ReportTerm[] }>(`/reports/departments/${departmentId}`, {
     params: Object.keys(params).length ? params : undefined,
   });
 
-  return { ...mapInitialData(response.data, { isVpaa: true }), roomSummary: response.data.room_summary };
+  return {
+    ...mapInitialData(response.data, { isVpaa: true, includeAllTerms: semesterId === null }),
+    roomSummary: response.data.room_summary,
+    terms: response.data.terms,
+  };
 };

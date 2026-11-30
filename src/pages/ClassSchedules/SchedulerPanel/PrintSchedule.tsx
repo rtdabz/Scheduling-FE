@@ -1,7 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { ApiDepartmentRecord, ScheduleItem, ScheduleSignatories, Section, Semester, UserSummary } from "./types";
 import { buildSchedulePdf, getSchedulePdfFilename } from "./schedulePdf";
-import { openPdfPreview } from "../../../lib/pdfPreview";
+import { openPdfPreview, type PdfDelivery } from "../../../lib/pdfPreview";
 import { useToast } from "../../../context/ToastContext";
 
 interface PrintScheduleProps {
@@ -16,6 +16,7 @@ interface PrintScheduleProps {
   printAllSections?: boolean;
   signatories?: ScheduleSignatories | null;
   historicalDocument?: boolean;
+  onPdfReady?: (delivery: PdfDelivery) => void;
 }
 
 export default function PrintSchedule({
@@ -30,10 +31,14 @@ export default function PrintSchedule({
   printAllSections = false,
   signatories = null,
   historicalDocument = false,
+  onPdfReady,
 }: PrintScheduleProps) {
   const { toast } = useToast();
+  const started = useRef(false);
   useEffect(() => {
-    if (isPrintModalOpen) {
+    if (!isPrintModalOpen) started.current = false;
+    if (isPrintModalOpen && !started.current) {
+      started.current = true;
       const preview = openPdfPreview();
       const input = {
         sections,
@@ -47,7 +52,8 @@ export default function PrintSchedule({
         historicalDocument,
       };
       void buildSchedulePdf(input).then(async (blob) => {
-        await preview.show(blob, getSchedulePdfFilename(input));
+        const delivery = await preview.show(blob, getSchedulePdfFilename(input));
+        if (delivery) onPdfReady?.(delivery);
       }).catch(() => {
         preview.close();
         toast.error("Print Failed", "Could not generate class schedule PDF.");

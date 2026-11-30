@@ -55,8 +55,16 @@ describe('notificationLink', () => {
   it('routes room requests to the requests page or VPAA facilities', () => {
     expect(notificationLink('room_request_approved', 'secretary')).toBe('/secretary/room-requests');
     expect(notificationLink('room_request_borrowed', 'vpaa')).toBe('/facilities');
-    expect(notificationLink('room_request_approved', 'program_head')).toBeUndefined();
+    expect(notificationLink('room_request_approved', 'program_head')).toBe('/program_head/room-requests');
+    expect(notificationLink('room_request_approved', 'dean')).toBeUndefined();
   });
+
+  it.each(['room_request_approved', 'room_request_borrowed', 'room_request_rejected', 'room_request_revoked', 'room_request_returned'])(
+    'links a Program Head decision (%s) to its request and academic period', (type) => {
+      expect(notificationLink(type, 'program_head', { room_id: 105, room_request_id: 3 }, 7))
+        .toBe('/program_head/room-requests?room=105&request=3&semester=7');
+    },
+  );
 
   it('points room request notifications at the borrowed room', () => {
     expect(notificationLink('room_request_submitted', 'secretary', { room_request_id: 3, room_id: 105 })).toBe('/secretary/room-requests?room=105');

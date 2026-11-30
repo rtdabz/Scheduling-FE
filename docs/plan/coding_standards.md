@@ -20,6 +20,7 @@
 - Tailwind CSS for utility styling.
 - Vitest and Testing Library for frontend tests.
 - ESLint uses the recommended JavaScript, TypeScript, React Hooks, and Vite React Refresh configurations.
+- Run `npm run lint` from the frontend root. ESLint skips generated build output and ignored `*.local` preview workspaces. Existing source exceptions are scoped to individual lines and document the behavior they preserve.
 
 ## Core Development Rule
 

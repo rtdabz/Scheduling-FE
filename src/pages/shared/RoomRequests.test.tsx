@@ -30,6 +30,7 @@ import { clearDataCache, getCachedData, isCacheFresh, setCachedData } from '../.
 import { resetTimeGrid } from '../../lib/timeGrid';
 import { LIVE_UPDATE_EVENT, publishLiveTopics, stopLiveUpdates } from '../../lib/liveUpdates';
 import type { RoomBorrowingStatus, RoomOccupancyBlock, RoomRequest } from '../../lib/roomRequests';
+import { notificationLink } from '../../lib/notificationLink';
 
 const SEMESTER = { id: 7, academic_year: '2026-2027', semester: '1st', is_active: true };
 const CACHE_KEY = 'page:rooms:room-requests:1';
@@ -147,6 +148,31 @@ describe('RoomRequests', () => {
     stopLiveUpdates();
   });
 
+  it.each([true, false])('opens the exact Program Head request from its notification (active: %s)', async isActive => {
+    const period = isActive ? SEMESTER : { ...SEMESTER, id: 4, semester: '2nd', is_active: false };
+    const linked = { ...requestList[1], academic_semester: period, status: 'rejected' as const, review_remarks: 'Room reserved for exams.' };
+    sessionStorage.setItem('user', JSON.stringify({
+      id: 10, role: 'program_head', department_id: 1, program_id: 7, permissions: ['room.request'],
+    }));
+    const originalGet = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => {
+      if (url === '/room-requests/periods') return Promise.resolve({ data: [SEMESTER, period] });
+      if (url === '/room-requests') {
+        const inRequestedPeriod = isActive ? config?.params?.expected_active_semester_id === period.id
+          : config?.params?.semester_id === period.id;
+        return Promise.resolve({ data: inRequestedPeriod ? [linked] : [] });
+      }
+      return originalGet(url, config);
+    });
+    renderPage(notificationLink('room_request_rejected', 'program_head', { room_id: 102, room_request_id: linked.id }, period.id));
+    const dialog = await screen.findByRole('dialog', { name: 'Room Request' });
+    expect(within(dialog).getByText('Room reserved for exams.')).toBeDefined();
+    expect(get).toHaveBeenCalledWith('/room-requests', expect.objectContaining({
+      params: isActive ? { expected_active_semester_id: period.id } : { semester_id: period.id },
+    }));
+    if (!isActive) expect(get.mock.calls.some(([url]) => url.endsWith('/occupancy'))).toBe(false);
+  });
+
   it.each(['secretary', 'director'])('refreshes an open %s request form and blocks a target that gains a head', async role => {
     const user = { id: 10, role, department_id: 1, permissions: ['room.request'], department_program_count: 2, can_edit_program_ids: [7, 8] };
     sessionStorage.setItem('user', JSON.stringify(user));
@@ -242,7 +268,71 @@ describe('RoomRequests', () => {
     renderPage();
     await screen.findByRole('button', { name: /Requests/i });
 
-    await waitFor(() => expect(get).toHaveBeenCalledWith('/room-requests', { params: { semester_id: 7 } }));
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/room-requests', { params: { expected_active_semester_id: 7 } }));
+  });
+
+  it('keeps previous requests in read-only history when the active semester changes', async () => {
+    const base = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => {
+      if (url === '/room-requests/periods') return Promise.resolve({ data: [{ ...SEMESTER, is_active: false }] });
+      if (url === '/room-requests' && config?.params?.expected_active_semester_id === 8) return Promise.resolve({ data: [] });
+      return base(url, config);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
+    const requestsDialog = await screen.findByRole('dialog', { name: 'Room Requests' });
+    fireEvent.click(await within(requestsDialog).findByRole('button', { name: 'View request for NEE 201' }));
+    expect(await screen.findByRole('button', { name: 'Reject' })).toBeTruthy();
+
+    activeSemester = { ...SEMESTER, id: 8, semester: '2nd' };
+    act(() => publishLiveTopics(['settings']));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull());
+    expect(await within(requestsDialog).findByText('No active requests')).toBeTruthy();
+    expect(within(requestsDialog).queryByText('NEE 201')).toBeNull();
+
+    fireEvent.click(within(requestsDialog).getByRole('button', { name: 'View history' }));
+    const history = await screen.findByRole('dialog', { name: 'Room Request History' });
+    fireEvent.change(await within(history).findByRole('combobox', { name: 'Academic period' }), { target: { value: '7' } });
+    fireEvent.click(await within(history).findByRole('button', { name: 'View request for NEE 201' }));
+    expect(await screen.findByRole('dialog', { name: 'Room Request' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  it('shows an empty worklist when there is no active semester', async () => {
+    const base = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => url === '/semesters/active'
+      ? Promise.reject({ response: { status: 404 } }) : base(url, config));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
+    const dialog = await screen.findByRole('dialog', { name: 'Room Requests' });
+    expect(await within(dialog).findByText('No active requests')).toBeTruthy();
+    expect(get.mock.calls.some(([url]) => url === '/room-requests')).toBe(false);
+  });
+
+  it('hides the old worklist when activation occurs between the semester and request reads', async () => {
+    const base = get.getMockImplementation()!;
+    let switched = false;
+    get.mockImplementation((url, config) => {
+      if (url === '/room-requests' && switched) {
+        return config?.params?.expected_active_semester_id === 7
+          ? Promise.reject({ response: { status: 409, data: { message: 'The active semester changed.' } } })
+          : Promise.resolve({ data: [] });
+      }
+      return base(url, config);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
+    const dialog = await screen.findByRole('dialog', { name: 'Room Requests' });
+    expect(await within(dialog).findByText('NEE 201')).toBeTruthy();
+
+    switched = true;
+    act(() => publishLiveTopics(['settings']));
+    expect(await within(dialog).findByText('The active semester changed.')).toBeTruthy();
+    expect(within(dialog).queryByText('NEE 201')).toBeNull();
+
+    activeSemester = { ...SEMESTER, id: 8, semester: '2nd' };
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }));
+    expect(await within(dialog).findByText('No active requests')).toBeTruthy();
   });
 
   it('keeps a failed request list distinct from an empty one, with retry', async () => {
@@ -316,6 +406,7 @@ describe('RoomRequests', () => {
     expect(post).toHaveBeenCalledWith('/room-requests', {
       room_id: 102,
       semester_id: 7,
+      expected_active_semester_id: 7,
       purpose: 'IT 2B lectures',
       windows: [{ day: 'Wednesday', start_time: '10:00', end_time: '13:00' }],
     });

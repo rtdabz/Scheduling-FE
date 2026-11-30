@@ -29,6 +29,7 @@ export type GenerationRunStatus =
   | "failed";
 
 export type GenerationResult = {
+  generation_metrics?: { search_limit_reached?: boolean };
   schedules?: ApiScheduleRecord[];
   applied_strategy?: AppliedStrategy | null;
   applied_adjustments?: GenerationAdjustment[];
@@ -462,6 +463,7 @@ export function GenerationRunProvider({
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- The hook reads the provider context declared in this module.
 export function useGenerationRun(): GenerationRunContextValue {
   const value = useContext(GenerationRunContext);
   if (!value) {

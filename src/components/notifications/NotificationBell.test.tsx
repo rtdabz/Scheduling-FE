@@ -6,6 +6,7 @@ import type { ActivityFeedItem } from '../overview';
 const markAsRead = vi.fn(() => Promise.resolve());
 const markAllAsRead = vi.fn(() => Promise.resolve());
 const refresh = vi.fn(() => Promise.resolve());
+const loadMore = vi.fn(() => Promise.resolve());
 const navigate = vi.fn();
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
@@ -14,10 +15,15 @@ let hookState: {
   feedItems: ActivityFeedItem[];
   unreadCount: number;
   isLoading: boolean;
+  hasMore?: boolean;
 };
 
 vi.mock('../../hooks/useSystemNotifications', () => ({
-  useSystemNotifications: () => ({ ...hookState, refresh, markAsRead, markAllAsRead }),
+  useSystemNotifications: (_limit: number, _pollMs: number, unreadOnly: boolean) => ({
+    ...hookState,
+    feedItems: unreadOnly ? hookState.feedItems.filter(entry => entry.isUnread) : hookState.feedItems,
+    refresh, markAsRead, markAllAsRead, loadMore,
+  }),
 }));
 
 // The vitest config does not enable globals, so testing-library's automatic
@@ -91,6 +97,15 @@ describe('NotificationBell', () => {
     fireEvent.click(bell());
 
     expect(screen.getByText('No notifications yet.')).toBeTruthy();
+  });
+
+  it('can request older notifications from the Unread tab', () => {
+    hookState = { feedItems: [item({ id: 4 })], unreadCount: 3, isLoading: false, hasMore: true };
+    render(<NotificationBell />);
+    fireEvent.click(bell());
+    fireEvent.click(screen.getByRole('tab', { name: 'Unread' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load older notifications' }));
+    expect(loadMore).toHaveBeenCalledOnce();
   });
 
   it('reports loading only while the first poll is still out', () => {

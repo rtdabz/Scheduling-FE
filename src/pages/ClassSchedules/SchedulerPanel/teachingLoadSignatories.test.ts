@@ -105,7 +105,8 @@ describe("loadSheetSignatories", () => {
     });
 
     it("uses the home department's current officials when every class is lent", () => {
-      const { vpaaUserId: _id, ...expected } = now;
+      const expected: Partial<typeof now> = { ...now };
+      delete expected.vpaaUserId;
       expect(loadSheetSignatories([lent(older, 5)], 1, now, home)).toEqual(expected);
     });
   });

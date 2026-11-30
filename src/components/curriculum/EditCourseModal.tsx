@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Pencil } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { ModalButton, ModalField, ModalNotice } from '../ui/ModalForm';
@@ -42,7 +42,9 @@ export default function EditCourseModal({
   const [programId, setProgramId] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [formSource, setFormSource] = useState<{ isOpen: boolean; course: typeof course } | null>(null);
+  if (formSource?.isOpen !== isOpen || formSource.course !== course) {
+    setFormSource({ isOpen, course });
     if (course && isOpen) {
       setCourseCode(course.code || '');
       setCourseName(course.title || '');
@@ -53,7 +55,7 @@ export default function EditCourseModal({
       setProgramId(course.program_id ? String(course.program_id) : '');
       setError(null);
     }
-  }, [course, isOpen]);
+  }
 
   if (!isOpen || !course) return null;
 

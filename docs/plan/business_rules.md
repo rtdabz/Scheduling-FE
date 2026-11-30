@@ -58,17 +58,20 @@ Room structural updates, including the separate department-assignment route,
 validate the proposed room against affected timetable entries within the
 scheduling lock and transaction. Incompatible room type, lecture-use policy, or
 access changes require relocating classes first. Resolve program allocations
-and pending/approved room requests in the active or any enabled semester before
-changing room ownership; closed requests and requests in disabled semesters are
-history and do not block. Archiving a room or a building is refused while its
+and pending or approved room requests in the active semester or in enabled upcoming
+semesters before changing room ownership. Closed requests and requests in ended,
+past, disabled, or archived periods belong to history. Archiving a room or a building is refused while its
 rooms hold classes or such pending/approved room requests.
 
 Room requests (department office to department office, where the office is the
 department's Secretary or Director; lecture rooms only) are bound to one
-explicit semester for listing, occupancy, and submission. Only the room's
+explicit semester for listing, occupancy, and submission. Live room request lists,
+counts, recovery incidents, and transfer queues use the unique active period.
+An empty active period shows zero records. Users can view saved records and decisions
+for inactive periods in read-only history. Only the room's
 current owner can approve: a request whose room was reassigned after submission
 cannot be approved and must be cancelled and resubmitted. Returning or revoking
-a grant is allowed at any time. Owner revocation automatically moves only the
+a grant requires the grant's semester to be active. Owner revocation automatically moves only the
 borrower's classes in that room and semester that overlap the granted slot to
 temporary Online delivery: `mode = online`, `room_id = null`, with the original
 room and displacement time retained in `displaced_room_id` and `displaced_at`.
@@ -104,6 +107,18 @@ parents in a plotting-editable stage, including the original parent when moving
 a split. They use the scheduling scope lock, transactional rule/group validation,
 history and revision recording, audit entries, and payload cache invalidation.
 Required linked-meeting metadata cannot be removed independently.
+
+Schedule creation, editing, deletion, and split changes target the active
+semester. Schedule Management sends the semester it displays. The server checks
+it under the same term lock as activation. Batch saves reread affected meetings
+under lock, and submission uses the same term boundary when locking a timetable
+for review.
+
+Applying a generated timetable replaces only the selected section and course
+pairs. A partial run can replace a selected course that remained unplaced when
+the user confirms the partial save. Other courses in that section keep their
+drafts. The separate Reset workflow still clears its explicitly selected
+sections.
 
 ## Bulk section curriculum assignment
 

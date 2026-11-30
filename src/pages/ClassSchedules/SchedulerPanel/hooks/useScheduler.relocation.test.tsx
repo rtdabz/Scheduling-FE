@@ -89,7 +89,7 @@ describe.each(['drag', 'click-to-move'])('consecutive schedule relocation via %s
 
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/1', {
-      day: 'Thursday', start_time: '10:00', end_time: '13:00',
+      day: 'Thursday', start_time: '10:00', end_time: '13:00', expected_active_semester_id: 1,
     });
     expect(hook.result.current.schedules.find((row) => row.id === '1')?.startSlot).toBe(6);
     expect(hook.result.current.schedules.filter((row) => row.id !== '1')).toEqual(before);
@@ -103,7 +103,7 @@ describe.each(['drag', 'click-to-move'])('consecutive schedule relocation via %s
 
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/1', {
-      day: 'Wednesday', start_time: '10:00', end_time: '13:00',
+      day: 'Wednesday', start_time: '10:00', end_time: '13:00', expected_active_semester_id: 1,
     });
     expect(hook.result.current.schedules.find((row) => row.id === '1')?.dayIndex).toBe(2);
     expect(hook.result.current.schedules.filter((row) => row.id !== '1')).toEqual(before);
@@ -191,7 +191,7 @@ describe('editing one day of a consecutive run in the builder', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(post).not.toHaveBeenCalled();
     expect(put).toHaveBeenCalledExactlyOnceWith('/schedules/12', {
-      day: 'Friday', start_time: '13:00', end_time: '16:00', mode: 'on-site', room_id: 6,
+      day: 'Friday', start_time: '13:00', end_time: '16:00', mode: 'on-site', room_id: 6, expected_active_semester_id: 1,
     });
     const friday = result.current.schedules.find((row) => row.id === '12');
     expect([friday?.mode, friday?.roomId, friday?.startSlot]).toEqual(['on-site', '6', 12]);

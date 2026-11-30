@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Modal from '../../components/ui/Modal';
 import { ModalButton } from '../../components/ui/ModalForm';
 import { modalControl, modalError, modalLabel } from '../../components/ui/modalStyles';
@@ -95,29 +95,34 @@ export default function SectionModal({
   const [departmentError, setDepartmentError] = useState('');
   const [programError, setProgramError] = useState('');
 
-  useEffect(() => {
-    if (!isOpen) return;
-    if (isEditMode && editingSection) {
-      setSectionName(editingSection.section_name);
-      setYearLevel(editingSection.year_level);
-      setDepartmentId(editingSection.department_id ? editingSection.department_id.toString() : '');
-      setProgramId(editingSection.program_id ? editingSection.program_id.toString() : '');
-    } else {
-      setSectionName('');
-      setYearLevel('1');
-      setDepartmentId(isVpaa ? '' : (userDepartmentId?.toString() || ''));
-      setProgramId('');
-      setBaseName('');
-      setNameEdited(false);
-      setQuantity('1');
+  const source = { isOpen, isEditMode, editingSection, isVpaa, userDepartmentId };
+  const [formSource, setFormSource] = useState<typeof source | null>(null);
+  if (formSource?.isOpen !== isOpen || formSource.isEditMode !== isEditMode
+    || formSource.editingSection !== editingSection || formSource.isVpaa !== isVpaa || formSource.userDepartmentId !== userDepartmentId) {
+    setFormSource(source);
+    if (isOpen) {
+      if (isEditMode && editingSection) {
+        setSectionName(editingSection.section_name);
+        setYearLevel(editingSection.year_level);
+        setDepartmentId(editingSection.department_id ? editingSection.department_id.toString() : '');
+        setProgramId(editingSection.program_id ? editingSection.program_id.toString() : '');
+      } else {
+        setSectionName('');
+        setYearLevel('1');
+        setDepartmentId(isVpaa ? '' : (userDepartmentId?.toString() || ''));
+        setProgramId('');
+        setBaseName('');
+        setNameEdited(false);
+        setQuantity('1');
+      }
+      setSubmitted(false);
+      setServerTaken([]);
+      setNameError('');
+      setDepartmentError('');
+      setProgramError('');
+      setIsSubmitting(false);
     }
-    setSubmitted(false);
-    setServerTaken([]);
-    setNameError('');
-    setDepartmentError('');
-    setProgramError('');
-    setIsSubmitting(false);
-  }, [isOpen, isEditMode, editingSection, isVpaa, userDepartmentId]);
+  }
 
   if (!isOpen) return null;
 

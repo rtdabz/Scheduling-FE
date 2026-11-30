@@ -5,22 +5,23 @@ import { getRecovery, recoveryError, recoveryLink, type RecoveryData } from '../
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
 
 export default function RoomRecoveryAlerts() {
-  const [data, setData] = useState<RecoveryData | null>(null);
+  const [result, setResult] = useState<{ periodRevision: number; data: RecoveryData } | null>(null);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const live = useLiveRevision(['rooms', 'schedules', 'notifications', 'settings']);
+  const live = useLiveRevision(['rooms', 'schedules', 'notifications']);
+  const periodRevision = useLiveRevision(['settings'], true);
   useEffect(() => {
     const poll = () => setRefresh(value => value + 1);
     const timer = window.setInterval(poll, 60000);
-    window.addEventListener('focus', poll);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', poll); };
+    return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    getRecovery(undefined, controller.signal).then(({ data }) => { if (!controller.signal.aborted) { setData(data); setError(''); } })
+    getRecovery(undefined, controller.signal).then(({ data }) => { if (!controller.signal.aborted) { setResult({ data, periodRevision }); setError(''); } })
       .catch(error => { if (!controller.signal.aborted) setError(recoveryError(error)); });
     return () => controller.abort();
-  }, [refresh, live]);
+  }, [refresh, live, periodRevision]);
+  const data = result?.periodRevision === periodRevision ? result.data : null;
   const needsAttention = data && (data.cases.length > 0 || (data.pending_count ?? 0) > 0);
   return <>
     {error && <p role="alert" className="mt-2 text-sm text-red-700">{error} <button onClick={() => setRefresh(v => v + 1)} className="underline">Retry</button></p>}

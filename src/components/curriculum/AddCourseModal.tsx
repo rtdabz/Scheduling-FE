@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import Modal from '../ui/Modal';
 import { ModalButton } from '../ui/ModalForm';
 import { modalControl, modalLabel } from '../ui/modalStyles';
@@ -61,8 +61,8 @@ const ROW_GRID = 'md:grid-cols-[1.5rem_7.5rem_minmax(0,1fr)_6.5rem_4rem_4rem_3re
 
 const MOBILE_LABEL = 'mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500 md:sr-only';
 
-const emptyRow = (): ManualCourseRowRequest => ({
-  rowId: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+const emptyRow = (rowId = `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`): ManualCourseRowRequest => ({
+  rowId,
   courseCode: '',
   courseName: '',
   lecUnits: '',
@@ -100,14 +100,17 @@ export default function AddCourseModal({
   onClose,
   onSaveCourses,
 }: AddCourseModalProps) {
-  const [rows, setRows] = useState<ManualCourseRowRequest[]>([emptyRow()]);
+  const firstRowId = useId();
+  const [rows, setRows] = useState<ManualCourseRowRequest[]>(() => [emptyRow(firstRowId)]);
 
   const isSaving = rows.some((r) => r.saveStatus === 'saving');
   const allSuccessful = rows.length > 0 && rows.every((r) => r.saveStatus === 'success');
 
-  useEffect(() => {
-    if (isOpen) setRows([emptyRow()]);
-  }, [isOpen]);
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setRows([emptyRow(firstRowId)]);
+  }
 
   useEffect(() => {
     if (!isOpen || !allSuccessful) return;

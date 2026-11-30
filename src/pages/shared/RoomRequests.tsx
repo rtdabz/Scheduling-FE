@@ -1,8 +1,9 @@
 import { buttonClass } from '../../components/ui/buttonStyles';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useSearchParams } from 'react-router-dom';
 import RoomRecoveryAlerts from '../../components/rooms/RoomRecoveryAlerts';
+import RoomRequestHistory from './RoomRequestHistory';
 import {
   ArrowLeft,
   Building2,
@@ -27,7 +28,7 @@ import { useLiveRefresh, useLiveRevision } from '../../hooks/useLiveRefresh';
 import api from '../../lib/api';
 import { getCachedData, hasCachedData, setCachedData } from '../../lib/dataCache';
 import { publishLiveTopics } from '../../lib/liveUpdates';
-import { apiErrorMessage } from '../../lib/apiError';
+import { apiErrorMessage, apiErrorStatus } from '../../lib/apiError';
 import { GRID_CARD_HOVER } from '../../lib/cardStyles';
 import {
   getStoredUserDepartmentId,
@@ -123,7 +124,7 @@ export default function RoomRequests() {
   const canRequest = hasStoredCapability('room.request');
   const departmentId = getStoredUserDepartmentId();
   const loadSequence = useRef(0);
-  const semesterRevision = useLiveRevision(['settings']);
+  const semesterRevision = useLiveRevision(['settings'], true);
 
   const cacheKey = `page:rooms:room-requests:${departmentId ?? 'all'}`;
   const [cached] = useState(() => {
@@ -150,7 +151,17 @@ export default function RoomRequests() {
   const [requestRoom, setRequestRoom] = useState<RoomRecord | null>(null);
   const [requestChoice, setRequestChoice] = useState<ScheduleChoice | null>(null);
   const [showRequests, setShowRequests] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [previewRequest, setPreviewRequest] = useState<RoomRequest | null>(null);
+  const liveRequests = useMemo(() => semester === null ? [] : requests.filter(
+    (request) => request.academic_semester?.id === semester.id,
+  ), [requests, semester]);
+  const mutationContext = semester === null ? null : `${semester.id}:${semesterRevision}`;
+  const latestMutationContext = useRef(mutationContext);
+  useLayoutEffect(() => {
+    latestMutationContext.current = mutationContext;
+    return () => { latestMutationContext.current = null; };
+  }, [mutationContext]);
 
   const semesterRef = useRef(loadedSemester);
   useEffect(() => { semesterRef.current = loadedSemester; }, [loadedSemester]);
@@ -190,25 +201,35 @@ export default function RoomRequests() {
     setRooms(workspace.rooms);
     setTimeGrid(workspace.timeGrid);
     setLoadedSemester(workspace.semester);
-    setConfirmedSemesterRevision(semesterRevision);
     // Never show one term's requests under another term's label.
     if (semesterChanged) {
       setRequests([]);
       setRequestsStatus('loading');
+      setPreviewRequest(null);
     }
 
     try {
       // The list is bound to the same semester used for occupancy and submission.
-      const requestData = await fetchRoomRequests(workspace.semester ? { semester_id: workspace.semester.id } : undefined);
+      const requestData = workspace.semester
+        ? await fetchRoomRequests({ expected_active_semester_id: workspace.semester.id })
+        : [];
       if (!isCurrent()) return;
       setRequests(requestData);
+      setConfirmedSemesterRevision(semesterRevision);
       setRequestsStatus('ready');
       setRequestsError(null);
       setCachedData<RoomRequestsPageData>(cacheKey, { ...workspace, requests: requestData });
     } catch (error) {
       if (isCurrent()) {
         setRequestsError(apiErrorMessage(error, 'Room requests could not be loaded.'));
-        setRequestsStatus((current) => (!semesterChanged && (current === 'ready' || current === 'stale') ? 'stale' : 'error'));
+        if (apiErrorStatus(error) === 409) {
+          setConfirmedSemesterRevision(null);
+          setRequests([]);
+          setPreviewRequest(null);
+          setRequestsStatus('error');
+        } else {
+          setRequestsStatus((current) => (!semesterChanged && (current === 'ready' || current === 'stale') ? 'stale' : 'error'));
+        }
       }
     } finally {
       if (isCurrent()) setIsLoading(false);
@@ -254,7 +275,13 @@ export default function RoomRequests() {
   });
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const linkedRoomId = Number(searchParams.get('room')) || null;
+  const linkedRequestId = Number(searchParams.get('request')) || null;
+  const linkedSemesterId = linkedRequestId === null ? null : Number(searchParams.get('semester')) || null;
+  const linkedHistory = linkedSemesterId !== null && semesterConfirmed && semesterId !== linkedSemesterId;
+  const linkedLiveRequest = linkedSemesterId === semesterId && linkedRequestId !== null
+    ? liveRequests.find(request => request.id === linkedRequestId) : undefined;
+  const linkedRoomId = linkedSemesterId === null ? Number(searchParams.get('room')) || null : null;
+  const displayedRequest = previewRequest ?? linkedLiveRequest;
   const [handledRoomLink, setHandledRoomLink] = useState<number | null>(null);
   const [linkedHighlight, setLinkedHighlight] = useState<{ roomId: number; slots: LinkedSlot[]; seq: number } | null>(null);
   if (linkedRoomId === null && handledRoomLink !== null) setHandledRoomLink(null);
@@ -277,25 +304,36 @@ export default function RoomRequests() {
     }, { replace: true });
   }, [handledRoomLink, linkedRoomId, setSearchParams]);
 
+  const closeLinkedRequest = () => {
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      for (const key of ['request', 'semester', 'room', 'slots']) next.delete(key);
+      return next;
+    }, { replace: true });
+  };
+
   /**
    * Apply a successful mutation locally. The server excludes this client's socket from its
    * own live broadcast, so other views' caches are invalidated here rather than over WebSockets.
    */
   const applyMutation = (result: RoomRequestMutationResult, previousStatus: RoomRequest['status'] | null) => {
     const updated = result.data;
-    const next = requests.some((request) => request.id === updated.id)
-      ? requests.map((request) => (request.id === updated.id ? updated : request))
-      : [updated, ...requests];
     const grantChanged = updated.status === 'approved' || previousStatus === 'approved';
-    setRequests(next);
     publishLiveTopics(grantChanged ? ['rooms', 'schedules', 'notifications'] : ['rooms', 'notifications']);
+    if (semester === null || updated.academic_semester?.id !== semester.id
+      || latestMutationContext.current !== mutationContext) return false;
+    const next = liveRequests.some((request) => request.id === updated.id)
+      ? liveRequests.map((request) => (request.id === updated.id ? updated : request))
+      : [updated, ...liveRequests];
+    setRequests(next);
     setCachedData<RoomRequestsPageData>(cacheKey, { departments, rooms, requests: next, timeGrid, semester });
     if (grantChanged) setRoomScheduleVersion((version) => version + 1);
+    return true;
   };
 
   const pendingFromOthers = useMemo(
-    () => requests.filter((request) => request.status === 'pending' && (request.requesting_department?.id !== departmentId || getOwnerId(request) === departmentId)).length,
-    [departmentId, requests],
+    () => liveRequests.filter((request) => request.status === 'pending' && (request.requesting_department?.id !== departmentId || getOwnerId(request) === departmentId)).length,
+    [departmentId, liveRequests],
   );
 
   const sortedDepartments = useMemo(() => {
@@ -334,7 +372,7 @@ export default function RoomRequests() {
   };
 
   const handleSubmitted = (result: RoomRequestMutationResult) => {
-    applyMutation(result, null);
+    if (!applyMutation(result, null)) return;
     setRequestRoom(null);
     toast.success('Request Submitted', result.message);
   };
@@ -634,7 +672,7 @@ export default function RoomRequests() {
     </FilterBar>
   );
 
-  if (selectedRoom) {
+  if (selectedRoom && linkedSemesterId === null) {
     const loadedBorrowing = roomSchedules?.key === roomScheduleKey ? roomSchedules.borrowing : null;
     const borrowingClosedMessage = loadedBorrowing?.open === false
       ? loadedBorrowing.message ?? 'This room is not yet available for borrowing.'
@@ -793,27 +831,56 @@ export default function RoomRequests() {
         renderDepartmentGrid()
       )}
 
-      {showRequests && (
+      {(showRequests || (linkedSemesterId !== null && !linkedLiveRequest && !linkedHistory)) && !showHistory && !linkedHistory && (
         <RequestsModal
-          requests={requests}
-          status={requestsStatus}
+          requests={liveRequests}
+          status={!semesterConfirmed ? (requestsError ? 'error' : 'loading') : requestsStatus}
           errorMessage={requestsError}
           departmentId={departmentId}
           onRetry={() => { void loadData(true); }}
-          onClose={() => setShowRequests(false)}
+          onClose={() => {
+            setShowRequests(false);
+            if (linkedSemesterId !== null) closeLinkedRequest();
+          }}
+          onHistory={() => {
+            if (linkedSemesterId !== null) closeLinkedRequest();
+            setPreviewRequest(null);
+            setShowHistory(true);
+          }}
           onPreview={setPreviewRequest}
-          onChanged={(result) => applyMutation(result, requests.find((request) => request.id === result.data.id)?.status ?? null)}
+          controls={linkedSemesterId !== null && requestsStatus === 'ready' && semesterConfirmed && (
+            <p className="text-sm text-muted">The linked room request is unavailable.</p>
+          )}
+          onChanged={(result) => applyMutation(result, liveRequests.find((request) => request.id === result.data.id)?.status ?? null)}
         />
       )}
 
-      {previewRequest && (
-        <RequestPreviewModal
-          request={previewRequest}
+      {(showHistory || linkedHistory) && (
+        <RoomRequestHistory
+          key={linkedHistory ? `${linkedSemesterId}:${linkedRequestId}` : 'history'}
           departmentId={departmentId}
-          onClose={() => setPreviewRequest(null)}
-          onChanged={(result) => {
-            applyMutation(result, previewRequest.status);
+          initialPeriodId={linkedHistory ? linkedSemesterId : null}
+          initialRequestId={linkedHistory ? linkedRequestId : null}
+          onClose={() => {
+            setShowHistory(false);
+            if (linkedHistory) closeLinkedRequest();
+          }}
+        />
+      )}
+
+      {semester !== null && displayedRequest?.academic_semester?.id === semester.id && (
+        <RequestPreviewModal
+          request={displayedRequest}
+          departmentId={departmentId}
+          onClose={() => {
             setPreviewRequest(null);
+            if (linkedLiveRequest) closeLinkedRequest();
+          }}
+          onChanged={(result) => {
+            if (applyMutation(result, displayedRequest.status)) {
+              setPreviewRequest(null);
+              if (linkedLiveRequest) closeLinkedRequest();
+            }
           }}
         />
       )}

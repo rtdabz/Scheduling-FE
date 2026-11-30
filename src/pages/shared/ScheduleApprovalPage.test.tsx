@@ -529,6 +529,23 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('opens an outgoing transfer from its notification as read-only history', async () => {
+    queue('dean', [], '?room_transfer=transfer-1');
+    const live = mocks.apiGet.getMockImplementation()!;
+    mocks.apiGet.mockImplementation((url: string, options?: { params?: { plan_id?: string } }) => {
+      if (url === '/room-recovery/transfers') {
+        return Promise.resolve({ data: { active_semester_id: 2, transfers: options?.params?.plan_id ? [transfer('pending_dean')] : [] } });
+      }
+      return live(url, options);
+    });
+    const details = await screen.findByRole('dialog', { name: 'Room Schedule Reassignment Details' });
+    expect(within(details).queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(within(details).queryByRole('button', { name: 'Reject' })).toBeNull();
+    fireEvent.click(within(details).getByRole('button', { name: 'Close preview' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(within(mainTable()).queryByText('Room Schedule Reassignment')).toBeNull();
+  });
+
   it('filters forwarded and finally approved room requests using the existing Status filter', async () => {
     queue('dean', [transfer('pending_vpaa'), transfer('approved', 'approved-transfer')]);
     await waitFor(() => expect(screen.getByRole('button', { name: /^Schedule Approved/ }).textContent).toContain('2'));

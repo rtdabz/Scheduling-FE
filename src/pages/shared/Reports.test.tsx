@@ -6,6 +6,7 @@ import { fetchReportData, fetchReportsOverview, type ReportsOverview } from '../
 import { mapInitialData } from '../ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
 import { buildRoomUtilizationPdf } from '../../lib/roomUtilizationPdf';
 import api from '../../lib/api';
+import type { PdfDelivery } from '../../lib/pdfPreview';
 
 const { toast } = vi.hoisted(() => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() } }));
 vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ toast }) }));
@@ -16,7 +17,9 @@ vi.mock('../../lib/reports', async (importOriginal) => ({
 }));
 vi.mock('../ClassSchedules/SchedulerPanel/PrintSchedule', () => ({ default: () => <div>Schedule PDF opened</div> }));
 vi.mock('../ClassSchedules/SchedulerPanel/TeachingLoad', () => ({ default: () => <div>Teaching load PDF opened</div> }));
-const { pdfPreview } = vi.hoisted(() => ({ pdfPreview: { show: vi.fn(async () => {}), close: vi.fn() } }));
+const { pdfPreview } = vi.hoisted(() => ({
+  pdfPreview: { show: vi.fn(async (): Promise<PdfDelivery | null> => 'preview'), close: vi.fn() },
+}));
 vi.mock('../../lib/pdfPreview', () => ({ openPdfPreview: () => pdfPreview }));
 vi.mock('../../lib/roomUtilizationPdf', () => ({
   buildRoomUtilizationPdf: vi.fn(async () => new Blob(['room-pdf'])),
@@ -42,6 +45,7 @@ const overview: ReportsOverview = {
 beforeEach(() => {
   clearDataCache();
   vi.clearAllMocks();
+  vi.spyOn(api, 'post').mockResolvedValue({ data: {} });
   vi.mocked(fetchReportsOverview).mockResolvedValue(overview);
   vi.mocked(fetchReportData).mockResolvedValue({
     sections: [{ id: '1' }], schedules: [], departments: [], users: [], faculties: [], activeSemester: null,
@@ -69,8 +73,9 @@ describe('Reports directory', () => {
         day: 'Monday', start_time: '07:00:00', end_time: '10:00:00', status: 'approved', mode: 'on-site',
         course: { course_code: 'IT 101', course_name: 'Programming', units: 3 },
         section: { section_name: 'BSIT 1A' }, room: { room_code: 'SCI-101' } }],
-    }, { isVpaa: true });
+    }, { isVpaa: true, includeAllTerms: true });
     if (fallback) { data.rooms = []; data.subjects = []; }
+    if (fallback) vi.mocked(fetchReportsOverview).mockResolvedValue({ departments: overview.departments, semester: null });
     vi.mocked(fetchReportData).mockResolvedValue(data);
     render(<Reports />);
     await screen.findByText('CIT Class Schedule');
@@ -79,6 +84,7 @@ describe('Reports directory', () => {
     const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByRole('cell', { name: code })).toBeTruthy();
     expect(dialog.getByRole('cell', { name: detail })).toBeTruthy();
+    if (fallback) expect(fetchReportData).toHaveBeenCalledWith(1, null, null);
     const expectedStatus = unavailable ? 'Unavailable' : 'In Use';
     expect(dialog.queryByRole('columnheader', { name: 'Status' })).toBeNull();
     expect(dialog.queryByRole('cell', { name: expectedStatus })).toBeNull();
@@ -412,6 +418,7 @@ describe('Reports directory', () => {
     });
 
     it('shows inventory totals and separates outgoing and incoming request tables after selecting an option', async () => {
+      vi.mocked(fetchReportsOverview).mockResolvedValue({ departments: overview.departments, semester: null });
       vi.mocked(fetchReportData).mockResolvedValue({
         ...emptyRoomData(),
         roomSummary: {
@@ -419,6 +426,7 @@ describe('Reports directory', () => {
           requests: [
             {
               id: 9, direction: 'sent', owner_department: 'College of Business Administration',
+              term: currentTerm, semester_id: currentTerm.id,
               room_code: 'CBA-101', requester: 'College of Information Technology',
               requested_by: 'Jane Santos', status: 'pending',
               windows: [
@@ -428,6 +436,7 @@ describe('Reports directory', () => {
             },
             {
               id: 10, direction: 'received', owner_department: 'College of Information Technology',
+              term: pastTerm, semester_id: pastTerm.id,
               room_code: 'CIT-202', requester: 'College of Business Administration',
               requested_by: 'Alex Cruz', status: 'approved',
               windows: [{ day: 'Tuesday', start_time: '10:00:00', end_time: '11:30:00' }],
@@ -476,9 +485,10 @@ describe('Reports directory', () => {
       expect(requesterOption.getAttribute('aria-controls')).toBe(outgoingRegion.id);
       const outgoing = within(dialog.getByRole('table', { name: 'Requester requests' }));
       expect(outgoing.getAllByRole('columnheader').map((header) => header.textContent))
-        .toEqual(['Room Owner', 'Room', 'Timeslot', 'Status']);
+        .toEqual(['Room Owner', 'Room', 'Academic term', 'Timeslot', 'Status']);
       expect(outgoing.getByRole('cell', { name: 'College of Business Administration' })).toBeTruthy();
       expect(outgoing.getByRole('cell', { name: 'CBA-101' })).toBeTruthy();
+      expect(outgoing.getByRole('cell', { name: '1st Semester, AY 2026-2027' })).toBeTruthy();
       expect(outgoing.getByText('Mon 7:00 AM – 9:00 AM')).toBeTruthy();
       expect(outgoing.getByText('Wed 1:30 PM – 3:00 PM')).toBeTruthy();
       expect(outgoing.getByRole('cell', { name: /pending/i })).toBeTruthy();
@@ -494,8 +504,9 @@ describe('Reports directory', () => {
       expect(requestedByOption.getAttribute('aria-controls')).toBe(incomingRegion.id);
       const incoming = within(dialog.getByRole('table', { name: 'Requestee requests' }));
       expect(incoming.getAllByRole('columnheader').map((header) => header.textContent))
-        .toEqual(['Room', 'Timeslot', 'Status']);
+        .toEqual(['Room', 'Academic term', 'Timeslot', 'Status']);
       expect(incoming.getByRole('cell', { name: 'CIT-202' })).toBeTruthy();
+      expect(incoming.getByRole('cell', { name: '2nd Semester, AY 2025-2026' })).toBeTruthy();
       expect(incoming.getByText('Tue 10:00 AM – 11:30 AM')).toBeTruthy();
       expect(incoming.getByRole('cell', { name: /approved/i })).toBeTruthy();
       expect(incoming.queryByRole('cell', { name: 'CBA-101' })).toBeNull();
@@ -614,10 +625,73 @@ describe('Reports directory', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Room Utilization/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview: CIT Room Utilization' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Generate PDF/ }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/reports/log-download', {
-      report_type: 'room', department_id: 1, program_id: null, semester_id: 5,
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/reports/log-activity', {
+      report_type: 'room', department_id: 1, program_id: null, semester_id: 5, milestone: 'generated',
     }));
+    expect(post).toHaveBeenNthCalledWith(1, '/reports/log-activity', expect.objectContaining({ milestone: 'viewed' }));
     expect(vi.mocked(buildRoomUtilizationPdf).mock.calls[0][0]).toMatchObject({ academicYear: '2026-2027', semester: '1st' });
+  });
+
+  it.each(['cancelled', 'failed'] as const)('records only the report view when its PDF preview is %s', async (outcome) => {
+    if (outcome === 'cancelled') pdfPreview.show.mockResolvedValueOnce(null);
+    else pdfPreview.show.mockRejectedValueOnce(new Error('Preview unavailable'));
+    vi.mocked(fetchReportData).mockResolvedValue({
+      sections: [], schedules: [], departments: [], users: [], faculties: [], rooms: [], activeSemester: currentTerm,
+    } as unknown as Awaited<ReturnType<typeof fetchReportData>>);
+    render(<Reports />);
+    await screen.findByText('CIT Class Schedule');
+    fireEvent.click(screen.getByRole('tab', { name: /Room Utilization/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview: CIT Room Utilization' }));
+    const button = within(await screen.findByRole('dialog')).getByRole('button', { name: /Generate PDF/ });
+    fireEvent.click(button);
+    await waitFor(() => expect(pdfPreview.show).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith('/reports/log-activity', expect.objectContaining({ milestone: 'viewed' }));
+  });
+
+  it('maps all approved terms for reports and keeps the live workspace scoped', async () => {
+    const { fetchReportData: fetchActual } = await vi.importActual<typeof import('../../lib/reports')>('../../lib/reports');
+    const payload = {
+      active_semester: null,
+      rooms: [], courses: [], faculties: [], departments: [], users: [], time_grid: null,
+      sections: [
+        { id: 1, section_name: 'BSIT 1A', year_level: 1, semester: '1st', semester_id: 5, department_id: 1 },
+        { id: 2, section_name: 'BSIT 1B', year_level: 1, semester: '2nd', semester_id: 4, department_id: 1 },
+      ],
+      schedules: [
+        { id: 1, semester_id: 5, section_id: 1, course_id: 1, department_id: 1, room_id: null, day: 'Monday', start_time: '08:00:00', end_time: '09:30:00', status: 'approved' },
+        { id: 2, semester_id: 4, section_id: 2, course_id: 1, department_id: 1, room_id: null, day: 'Tuesday', start_time: '08:00:00', end_time: '09:30:00', status: 'approved' },
+      ],
+    } satisfies Parameters<typeof mapInitialData>[0];
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: payload })
+      .mockResolvedValueOnce({ data: { ...payload, active_semester: currentTerm } });
+
+    const live = mapInitialData(payload, { isVpaa: true });
+    expect(live.sections).toEqual([]);
+    expect(live.schedules).toEqual([]);
+    const allTerms = await fetchActual(1, null, null);
+    expect(allTerms.sections.map((section) => section.semesterId)).toEqual([5, 4]);
+    expect(allTerms.schedules.map((schedule) => schedule.semesterId)).toEqual([5, 4]);
+    const selected = await fetchActual(1, null, 5);
+    expect(selected.schedules.map((schedule) => schedule.semesterId)).toEqual([5]);
+
+    vi.mocked(fetchReportsOverview).mockResolvedValue({ departments: overview.departments, semester: null });
+    vi.mocked(fetchReportData).mockResolvedValue({
+      ...allTerms,
+      terms: [currentTerm, pastTerm],
+      schedules: allTerms.schedules.map((schedule) => ({
+        ...schedule, facultyId: '15', facultyName: 'Grace Hopper', courseCode: `IT ${schedule.id}`,
+      })),
+    });
+    render(<Reports />);
+    await screen.findByText('CIT Class Schedule');
+    fireEvent.click(screen.getByRole('tab', { name: /Teaching Load/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview: CIT Instructors Load' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(within(dialog.getByRole('region', { name: '1st Semester, AY 2026-2027' })).getByText('IT 1')).toBeTruthy();
+    expect(within(dialog.getByRole('region', { name: '2nd Semester, AY 2025-2026' })).getByText('IT 2')).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: 'Generate PDF' })).toBeNull();
   });
 
   it('identifies each department by its uploaded logo, with a fallback when none exists', async () => {

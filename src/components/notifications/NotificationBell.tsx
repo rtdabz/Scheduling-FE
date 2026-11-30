@@ -7,24 +7,31 @@ import Skeleton from '../ui/Skeleton';
 import { HEADER_BELL_BUTTON_IDLE, HEADER_BELL_BUTTON_OPEN, HEADER_ICON_BUTTON_SHAPE } from '../layout/headerStyles';
 
 export default function NotificationBell() {
-  const { feedItems, unreadCount, isLoading, markAsRead, markAllAsRead } = useSystemNotifications();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const wrapper = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const [actionError, setActionError] = useState('');
+  const { feedItems, unreadCount, isLoading, markAsRead, markAllAsRead, hasMore, isLoadingMore, loadMore } =
+    useSystemNotifications(8, 15000, filter === 'unread', open);
 
-  const visibleItems = useMemo(
-    () => (filter === 'unread' ? feedItems.filter(item => item.isUnread) : feedItems),
-    [feedItems, filter],
-  );
   const sections = useMemo(() => {
-    const fresh = visibleItems.filter(item => item.isUnread);
-    const earlier = visibleItems.filter(item => !item.isUnread);
+    const fresh = feedItems.filter(item => item.isUnread);
+    const earlier = feedItems.filter(item => !item.isUnread);
     return [
       { label: 'New', items: fresh },
       { label: 'Earlier', items: earlier },
     ].filter(section => section.items.length > 0);
-  }, [visibleItems]);
+  }, [feedItems]);
+
+  const runAction = async (action: () => Promise<void>, error: string) => {
+    setActionError('');
+    try {
+      await action();
+    } catch {
+      setActionError(error);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -88,7 +95,7 @@ export default function NotificationBell() {
               {unreadCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => { void markAllAsRead(); }}
+                  onClick={() => { void runAction(markAllAsRead, 'Notifications could not be marked as read.'); }}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold text-[#4e0a10] transition hover:bg-[#F7F4F0]"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />Mark all read
@@ -102,7 +109,7 @@ export default function NotificationBell() {
                   type="button"
                   role="tab"
                   aria-selected={filter === value}
-                  onClick={() => setFilter(value)}
+                  onClick={() => { setFilter(value); setActionError(''); }}
                   className={`selection-indicator rounded-full px-2.5 py-1 text-xs font-semibold transition ${filter === value ? '' : 'text-slate-700 hover:bg-[#F7F4F0]'}`}
                 >
                   {value === 'all' ? 'All' : 'Unread'}
@@ -125,7 +132,7 @@ export default function NotificationBell() {
                   </div>
                 ))}
               </div>
-            ) : visibleItems.length > 0 ? (
+            ) : feedItems.length > 0 ? (
               sections.map((section) => (
                 <section key={section.label} aria-label={section.label}>
                   <h3 className="bg-[#F7F4F0] px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#4e0a10]/70">{section.label}</h3>
@@ -162,9 +169,18 @@ export default function NotificationBell() {
               <div className="flex flex-col items-center px-3 py-6 text-center">
                 <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F7F4F0] text-[#4e0a10]/50"><Bell className="h-[18px] w-[18px]" /></span>
                 <p className="mt-2 text-[13px] font-semibold text-slate-500">
-                  {filter === 'unread' && feedItems.length > 0 ? 'You have no unread notifications.' : 'No notifications yet.'}
+                  {filter === 'unread' ? 'You have no unread notifications.' : 'No notifications yet.'}
                 </p>
               </div>
+            )}
+            {actionError && <p role="status" className="px-3 py-2 text-xs text-red-700">{actionError}</p>}
+            {hasMore && (
+              <button type="button" disabled={isLoadingMore}
+                onClick={() => { void runAction(loadMore, 'Older notifications could not be loaded.'); }}
+                className="w-full border-t border-slate-100 px-3 py-2 text-xs font-semibold text-primary hover:bg-parchment disabled:opacity-60"
+              >
+                {isLoadingMore ? 'Loading…' : 'Load older notifications'}
+              </button>
             )}
           </div>
         </div>

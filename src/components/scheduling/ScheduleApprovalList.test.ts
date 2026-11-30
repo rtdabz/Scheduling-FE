@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatApprovalScheduleTime, type ApprovalScheduleItem } from './ScheduleApprovalList';
+import type { ApprovalScheduleItem } from './ScheduleApprovalList';
+import { formatApprovalScheduleTime } from './formatApprovalScheduleTime';
 
 const formatTime = (value: string) => value.slice(0, 5);
 

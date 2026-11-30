@@ -26,7 +26,7 @@ import type {
   WithdrawalStage
 } from "../types";
 import { DEAN_REQUIRED_MESSAGE } from "../../../../hooks/useDepartmentScheduleStatus";
-import { consecutiveMeetingSlots, courseInCurriculum, laboratoryComponentSlots, placeCourse, sortSplitMeetingsForEdit, type SchedulingRoomSettings } from "../courseSlotPlan";
+import { consecutiveMeetingSlots, laboratoryComponentSlots, placeCourse, sortSplitMeetingsForEdit, type SchedulingRoomSettings } from "../courseSlotPlan";
 import { buildSectionClearCandidates } from "../sectionClearCandidates";
 import { coursesForSection as sharedCoursesForSection, normalizeSemester as normalizeSemesterLabel } from "../sectionCourses";
 import { changedResetPreview, confirmScheduleReset, previewScheduleReset, resetConfirmationSummary } from "../../../../lib/scheduleReset";
@@ -326,6 +326,7 @@ export const useScheduler = () => {
     const canUseCachedData = hasUsableSchedulerCache(cachedData);
 
     if (canUseCachedData) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore the external timetable cache as one snapshot before live refresh.
       setRooms(cachedData.rooms);
       setSubjects(cachedData.subjects);
       setFaculties(cachedData.faculties);
@@ -418,12 +419,9 @@ export const useScheduler = () => {
   const [placementSubjectId, setPlacementSubjectId] = useState<string | null>(null);
   const [movingScheduleId, setMovingScheduleId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (sections.length === 0) return;
-    if (!selectedSectionId || !sections.some((section) => section.id === selectedSectionId)) {
-      setSelectedSectionId(sections[0].id);
-    }
-  }, [sections, selectedSectionId]);
+  if (sections.length > 0 && !sections.some((section) => section.id === selectedSectionId)) {
+    setSelectedSectionId(sections[0].id);
+  }
 
   const selectedSectionIdRef = useRef(selectedSectionId);
   useEffect(() => {
@@ -706,11 +704,9 @@ export const useScheduler = () => {
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [roomViewRoomId, setRoomViewRoomId] = useState<string>("");
 
-  useEffect(() => {
-    if (rooms.length > 0 && !roomViewRoomId) {
-      setRoomViewRoomId(rooms[0].id);
-    }
-  }, [rooms, roomViewRoomId]);
+  if (rooms.length > 0 && !roomViewRoomId) {
+    setRoomViewRoomId(rooms[0].id);
+  }
   const [isAssignedListCollapsed, setIsAssignedListCollapsed] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [conflictInfo, setConflictInfo] = useState<ConflictInfo | null>(null);
@@ -1364,11 +1360,11 @@ export const useScheduler = () => {
     });
   }, []);
 
-  useEffect(() => {
-    if (!isDay2ModifiedByUser) {
-      setModalDay2StartSlot(modalDay1StartSlot);
-    }
-  }, [modalDay1StartSlot, isDay2ModifiedByUser]);
+  const [day2Source, setDay2Source] = useState({ modalDay1StartSlot, isDay2ModifiedByUser });
+  if (day2Source.modalDay1StartSlot !== modalDay1StartSlot || day2Source.isDay2ModifiedByUser !== isDay2ModifiedByUser) {
+    setDay2Source({ modalDay1StartSlot, isDay2ModifiedByUser });
+    if (!isDay2ModifiedByUser) setModalDay2StartSlot(modalDay1StartSlot);
+  }
 
   const modalRun = useMemo<ConsecutivePlacement | null>(() => {
     if (!dropContext || !modalConsecutiveDays) return null;
@@ -1486,17 +1482,17 @@ export const useScheduler = () => {
   ]);
 
   const [modalWasConflicted, setModalWasConflicted] = useState(false);
-  useEffect(() => {
-    if (!dropContext) setModalWasConflicted(false);
-    else if (modalConflict) setModalWasConflicted(true);
-  }, [dropContext, modalConflict]);
+  if (modalWasConflicted && !dropContext) setModalWasConflicted(false);
+  if (!modalWasConflicted && dropContext && modalConflict) setModalWasConflicted(true);
   const [placedResolvedIds, setPlacedResolvedIds] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
+  const [lastConflictedMap, setLastConflictedMap] = useState(conflictedMap);
+  if (lastConflictedMap !== conflictedMap) {
+    setLastConflictedMap(conflictedMap);
     setPlacedResolvedIds((prev) => {
       const next = new Set([...prev].filter((id) => !conflictedMap[id]));
       return next.size === prev.size ? prev : next;
     });
-  }, [conflictedMap]);
+  }
   const [savedResolvedIds, setSavedResolvedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [conflictCounts, setConflictCounts] = useState<{ open: number; resolved: number } | null>(null);
   const [conflictCountsRevision, setConflictCountsRevision] = useState(0);
@@ -1582,6 +1578,7 @@ export const useScheduler = () => {
     try {
       releasedRules = await releaseRequiredDayForMove(String(sched.courseId ?? sched.subjectId ?? ""), dayIndex);
       const response = await api.put<ApiScheduleRecord>(`/schedules/${scheduleId}`, {
+        expected_active_semester_id: activeSemester?.id,
         day: dayName,
         start_time: startTime24h,
         end_time: endTime24h,
@@ -1590,6 +1587,7 @@ export const useScheduler = () => {
       releasedRules = null;
       if (nextPattern !== null && groupPartner && !isNaN(Number(groupPartner.id))) {
         await api.put<ApiScheduleRecord>(`/schedules/${groupPartner.id}`, {
+          expected_active_semester_id: activeSemester?.id,
           preferred_pattern: nextPattern,
         });
       }
@@ -1598,6 +1596,7 @@ export const useScheduler = () => {
       void refreshSchedules();
     } catch (err) {
       void restoreRequiredDays(releasedRules);
+      if (apiErrorStatus(err) === 409) void refreshData();
       if (isNotFoundError(err)) {
         toast.error("Sync Error", "This schedule has been removed or modified externally. Refreshing timetable...");
         clearCachedKey(schedulerCacheKey);
@@ -1616,7 +1615,7 @@ export const useScheduler = () => {
         toast.error("Relocation Failed", "Could not save the new schedule slot.");
       }
     }
-  }, [schedules, refreshSchedules, refreshData, schedulerCacheKey, applyUpdatedSchedules, toast, triggerConflictReminder, releaseRequiredDayForMove, restoreRequiredDays]);
+  }, [activeSemester?.id, schedules, refreshSchedules, refreshData, schedulerCacheKey, applyUpdatedSchedules, toast, triggerConflictReminder, releaseRequiredDayForMove, restoreRequiredDays]);
 
   const dragDrop = useDragDrop({
     schedules,
@@ -1665,6 +1664,7 @@ export const useScheduler = () => {
       setIsModalLoading(true);
       try {
         const response = await api.put<ApiScheduleRecord>(`/schedules/${editedRunMeeting.id}`, {
+          expected_active_semester_id: activeSemester.id,
           day: FULL_DAY_NAMES[modalDay1Index],
           start_time: slotToTime24h(modalDay1StartSlot),
           end_time: slotToTime24h(modalDay1StartSlot + modalDay1Duration),
@@ -1677,6 +1677,7 @@ export const useScheduler = () => {
         setConflictInfo(null);
         void refreshSchedules();
       } catch (err) {
+        if (apiErrorStatus(err) === 409) void refreshData();
         triggerConflictReminder();
         const violations = getApiViolations(err);
         const message = violations.length > 0
@@ -1942,6 +1943,7 @@ export const useScheduler = () => {
         .map((schedule) => Number(schedule.id));
 
       const response = await api.post<AtomicScheduleResponse>('/schedules/batch', {
+        expected_active_semester_id: activeSemester.id,
         operations,
         delete_ids: deleteIds
       });
@@ -1999,6 +2001,7 @@ export const useScheduler = () => {
       setConflictInfo(null);
       void refreshSchedules();
     } catch (err) {
+      if (apiErrorStatus(err) === 409) void refreshData();
       triggerConflictReminder();
       const violations = getApiViolations(err);
       const apiMessage = getApiErrorMessage(err);
@@ -2094,7 +2097,9 @@ export const useScheduler = () => {
                )) && !isNaN(Number(s.id))
         );
         if (linked.length > 0) {
-          await api.delete(`/schedules/${target.id}?delete_group=true`);
+          await api.delete(`/schedules/${target.id}?delete_group=true`, {
+            params: { expected_active_semester_id: activeSemester?.id },
+          });
           const linkedIds = new Set(linked.map(s => s.id));
           setSchedules((prev) => prev.filter((s) => !linkedIds.has(s.id)));
           toast.success("Split Schedule Deleted", "All linked split meetings were permanently deleted.");
@@ -2103,11 +2108,14 @@ export const useScheduler = () => {
         }
       }
 
-      await api.delete(`/schedules/${target.id}`);
+      await api.delete(`/schedules/${target.id}`, {
+        params: { expected_active_semester_id: activeSemester?.id },
+      });
       setSchedules((prev) => prev.filter((s) => s.id !== scheduleId));
       toast.success("Schedule Deleted", "The class was permanently deleted.");
       void refreshSchedules();
     } catch (err) {
+      if (apiErrorStatus(err) === 409) void refreshData();
       if (isNotFoundError(err)) {
         toast.error("Sync Error", "This schedule has been removed or modified externally. Refreshing timetable...");
         clearCachedKey(schedulerCacheKey);
@@ -2121,7 +2129,7 @@ export const useScheduler = () => {
       setConflictInfo(null);
       setMovingScheduleId((prev) => (prev === scheduleId ? null : prev));
     }
-  }, [isEditable, schedules, refreshSchedules, refreshData, schedulerCacheKey, toast]);
+  }, [activeSemester?.id, isEditable, schedules, refreshSchedules, refreshData, schedulerCacheKey, toast]);
 
   const [isClearingAll, setIsClearingAll] = useState(false);
   const sectionClearCandidates = useMemo(
@@ -2274,7 +2282,8 @@ export const useScheduler = () => {
       setIsSubmittingSchedule(true);
       const submittedSectionIds = submissionReadySections.map((item) => Number(item.sectionId));
       await api.post(`/departments/${section.departmentId}/submit-schedules`, {
-        section_ids: submittedSectionIds
+        section_ids: submittedSectionIds,
+        expected_active_semester_id: activeSemester?.id,
       });
       invalidateCacheGroups('schedules', 'approvals', 'dashboards', 'faculty');
 
@@ -2886,6 +2895,7 @@ export const useScheduler = () => {
       try {
         releasedRules = await releaseRequiredDayForMove(String(sched.courseId ?? sched.subjectId ?? ""), dayIndex);
         const response = await api.put<ApiScheduleRecord>(`/schedules/${sched.id}`, {
+          expected_active_semester_id: activeSemester?.id,
           day: dayName,
           start_time: startTime24h,
           end_time: endTime24h
@@ -2896,6 +2906,7 @@ export const useScheduler = () => {
         void refreshSchedules();
       } catch (err) {
         void restoreRequiredDays(releasedRules);
+        if (apiErrorStatus(err) === 409) void refreshData();
         if (isNotFoundError(err)) {
           toast.error("Sync Error", "This schedule has been removed or modified externally. Refreshing timetable...");
           clearCachedKey(schedulerCacheKey);
@@ -2913,7 +2924,7 @@ export const useScheduler = () => {
         setConflictInfo(null);
       }
     }
-  }, [isEditable, placementSubjectId, movingScheduleId, schedules, checkMoveConflict, applyUpdatedSchedules, refreshSchedules, refreshData, schedulerCacheKey, triggerConflictReminder, toast, releaseRequiredDayForMove, restoreRequiredDays]);
+  }, [activeSemester?.id, isEditable, placementSubjectId, movingScheduleId, schedules, checkMoveConflict, applyUpdatedSchedules, refreshSchedules, refreshData, schedulerCacheKey, triggerConflictReminder, toast, releaseRequiredDayForMove, restoreRequiredDays]);
 
 
   const activeSemesterText = useMemo(() => {

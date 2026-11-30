@@ -281,7 +281,15 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("polls the queued result, saves it, and closes on the click while the refresh finishes", async () => {
+  it.each([false, true])("saves a queued result while the timetable refresh finishes (partial: %s)", async (partial) => {
+    const unplaced = {
+      section_id: 10,
+      section_name: "BSIT 1A",
+      course_id: 21,
+      course_code: "IT 102",
+      reason: "No time found before the search limit.",
+      meetings: [],
+    };
     const generatedSchedule = {
       id: 501,
       semester_id: 1,
@@ -329,7 +337,14 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         return Promise.resolve({
           data: {
             status: "completed",
-            result: { schedules: [generatedSchedule] },
+            result: partial
+              ? {
+                  status: "partial",
+                  schedules: [generatedSchedule],
+                  unplaced_courses: [unplaced],
+                  generation_metrics: { search_limit_reached: true },
+                }
+              : { schedules: [generatedSchedule] },
           },
         });
       }
@@ -341,6 +356,11 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       }
       if (url === "/schedules/batch") {
         return Promise.resolve({ data: { schedules: [generatedSchedule] } });
+      }
+      if (url === "/schedule-recommendations/draft-review") {
+        return Promise.resolve({
+          data: { issues: [{ ...unplaced, key: "10:21", kind: "unplaced", course_name: "IT 102", problems: [unplaced.reason], options: [] }] },
+        });
       }
       return Promise.reject(new Error(`Unexpected POST ${url}`));
     });
@@ -376,6 +396,12 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         section_configs: [expect.objectContaining({ course_ids: [20] })],
       }),
     );
+    if (partial) {
+      fireEvent.click(await screen.findByRole("button", { name: /Review Courses/ }));
+      expect(screen.getByText(/The search reached its limit/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close course review" }));
+      confirm.mockResolvedValueOnce(true);
+    }
     fireEvent.click(
       screen.getByRole("button", { name: "Save & View Timetable" }),
     );
@@ -389,6 +415,10 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
           ],
           replace_section_ids: [10],
           replace_semester_id: 1,
+          replace_courses: partial
+            ? [{ section_id: 10, course_id: 20 }, { section_id: 10, course_id: 21 }]
+            : [{ section_id: 10, course_id: 20 }],
+          expected_active_semester_id: 1,
         }),
       ),
     );

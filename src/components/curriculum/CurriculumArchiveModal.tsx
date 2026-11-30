@@ -1,4 +1,4 @@
-import { useCallback, useState, useMemo, useEffect } from 'react';
+import { useCallback, useState, useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { RotateCcw, Archive, BookOpen } from 'lucide-react';
 import Modal from '../ui/Modal';
@@ -27,11 +27,11 @@ export default function CurriculumArchiveModal({
   const [searchQuery, setSearchQuery] = useState('');
   const [hiddenIds, setHiddenIds] = useState<number[]>([]);
 
-  useEffect(() => {
-    if (isOpen) {
-      setHiddenIds([]);
-    }
-  }, [isOpen]);
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setHiddenIds([]);
+  }
 
   const archivedCurriculumList = useMemo(() => {
     return curriculumList.filter((c) => {

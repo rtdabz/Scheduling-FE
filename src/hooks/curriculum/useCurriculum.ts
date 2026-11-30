@@ -72,7 +72,8 @@ export function useCurriculum() {
   );
 
   useEffect(() => {
-    fetchCurriculumList();
+    const task = window.setTimeout(() => { void fetchCurriculumList(); }, 0);
+    return () => window.clearTimeout(task);
   }, [fetchCurriculumList]);
 
   useLiveRefresh(['curriculum', 'courses', 'departments'], () => {

@@ -10,7 +10,7 @@ const isDepartmentScheduler = (role: Role): boolean => isDepartmentOfficeRole(ro
 const pageFor = (type: string, role: Role): string | null => {
   if (type.startsWith('room_request_')) {
     if (role === 'vpaa') return 'facilities';
-    return isDepartmentOfficeRole(role) ? 'room-requests' : null;
+    return isDepartmentScheduler(role) ? 'room-requests' : null;
   }
 
   switch (type) {
@@ -67,20 +67,30 @@ export const parseLinkedSlots = (value: string | null): LinkedSlot[] =>
     return match ? [{ day: match[1], start_time: match[2], end_time: match[3] }] : [];
   });
 
-const queryFor = (type: string, metadata?: Record<string, unknown> | null): string => {
+const queryFor = (type: string, role: Role, metadata?: Record<string, unknown> | null, semesterId?: number | null): string => {
   if (!type.startsWith('room_request_')) return '';
+  const params = new URLSearchParams();
   const roomId = Number(metadata?.room_id);
-  if (!Number.isInteger(roomId) || roomId <= 0) return '';
-  const params = new URLSearchParams({ room: String(roomId) });
-  const slots = encodeSlots(metadata?.windows);
-  if (slots) params.set('slots', slots);
-  return `?${params.toString()}`;
+  if (Number.isSafeInteger(roomId) && roomId > 0) {
+    params.set('room', String(roomId));
+    const slots = encodeSlots(metadata?.windows);
+    if (slots) params.set('slots', slots);
+  }
+  const requestId = Number(metadata?.room_request_id);
+  const periodId = Number(semesterId ?? metadata?.semester_id);
+  if (role === 'program_head' && Number.isSafeInteger(requestId) && requestId > 0
+    && Number.isSafeInteger(periodId) && periodId > 0) {
+    params.set('request', String(requestId));
+    params.set('semester', String(periodId));
+  }
+  return params.size > 0 ? `?${params}` : '';
 };
 
 export const notificationLink = (
   type: string,
   role: string,
   metadata?: Record<string, unknown> | null,
+  semesterId?: number | null,
 ): string | undefined => {
   if (metadata?.awaiting_vpaa_approval === true
     && (type === 'incoming_cross_department_course' || type === 'incoming_cross_department_courses')) return undefined;
@@ -112,7 +122,7 @@ export const notificationLink = (
       return `/${role}/cross-department-assignments?department=${offeringDepartmentId}`;
     }
   }
-  const query = queryFor(type, metadata);
+  const query = queryFor(type, role, metadata, semesterId);
   if (role === 'vpaa') return (page === 'schedules' ? '/schedules/approval' : `/${page}`) + query;
   return `/${role}/${page}${query}`;
 };

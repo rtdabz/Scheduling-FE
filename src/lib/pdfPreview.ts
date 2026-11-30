@@ -1,6 +1,8 @@
 import api from './api';
 import { downloadFile } from './exportFile';
 
+export type PdfDelivery = 'preview' | 'download';
+
 export const createPdfPreview = async (blob: Blob, filename: string) => {
   const { data } = await api.post<{ id: string; url: string }>('/pdf-previews', blob, {
     params: { filename },
@@ -34,18 +36,18 @@ export const openPdfPreview = () => {
       release?.();
       preview?.close();
     },
-    show: async (blob: Blob, filename: string) => {
-      if (closed) return;
+    show: async (blob: Blob, filename: string): Promise<PdfDelivery | null> => {
+      if (closed) return null;
       if (!preview) {
         downloadFile(blob, filename);
-        return;
+        return 'download';
       }
-      if (preview.closed) return;
+      if (preview.closed) return null;
 
       const file = await createPdfPreview(blob, filename);
       if (closed || preview.closed) {
         file.dispose();
-        return;
+        return null;
       }
       const closedCheck = window.setInterval(() => {
         if (preview.closed) release?.();
@@ -55,6 +57,7 @@ export const openPdfPreview = () => {
         file.dispose();
       };
       preview.location.replace(file.url);
+      return 'preview';
     },
   };
 };

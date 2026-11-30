@@ -309,7 +309,10 @@ describe('department submission review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit Schedule' }));
     view.rerender(workflow());
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Submit to Dean' })); });
-    expect(post).toHaveBeenCalledExactlyOnceWith('/departments/6/submit-schedules', { section_ids: [SELECTED] });
+    expect(post).toHaveBeenCalledExactlyOnceWith('/departments/6/submit-schedules', {
+      section_ids: [SELECTED],
+      expected_active_semester_id: payload.active_semester?.id,
+    });
     expect(result.current.schedules.find((row) => row.sectionId === String(SELECTED))?.status).toBe('submitted');
     expect(result.current.schedules.find((row) => row.sectionId === String(BUSY))?.status).toBe('approved_by_dean');
     expect(result.current.isSubmitApprovalModalOpen).toBe(false);

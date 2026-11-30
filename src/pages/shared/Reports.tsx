@@ -36,7 +36,7 @@ import { getCachedData, hasCachedData, setCachedData } from '../../lib/dataCache
 import { getStoredUser } from '../../lib/storedUser';
 import { basicLoadOf } from '../../lib/facultyLoad';
 import { dayNameToIndex } from '../../lib/timeGrid';
-import { openPdfPreview } from '../../lib/pdfPreview';
+import { openPdfPreview, type PdfDelivery } from '../../lib/pdfPreview';
 import { fullSemesterLabel } from '../../lib/semesterLabel';
 import { buildRoomUtilizationPdf, getRoomUtilizationPdfFilename, type RoomUtilizationPdfInput } from '../../lib/roomUtilizationPdf';
 import { operatingWindowLabel, summarizeRoomUtilization } from '../../lib/roomUtilizationReport';
@@ -61,7 +61,8 @@ export type ReportKind = 'schedule' | 'load' | 'room';
 
 interface PrintJob {
   kind: 'schedule' | 'load';
-  data: SchedulerCacheData;
+  row: ReportRow;
+  data: ReportData;
 }
 
 interface DetailState {
@@ -229,6 +230,8 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
     request.direction === (roomRequestOption === 'requester' ? 'sent' : 'received'),
   ) ?? [];
   const roomRequestTitle = roomRequestOption === 'requester' ? 'Requester requests' : 'Requestee requests';
+  const assignmentTerms = [...new Set(data.schedules.map((schedule) => schedule.semesterId))];
+  const showAssignmentsByTerm = kind === 'load' && !data.activeSemester && assignmentTerms.length > 1;
 
   const filteredFaculty = useMemo(() => {
     const faculties = data.faculties.filter((f) => {
@@ -319,7 +322,8 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
       )}
       footer={<>
         <p className="min-w-0 flex-1 text-xs text-slate-500">
-          The PDF opens in a preview tab, where it can be printed or saved.
+          {onPrint ? 'The PDF opens in a preview tab, where it can be printed or saved.'
+            : 'A single academic term is required to generate this PDF.'}
         </p>
         <ModalButton onClick={onClose}>Close</ModalButton>
       </>}
@@ -367,7 +371,7 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
             </>
           )}
 
-          {kind === 'load' && (
+          {kind === 'load' && !showAssignmentsByTerm && (
             <>
               {loadCards.map(({ view, label, value, icon: Icon, iconClassName }) => (
                 <button
@@ -497,8 +501,9 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
         <div className="flex items-center border-b border-slate-200 bg-slate-50/50 px-4 py-3 sm:px-5 sm:py-2.5">
           <span className="text-xs font-bold text-slate-500">
             {kind === 'schedule' && (scheduleView === 'classes' ? `${data.schedules.length} classes` : `${scheduleGroups.length} ${scheduleView}`)}
-            {kind === 'load' && `${filteredFaculty.length} instructors${loadView === 'average' ? ' · Highest load first' : ''}`}
-            {kind === 'room' && `${filteredRooms.length} ${roomInventoryView === 'laboratory' ? 'laboratories' : roomInventoryView === 'unavailable' ? 'unavailable rooms' : 'rooms'}`}
+            {kind === 'load' && (showAssignmentsByTerm ? 'Teaching assignments by academic term'
+              : `${filteredFaculty.length} instructors${loadView === 'average' ? ' · Highest load first' : ''}`)}
+            {kind === 'room' && `${filteredRooms.length} ${roomInventoryView === 'laboratory' ? 'laboratories' : roomInventoryView === 'unavailable' ? 'unavailable rooms' : 'rooms'}${roomInventoryView === null ? '' : ' in current inventory'}`}
           </span>
         </div>
         )}
@@ -523,7 +528,7 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
             <ScheduleClassesTable id="department-schedule-table" label={scheduleViewLabel} schedules={data.schedules} />
           )}
 
-          {kind === 'load' && (
+          {kind === 'load' && !showAssignmentsByTerm && (
             <TeachingLoadTable
               id="teaching-load-table"
               label={loadViewLabel}
@@ -533,12 +538,25 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
             />
           )}
 
+          {showAssignmentsByTerm && assignmentTerms.map((id) => {
+            const term = data.terms?.find((item) => item.id === id);
+            const label = term ? fullSemesterLabel(term) : `Term ${id}`;
+            return (
+              <section key={id} aria-label={label}>
+                <h3 className="px-4 py-2 text-sm font-semibold text-text">{label}</h3>
+                <ScheduleClassesTable id={`teaching-assignments-${id}`} label={label}
+                  schedules={data.schedules.filter((schedule) => schedule.semesterId === id && schedule.facultyId)} />
+              </section>
+            );
+          })}
+
           {kind === 'room' && showRoomRequests && roomRequestOption && (
             <div key={roomRequestOption} id="room-request-table" role="region" aria-label={roomRequestTitle}>
               <RoomRequestsTable
                 label={roomRequestTitle}
                 requests={roomRequests}
                 showOwner={roomRequestOption === 'requester'}
+                showTerm={data.activeSemester === null}
                 emptyTitle={!data.roomSummary ? 'Room request details are unavailable.' : roomRequestOption === 'requester' ? 'No outgoing room requests.' : 'No incoming room requests.'}
               />
             </div>
@@ -615,16 +633,20 @@ export default function Reports() {
     void load(termId);
   };
 
-  const logDownload = (row: ReportRow, reportKind: ReportKind, data: ReportData) => {
+  const recordActivity = (row: ReportRow, reportKind: ReportKind, data: ReportData, milestone: 'viewed' | 'generated' | 'downloaded') => {
     void api
-      .post('/reports/log-download', {
+      .post(milestone === 'downloaded' ? '/reports/log-download' : '/reports/log-activity', {
         report_type: reportKind,
         department_id: row.departmentId,
         program_id: row.programId,
         semester_id: data.activeSemester?.id ?? null,
+        ...(milestone === 'downloaded' ? {} : { milestone }),
       })
-      .catch(() => {});
+      .catch(() => toast.warning('Activity Not Recorded', 'The report action could not be saved to the activity log.'));
   };
+
+  const recordPdf = (row: ReportRow, reportKind: ReportKind, data: ReportData, delivery: PdfDelivery) =>
+    recordActivity(row, reportKind, data, delivery === 'download' ? 'downloaded' : 'generated');
 
   /** The room PDF is generated here and shown in a preview tab opened before any await. */
   const printRoomPdf = async (row: ReportRow, data: ReportData) => {
@@ -658,12 +680,13 @@ export default function Reports() {
         scope: row.description,
         operatingWindow: operatingWindowLabel(),
         generatedAt: new Date(),
-        note: virtualCount > 0
-          ? `${virtualCount} virtual (online) room${virtualCount === 1 ? ' is' : 's are'} not counted in utilization.`
-          : null,
+        note: [
+          data.roomSummary ? 'Room inventory and availability reflect current records.' : null,
+          virtualCount > 0 ? `${virtualCount} virtual (online) room${virtualCount === 1 ? ' is' : 's are'} not counted in utilization.` : null,
+        ].filter(Boolean).join(' ') || null,
       };
-      await preview.show(await buildRoomUtilizationPdf(input), getRoomUtilizationPdfFilename(input));
-      logDownload(row, 'room', data);
+      const delivery = await preview.show(await buildRoomUtilizationPdf(input), getRoomUtilizationPdfFilename(input));
+      if (delivery) recordPdf(row, 'room', data, delivery);
     } catch {
       preview.close();
       toast.error('PDF Not Generated', 'The room utilization PDF could not be generated.');
@@ -683,9 +706,8 @@ export default function Reports() {
       toast.warning('Nothing to Print', 'No section in this scope has a fully approved schedule for this term.');
       return;
     }
-    setJob({ kind: reportKind, data });
+    setJob({ kind: reportKind, row, data });
     setIsPrintOpen(true);
-    logDownload(row, reportKind, data);
   };
 
   const openDetail = async (row: ReportRow) => {
@@ -694,6 +716,7 @@ export default function Reports() {
     try {
       const data = await fetchReportData(row.departmentId, row.programId, selectedTerm?.id ?? null);
       setDetailData({ row, kind, data, generatedAt: new Date() });
+      recordActivity(row, kind, data, 'viewed');
     } catch {
       toast.error('Could Not Open Report', 'The report data could not be loaded.');
     } finally {
@@ -968,7 +991,9 @@ export default function Reports() {
           data={detailData.data}
           generatedAt={detailData.generatedAt}
           onClose={() => setDetailData(null)}
-          onPrint={() => { void generatePdf(detailData); }}
+          onPrint={detailData.kind !== 'room' && !detailData.data.activeSemester &&
+            new Set(detailData.data.schedules.map((schedule) => schedule.semesterId)).size > 1
+            ? undefined : () => { void generatePdf(detailData); }}
           isPrinting={loadingRowKey === detailData.row.key}
         />
       )}
@@ -983,6 +1008,7 @@ export default function Reports() {
           departments={job.data.departments}
           users={job.data.users}
           activeSemester={job.data.activeSemester}
+          onPdfReady={(delivery) => recordPdf(job.row, job.kind, job.data, delivery)}
         />
       )}
 
@@ -997,6 +1023,7 @@ export default function Reports() {
           users={job.data.users}
           departments={job.data.departments}
           selectedSectionId=""
+          onPdfReady={(delivery) => recordPdf(job.row, job.kind, job.data, delivery)}
         />
       )}
     </div>

@@ -10,6 +10,7 @@ import { statusTone } from '../../lib/badgeTone';
 import { basicLoadOf } from '../../lib/facultyLoad';
 import { describeWindow } from '../../lib/roomRequests';
 import { dayNameToIndex } from '../../lib/timeGrid';
+import { fullSemesterLabel } from '../../lib/semesterLabel';
 
 /** The report modal scrolls the table area itself, so the tables must not add a scroll container of their own. */
 const SHARED = { variant: 'embedded', scrollClassName: 'overflow-visible' } as const;
@@ -166,12 +167,18 @@ export function TeachingLoadTable({ id, label, faculties, schedules, emptyTitle 
 
 type RoomRequestRow = RoomReportSummary['requests'][number];
 
-export function RoomRequestsTable({ label, requests, showOwner, emptyTitle }: {
-  label: string; requests: RoomRequestRow[]; showOwner: boolean; emptyTitle: string;
+export function RoomRequestsTable({ label, requests, showOwner, showTerm, emptyTitle }: {
+  label: string; requests: RoomRequestRow[]; showOwner: boolean; showTerm: boolean; emptyTitle: string;
 }) {
   const columns = useMemo<ColumnDef<RoomRequestRow>[]>(() => [
     ...(showOwner ? [{ id: 'owner', header: 'Room Owner', cell: ({ row }) => row.original.owner_department || '—' } satisfies ColumnDef<RoomRequestRow>] : []),
     { id: 'room', header: 'Room', meta: { cellClassName: 'font-semibold text-primary' }, cell: ({ row }) => row.original.room_code || '—' },
+    ...(showTerm ? [{
+      id: 'term',
+      header: 'Academic term',
+      cell: ({ row: { original } }) => original.term ? fullSemesterLabel(original.term)
+        : original.semester_id ? `Term ${original.semester_id}` : 'Term unavailable',
+    } satisfies ColumnDef<RoomRequestRow>] : []),
     {
       id: 'timeslot',
       header: 'Timeslot',
@@ -188,7 +195,7 @@ export function RoomRequestsTable({ label, requests, showOwner, emptyTitle }: {
       meta: { align: 'right' },
       cell: ({ row }) => <Badge tone={statusTone(row.original.status)} className="capitalize">{row.original.status}</Badge>,
     },
-  ], [showOwner]);
+  ], [showOwner, showTerm]);
   const table = useDataTable({ data: requests, columns, pageSize: false, enableSorting: false, getRowId: (request) => String(request.id) });
 
   return <DataTable {...SHARED} table={table} ariaLabel={label} density="compact" tableClassName="min-w-[620px]" emptyTitle={emptyTitle} emptyDescription="" />;

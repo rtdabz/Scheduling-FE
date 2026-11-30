@@ -18,6 +18,7 @@ import Modal from '../ui/Modal';
 import ConfirmModal from '../ui/ConfirmModal';
 import Skeleton from '../ui/Skeleton';
 import SecretaryRoomTransferRequests from './SecretaryRoomTransferRequests';
+import RoomReassignmentHistory from './RoomReassignmentHistory';
 import RoomTransferRequests from './RoomTransferRequests';
 import UnsuccessfulTransfersModal from './UnsuccessfulTransfersModal';
 import api from '../../lib/api';
@@ -38,7 +39,7 @@ import {
   type RoomReassignmentActivity,
   type RoomTransferRequest,
 } from '../../lib/roomRecovery';
-import { getStoredUser, hasStoredCapability, PROGRAM_HEAD_MANAGED_MESSAGE } from '../../lib/storedUser';
+import { getStoredUser, hasStoredCapability } from '../../lib/storedUser';
 import { publishLiveTopics } from '../../lib/liveUpdates';
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
 import { formatTime12h } from '../../lib/timeGrid';
@@ -121,7 +122,7 @@ function ScheduleSelectionRow({ row, isSelected, isDisabled, restrictedNote, onT
           <span>{statusText}</span>
         </span>
         {row.can_reassign === false && (
-          <p className="transfer-meta text-rose-700" title={PROGRAM_HEAD_MANAGED_MESSAGE}>{restrictedNote}</p>
+          <p className="transfer-meta text-rose-700" title={restrictedNote}>{restrictedNote}</p>
         )}
         {row.temporarily_online && (
           <p className="transfer-meta">Meets online until a replacement room is approved</p>
@@ -481,7 +482,9 @@ function RoomReassignmentSkeleton({ showNotificationSkeleton }: { showNotificati
 export default function RoomReassignmentPanel({ semesterId, onTransferred, onPendingCountChange, onActivityChange }: { semesterId?: number; onTransferred?: () => void; onPendingCountChange?: (count: number) => void; onActivityChange?: (activity: Record<string, RoomReassignmentActivity>) => void }) {
   const [params, setParams] = useSearchParams();
   const open = params.has('recovery');
-  const [data, setData] = useState<RecoveryData | null>(null);
+  const [loadedData, setData] = useState<RecoveryData | null>(null);
+  const [loadedScope, setLoadedScope] = useState('');
+  const [loadedActiveKey, setLoadedActiveKey] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [allowTime, setAllowTime] = useState(false);
   const [plan, setPlan] = useState<RecoveryPlan | null>(null);
@@ -489,45 +492,55 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [failuresOpen, setFailuresOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [activePendingCount, setActivePendingCount] = useState<number | null>(null);
-  const [activeActivity, setActiveActivity] = useState<Record<string, RoomReassignmentActivity> | null>(null);
+  const [activeSummary, setActiveSummary] = useState<{
+    revision: number; count: number; activity: Record<string, RoomReassignmentActivity>;
+  } | null>(null);
   const loaded = useRef<{ key: string; at: number; data: RecoveryData } | null>(null);
   const requestVersion = useRef(0);
   const modalContent = useRef<HTMLDivElement>(null);
-  const live = useLiveRevision(['rooms', 'schedules', 'approvals', 'courses', 'sections', 'departments', 'users', 'settings']);
-  const [dataRevision, setDataRevision] = useState(live);
-  const canEdit = hasStoredCapability('schedule.update') && dataRevision === live
-    && (!data || data.schedules.some(row => row.can_reassign !== false));
+  const live = useLiveRevision(['rooms', 'schedules', 'approvals', 'courses', 'sections', 'departments', 'users']);
+  const periodRevision = useLiveRevision(['settings'], true);
+  const caseId = Number(params.get('recovery')) || 0;
+  const linkedPeriod = Number(params.get('recovery_semester')) || 0;
+  const transferId = params.get('room_transfer');
+  const activeKey = `${semesterId}|${refresh}|${live}|${periodRevision}`;
+  const scope = `${semesterId}|${periodRevision}|${open}|${caseId}|${linkedPeriod}|${transferId}`;
+  const loading = loadedScope !== scope || (loadedData === null && loadedActiveKey !== activeKey);
+  const data = loading ? null : loadedData;
+  const term = data?.semesters.find(item => item.id === data.semester_id);
+  const incidentTerm = data != null && (data.active_semester_id === undefined
+    ? term?.is_active != null && !term.is_active : data.semester_id !== data.active_semester_id);
+  const canEdit = hasStoredCapability('schedule.update') && data != null && loadedActiveKey === activeKey && !incidentTerm
+    && data.schedules.some(row => row.can_reassign !== false);
   // Program ownership decides who reassigns: the Program Head for their program, the department
   // office (Secretary or Director) for programs without one. The backend checks every class.
   const isDepartmentOffice = isDepartmentOfficeRole(getStoredUser()?.role);
   const canSubmit = canEdit && (isDepartmentOffice || getStoredUser()?.role === 'program_head');
-  const restrictedNote = isDepartmentOffice ? 'Managed by its Program Head: view only' : "Another program's class: view only";
-  const caseId = Number(params.get('recovery')) || 0;
-  const transferId = params.get('room_transfer');
+  const restrictedNote = incidentTerm ? 'Historical semester · view only'
+    : isDepartmentOffice ? 'Managed by its Program Head: view only' : "Another program's class: view only";
   const requestsOpen = isDepartmentOffice && open && !!data && (params.has('transfer_requests') || Boolean(transferId && data.transfers?.some(item => item.id === transferId)));
   const linkedScope = `${params.get('recovery')}|${params.get('recovery_semester')}|${params.get('recovery_room')}|${transferId}|${semesterId}`;
   const [previousScope, setPreviousScope] = useState(linkedScope);
   if (previousScope !== linkedScope) {
     setPreviousScope(linkedScope);
     setPlan(null); setSelected([]); setGroups([]); setMessage(''); setAllowTime(false); setFailuresOpen(false);
+    if (!open) setHistoryOpen(false);
   }
   useEffect(() => {
-    if (activePendingCount !== null) onPendingCountChange?.(activePendingCount);
-  }, [activePendingCount, onPendingCountChange]);
+    if (activeSummary !== null) onPendingCountChange?.(activeSummary.revision === periodRevision ? activeSummary.count : 0);
+  }, [activeSummary, onPendingCountChange, periodRevision]);
   useEffect(() => {
-    if (activeActivity !== null) onActivityChange?.(activeActivity);
-  }, [activeActivity, onActivityChange]);
+    if (activeSummary !== null) onActivityChange?.(activeSummary.revision === periodRevision ? activeSummary.activity : {});
+  }, [activeSummary, onActivityChange, periodRevision]);
   useEffect(() => {
     if (open) return;
     const poll = () => setRefresh(value => value + 1);
     const timer = window.setInterval(poll, 60000);
-    window.addEventListener('focus', poll);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', poll); };
+    return () => window.clearInterval(timer);
   }, [open]);
   useEffect(() => {
     const controller = new AbortController();
@@ -535,46 +548,57 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     const task = window.setTimeout(() => {
       ++requestVersion.current;
       // Reuse the just-fetched list when opening the modal. Source changes always invalidate it.
-      const key = `${caseId}|${semesterId}|${refresh}|${live}`;
-      const cached = loaded.current?.key === key && Date.now() - loaded.current.at < 10000 ? loaded.current.data : null;
-      setLoading(!cached); setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setError(''); setSelected([]);
+      const cached = loaded.current?.key === activeKey && Date.now() - loaded.current.at < 10000 ? loaded.current.data : null;
+      setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setError(''); setSelected([]);
       const load = async () => {
         // The API detects the active semester. Only a verified incident can select an older term.
         let data = cached;
         if (!data) {
           ({ data } = await getRecovery(undefined, controller.signal, true));
           if (controller.signal.aborted) return;
-          setActivePendingCount(data.pending_count ?? data.schedules.filter(row => row.needs_attention).length);
-          setActiveActivity(roomReassignmentActivity(data));
+          setActiveSummary({ revision: periodRevision, count: data.pending_count ?? data.schedules.filter(row => row.needs_attention).length,
+            activity: roomReassignmentActivity(data) });
+          loaded.current = { key: activeKey, at: Date.now(), data };
         }
-        const incident = open ? data.cases.find(item => item.id === caseId) : undefined;
-        let linkedSemester = incident?.semester_id;
+        let incident = open ? data.cases.find(item => item.id === caseId) : undefined;
+        if (open && caseId && !incident && linkedPeriod && linkedPeriod !== data.semester_id) {
+          const history = await getRecovery(linkedPeriod, controller.signal, true);
+          incident = history.data.cases.find(item => item.id === caseId);
+          if (incident) data = history.data;
+        }
         if (open && transferId && !data.transfers?.some(item => item.id === transferId)) {
-          const response = await api.get<{ transfers: RoomTransferRequest[] }>('/room-recovery/transfers', { signal: controller.signal });
-          linkedSemester = response.data.transfers?.find(item => item.id === transferId)?.semester_id ?? linkedSemester;
-        }
-        if (linkedSemester && linkedSemester !== data.semester_id) {
-          ({ data } = await getRecovery(linkedSemester, controller.signal, true));
+          const response = await api.get<{ transfers: RoomTransferRequest[] }>('/room-recovery/transfers', {
+            params: { plan_id: transferId }, signal: controller.signal,
+          });
+          const linkedSemester = response.data.transfers?.find(item => item.id === transferId)?.semester_id;
+          if (linkedSemester && linkedSemester !== data.semester_id) {
+            ({ data } = await getRecovery(linkedSemester, controller.signal, true));
+          }
         }
         if (controller.signal.aborted) return;
-        loaded.current = { key, at: cached ? loaded.current!.at : Date.now(), data };
         setData(data);
-        setDataRevision(live);
+        setLoadedScope(scope);
+        setLoadedActiveKey(activeKey);
         const ids = incident?.schedule_ids ?? data.schedules.filter(row => row.needs_attention).map(row => row.id);
         setSelected(ids.filter(id => data.schedules.some(row => row.id === id && !row.pending_transfer_id && row.can_reassign !== false)).slice(0, MAX_SELECTED_SCHEDULES));
       };
-      void load().catch(error => { if (!controller.signal.aborted) { setData(null); setError(recoveryError(error)); } })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      void load().catch(error => {
+        if (controller.signal.aborted) return;
+        setData(null);
+        setLoadedScope(scope);
+        setLoadedActiveKey(activeKey);
+        setError(recoveryError(error));
+      });
     }, 0);
     return () => { window.clearTimeout(task); controller.abort(); ++versionRef.current; };
-  }, [open, caseId, semesterId, refresh, live, linkedScope, transferId]);
+  }, [open, caseId, linkedPeriod, scope, activeKey, periodRevision, transferId]);
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement;
     return () => { if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus(); };
   }, [open]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || historyOpen) return;
     const previousFocus = document.activeElement;
     const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
     const dialog = failuresOpen
@@ -601,10 +625,10 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       window.clearTimeout(timer); document.removeEventListener('keydown', trapFocus);
       if ((confirmSubmit || requestsOpen || failuresOpen) && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
-  }, [open, confirmSubmit, requestsOpen, failuresOpen]);
+  }, [open, confirmSubmit, requestsOpen, failuresOpen, historyOpen]);
   const invalidate = () => { setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setGroups([]); setMessage(''); ++requestVersion.current; };
   const close = () => {
-    if (busy || confirmSubmit || requestsOpen || failuresOpen) return;
+    if (busy || confirmSubmit || requestsOpen || failuresOpen || historyOpen) return;
     setParams(current => {
       const next = new URLSearchParams(current);
       ['recovery', 'recovery_semester', 'recovery_room', 'room_transfer', 'transfer_requests'].forEach(key => next.delete(key));
@@ -623,13 +647,16 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   };
   const submit = async () => {
     if (!plan || busy || !canSubmit || !groups.length) return;
+    const version = requestVersion.current;
     setBusy(true); setError('');
     try {
       const { data } = await api.post<{ message: string; applied: boolean }>(`/room-recovery/plans/${plan.plan_id}/submit`, { group_keys: groups });
-      setMessage(data.message); setPlan(null); setGroups([]); setFailuresOpen(false); setRefresh(v => v + 1);
+      if (version === requestVersion.current) {
+        setMessage(data.message); setPlan(null); setGroups([]); setFailuresOpen(false); setRefresh(v => v + 1);
+      }
       publishLiveTopics(data.applied ? ['approvals', 'rooms', 'schedules', 'notifications'] : ['approvals', 'rooms', 'notifications']);
       if (data.applied) onTransferred?.();
-    } catch (error) { setError(recoveryError(error)); setPlan(null); }
+    } catch (error) { if (version === requestVersion.current) { setError(recoveryError(error)); setPlan(null); } }
     finally { setBusy(false); setConfirmSubmit(false); }
   };
   const roomName = (id: number | null, fallback?: string) => data?.rooms.find(room => room.id === id)?.room_code ?? fallback ?? (id === null ? 'Room TBA' : 'Room details unavailable');
@@ -677,9 +704,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     setSelected([]);
   };
 
-  const term = data?.semesters.find(item => item.id === data.semester_id);
   const termName = term?.semester === '2nd' ? 'Second Semester' : term?.semester === '1st' ? 'First Semester' : term?.semester;
-  const incidentTerm = term?.is_active != null && !term.is_active;
   // Draft schedules are reassigned immediately; submitted ones are routed to Dean and VPAA. The server makes the final split.
   const chosen = plan?.groups.filter(group => groups.includes(group.key)) ?? [];
   const applyCount = chosen.filter(group => recoveryGroupWorkflow(group) === 'apply').length;
@@ -714,12 +739,13 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
           <DoorOpen size={16} />
         </span>
       }
-      inert={requestsOpen || failuresOpen}
+      inert={requestsOpen || failuresOpen || historyOpen}
       closeOnEscape={!busy && !confirmSubmit && !requestsOpen && !failuresOpen}
       closeOnOverlayClick={!busy && !confirmSubmit && !requestsOpen && !failuresOpen}
       showCloseButton={!busy && !confirmSubmit && !requestsOpen && !failuresOpen}
     >
       <div ref={modalContent} data-workflow-guide-scope="room-reassignment" className="room-transfer">
+        <button type="button" className="self-end rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold" onClick={() => setHistoryOpen(true)}>View history</button>
         {message && (
           <p role="status" className="transfer-alert transfer-success">
             <CheckCircle2 size={16} aria-hidden="true" />
@@ -743,7 +769,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
             onClose={() => setParams(current => { const next = new URLSearchParams(current); next.delete('room_transfer'); next.delete('transfer_requests'); return next; }, { replace: true })}
           />
         )}
-        {loading && <RoomReassignmentSkeleton showNotificationSkeleton={!data} />}
+        {loading && <RoomReassignmentSkeleton showNotificationSkeleton={!loadedData} />}
         {data && !loading && !isDepartmentOffice && <RoomTransferRequests transfers={data.transfers ?? []} />}
         {data && !loading && (
           <div className="transfer-layout">
@@ -1030,15 +1056,16 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
         )}
       </div>
     </Modal>
+    {open && historyOpen && <RoomReassignmentHistory onClose={() => setHistoryOpen(false)} />}
     <UnsuccessfulTransfersModal
-      isOpen={open && failuresOpen}
+      isOpen={open && data !== null && failuresOpen}
       onClose={() => setFailuresOpen(false)}
       records={unresolvedRecords}
       searchLimitReached={Boolean(plan?.search_limit_reached)}
       formatMeetingTime={meetingTime}
     />
     <ConfirmModal
-      isOpen={open && confirmSubmit}
+      isOpen={open && canSubmit && confirmSubmit}
       title={confirmCopy.title}
       message={confirmCopy.message}
       confirmLabel={confirmCopy.label}

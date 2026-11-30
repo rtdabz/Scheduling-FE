@@ -141,7 +141,7 @@ describe('schedule PDF signatories', () => {
     expect(pdf.match(/\(TAGOLOAN COMMUNITY COLLEGE\)/g)).toHaveLength(2);
     expect(pdf).toContain('(COLLEGE OF SCIENCE)');
     expect(pdf).toContain('(COLLEGE OF ARTS)');
-    expect(pdf.match(/\(Page No\.  1 of 1\)/g)).toHaveLength(2);
+    expect(pdf.match(/\(Page No\. {2}1 of 1\)/g)).toHaveLength(2);
   });
 
   it('prints every section on its own page with its own signatories', async () => {

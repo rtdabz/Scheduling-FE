@@ -3,7 +3,6 @@ import { fullSemesterLabel, type LabelledSemester } from "../../../lib/semesterL
 import { gridOpeningMinutes, slotCount, slotMinutes } from "../../../lib/timeGrid";
 import { packLanes } from "../../vpaa/calendar/ganttLayout";
 import { registerSystemPdfFonts } from "./fonts/systemPdfFonts";
-import type { ScheduleItem } from "./types";
 import { loadCorsImage } from "../../../lib/loadCorsImage";
 
 export interface InstructorTimetableScheduleItem {
@@ -24,6 +23,13 @@ export interface InstructorTimetableScheduleItem {
   roomName?: string | null;
   status?: string | null;
   facultyName?: string | null;
+  course?: { course_code?: string | null; course_name?: string | null } | null;
+  subject?: { course_code?: string | null; course_name?: string | null; subject_code?: string | null; subject_name?: string | null } | null;
+  section?: { section_name?: string | null } | null;
+  course_code?: string | null;
+  course_name?: string | null;
+  subject_code?: string | null;
+  subject_name?: string | null;
 }
 
 export interface InstructorTimetableMeeting {
@@ -46,13 +52,13 @@ export interface InstructorTimetablePdfInput {
   departmentCode?: string;
   departmentName?: string;
   departmentLogo?: string | null;
-  schedules: Array<InstructorTimetableMeeting | InstructorTimetableScheduleItem | ScheduleItem | any>;
+  schedules: InstructorTimetableScheduleItem[];
   activeSemester?: LabelledSemester | null;
 }
 
 const DAY_NAMES = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 
-function normalizeDay(dayStr: string): number | undefined {
+function normalizeDay(dayStr?: string): number | undefined {
   if (!dayStr) return undefined;
   const d = dayStr.trim().toLowerCase();
   if (d.startsWith("mon")) return 0;
@@ -65,7 +71,7 @@ function normalizeDay(dayStr: string): number | undefined {
   return undefined;
 }
 
-function parseTimeToMinutes(timeStr: string): number {
+function parseTimeToMinutes(timeStr?: string): number {
   if (!timeStr) return 0;
   const s = timeStr.trim();
   const match12 = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i);
@@ -205,7 +211,7 @@ const CARD_STYLES: Record<CardKind, { label: string; accent: Rgb; tint: Rgb }> =
   conflict: { label: "Conflict (overlapping)", accent: [220, 38, 38], tint: [254, 242, 242] },
 };
 
-const cardKindOf = (sch: InstructorTimetableMeeting | InstructorTimetableScheduleItem | ScheduleItem | any, isConflict: boolean): CardKind => {
+const cardKindOf = (sch: InstructorTimetableScheduleItem, isConflict: boolean): CardKind => {
   if (isConflict) return "conflict";
   if (sch.mode === "online") return "online";
   if (sch.mode === "field") return "field";

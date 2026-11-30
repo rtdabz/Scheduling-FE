@@ -221,8 +221,9 @@ const EMPLOYMENT_FILTERS = [
 export default function Faculty() {
   const { toast, confirm } = useToast();
   const user = getStoredUser();
+  const userDepartmentId = Number(user?.department_id) || null;
   const userRole = user?.role?.toLowerCase() ?? '';
-  const userProgramId = user?.program_id ?? null;
+  const userProgramId = Number(user?.program_id) || null;
   const facultyCacheKey = `page:faculty:${userRole || 'user'}:${user?.department_id ?? 'all'}:${userProgramId ?? 'all'}`;
   const cachedFacultyData = getCachedData<FacultyPageData>(facultyCacheKey);
   const [faculties, setFaculties] = useState<FacultyMember[]>(cachedFacultyData?.faculties ?? []);
@@ -332,9 +333,9 @@ export default function Faculty() {
   const [maxUnitsError, setMaxUnitsError] = useState('');
   const [departmentError, setDepartmentError] = useState('');
 
-  const effectiveDeptVal = isVpaa ? departmentId : (user?.department_id?.toString() || '');
+  const effectiveDeptVal = isVpaa ? departmentId : (userDepartmentId?.toString() || '');
 
-  const liveInstructorDuplicate = useMemo(() => {
+  const liveInstructorDuplicate = (() => {
     const trimmedFirst = firstName.trim().toLowerCase();
     const trimmedLast = lastName.trim().toLowerCase();
     if (!trimmedFirst || !trimmedLast) return null;
@@ -349,7 +350,7 @@ export default function Faculty() {
       }
       return true;
     }) || null;
-  }, [faculties, isEditMode, editingId, firstName, lastName, effectiveDeptVal]);
+  })();
 
   const fetchData = async (forceRefresh = false, silent = false) => {
     if (!silent) setIsLoading(forceRefresh || !hasCachedData(facultyCacheKey));
@@ -589,12 +590,12 @@ export default function Faculty() {
 
   const filteredFaculties = useMemo(() => {
     let list = [...faculties];
-    if (!isVpaa && user?.department_id) {
-      list = list.filter(f => f.department_id !== null && Number(f.department_id) === Number(user.department_id));
+    if (!isVpaa && userDepartmentId) {
+      list = list.filter(f => f.department_id !== null && Number(f.department_id) === userDepartmentId);
     }
 
     if (isProgramHead) {
-      list = list.filter(f => userProgramId !== null && Number(f.program_id) === Number(userProgramId));
+      list = list.filter(f => userProgramId !== null && Number(f.program_id) === userProgramId);
     }
 
     if (searchQuery.trim()) {
@@ -614,7 +615,7 @@ export default function Faculty() {
     }
 
     return list;
-  }, [faculties, searchQuery, departmentFilter, employmentFilter, isVpaa, isProgramHead, userProgramId, user?.department_id]);
+  }, [faculties, searchQuery, departmentFilter, employmentFilter, isVpaa, isProgramHead, userProgramId, userDepartmentId]);
 
   const sortedFaculties = useMemo(() => {
     const list = [...filteredFaculties];

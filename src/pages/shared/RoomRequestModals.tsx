@@ -559,6 +559,7 @@ export function RequestRoomModal({
       const result = await submitRoomRequest({
         room_id: room.id,
         semester_id: semester.id,
+        expected_active_semester_id: semester.id,
         ...(effectiveProgramId !== '' ? { program_id: Number(effectiveProgramId) } : {}),
         purpose: purpose.trim(),
         windows: [choiceWindow(choice)],
@@ -897,7 +898,7 @@ const grantEndMessage = (request: RoomRequest, affected: RoomOccupancySchedule[]
   return `${affected.length} class meeting${affected.length === 1 ? '' : 's'} will ${outcome}: ${names}${affected.length > 5 ? ', …' : ''}.`;
 };
 
-function useGiveBack(onChanged: (result: RoomRequestMutationResult) => void) {
+function useGiveBack(onChanged?: (result: RoomRequestMutationResult) => void) {
   const { toast, confirm } = useToast();
   const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -921,7 +922,7 @@ function useGiveBack(onChanged: (result: RoomRequestMutationResult) => void) {
     try {
       const result = await cancelRoomRequest(request.id);
       toast.success('Room Request', result.message);
-      onChanged(result);
+      onChanged?.(result);
     } catch (error) {
       toast.error('Action Failed', apiErrorMessage(error, 'The request could not be updated.'));
     } finally {
@@ -941,6 +942,9 @@ export function RequestsModal({
   onClose,
   onPreview,
   onChanged,
+  onHistory,
+  controls,
+  readOnly = false,
 }: {
   requests: RoomRequest[];
   status: RequestsLoadStatus;
@@ -949,12 +953,15 @@ export function RequestsModal({
   onRetry: () => void;
   onClose: () => void;
   onPreview: (request: RoomRequest) => void;
-  onChanged: (result: RoomRequestMutationResult) => void;
+  onChanged?: (result: RoomRequestMutationResult) => void;
+  onHistory?: () => void;
+  controls?: ReactNode;
+  readOnly?: boolean;
 }) {
   const { giveBack, busyId } = useGiveBack(onChanged);
   const activeRequests = useMemo(
-    () => requests.filter((request) => request.status === 'pending' || request.status === 'approved'),
-    [requests],
+    () => readOnly ? requests : requests.filter((request) => request.status === 'pending' || request.status === 'approved'),
+    [requests, readOnly],
   );
   const sentRequests = useMemo(
     () => activeRequests.filter((request) => request.requesting_department?.id === departmentId),
@@ -1046,7 +1053,7 @@ export function RequestsModal({
               <Eye size={15} />
               View
             </TableActionButton>
-            {canGiveBack(request, departmentId) && (
+            {!readOnly && canGiveBack(request, departmentId) && (
               <TableActionButton
                 label={isApproved ? `Give back ${roomCode}` : `Cancel request for ${roomCode}`}
                 variant="remove"
@@ -1062,7 +1069,7 @@ export function RequestsModal({
         );
       },
     },
-  ], [onPreview, departmentId, busyId, giveBack, tab]);
+  ], [onPreview, departmentId, busyId, giveBack, tab, readOnly]);
 
   const table = useDataTable({ data: visibleRequests, columns, pageSize: false, getRowId: (row) => String(row.id) });
 
@@ -1083,11 +1090,13 @@ export function RequestsModal({
     <Modal
       isOpen
       onClose={onClose}
-      title="Room Requests"
+      title={readOnly ? 'Room Request History' : 'Room Requests'}
       size="lg"
       className="!max-w-5xl"
     >
       <div className="space-y-4 p-5 font-sans">
+        {onHistory && <button type="button" onClick={onHistory} className={secondaryButton}>View history</button>}
+        {controls}
         {hasTabs && (
           <div className="w-max max-w-full space-y-1">
           <div className="grid grid-cols-2 items-center gap-1 rounded-xl border border-gray-200 bg-gray-100/90 p-1" role="tablist" aria-label="Room request direction" onKeyDown={onTabKeyDown}>
@@ -1141,9 +1150,9 @@ export function RequestsModal({
                 totalLabel="requests"
                 ariaLabel="Room requests"
                 onRowClick={onPreview}
-                emptyTitle="No active requests"
+                emptyTitle={readOnly ? 'No historical requests to display' : 'No active requests'}
                 emptyDescription={
-                  tab === 'sent'
+                  readOnly ? 'Choose an academic period to view its requests.' : tab === 'sent'
                     ? 'Your department has no pending or approved requests this semester.'
                     : 'No other department has a pending or approved request for your rooms this semester.'
                 }
@@ -1185,11 +1194,13 @@ export function RequestPreviewModal({
   departmentId,
   onClose,
   onChanged,
+  readOnly = false,
 }: {
   request: RoomRequest;
   departmentId: number | null;
   onClose: () => void;
-  onChanged: (result: RoomRequestMutationResult) => void;
+  onChanged?: (result: RoomRequestMutationResult) => void;
+  readOnly?: boolean;
 }) {
   const { toast, confirm } = useToast();
   const ids = useId();
@@ -1200,8 +1211,8 @@ export function RequestPreviewModal({
 
   const isPending = request.status === 'pending';
   const isApproved = request.status === 'approved';
-  const canReview = hasStoredCapability('room.review_requests') && departmentId !== null && getOwnerId(request) === departmentId;
-  const isOwn = canGiveBack(request, departmentId);
+  const canReview = !readOnly && hasStoredCapability('room.review_requests') && departmentId !== null && getOwnerId(request) === departmentId;
+  const isOwn = !readOnly && canGiveBack(request, departmentId);
   const { giveBack, busyId } = useGiveBack(onChanged);
   const isStale = Boolean(request.owner_changed);
   const isArchived = Boolean(request.room?.is_archived);
@@ -1223,7 +1234,7 @@ export function RequestPreviewModal({
     try {
       const result = await action();
       toast.success('Room Request', result.message);
-      onChanged(result);
+      onChanged?.(result);
     } catch (error) {
       toast.error('Action Failed', apiErrorMessage(error, 'The request could not be updated.'));
     } finally {

@@ -15,11 +15,11 @@ import { roomTransferPreview } from '../../lib/roomTransferPreview';
 const meetingTime = (row: RoomTransferPlacement) => `${row.day} ${formatTime12h(row.start_time)}–${formatTime12h(row.end_time)}`;
 const placement = (row: RoomTransferPlacement) => `${row.room} · ${meetingTime(row)}`;
 
-export default function RoomTransferRequests({ transfers, stage, onClose, onReviewed }: {
-  transfers?: RoomTransferRequest[]; stage?: 'dean' | 'vpaa'; onClose?: () => void; onReviewed?: () => void;
+export default function RoomTransferRequests({ transfers, stage, onClose, onReviewed, readOnly = false }: {
+  transfers?: RoomTransferRequest[]; stage?: 'dean' | 'vpaa'; onClose?: () => void; onReviewed?: () => void; readOnly?: boolean;
 }) {
   const review = stage !== undefined;
-  const [requests, setRequests] = useState<RoomTransferRequest[]>([]);
+  const [result, setResult] = useState<{ periodRevision: number; requests: RoomTransferRequest[] } | null>(null);
   const [loading, setLoading] = useState(transfers === undefined);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -32,16 +32,17 @@ export default function RoomTransferRequests({ transfers, stage, onClose, onRevi
   const returnFocus = useRef<HTMLElement | null>(null);
   const [params] = useSearchParams();
   const live = useLiveRevision(['approvals', 'rooms']);
+  const periodRevision = useLiveRevision(['settings'], true);
   useEffect(() => {
     if (transfers !== undefined) return;
     const controller = new AbortController();
     void api.get<{ transfers: RoomTransferRequest[] }>('/room-recovery/transfers', { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) { setRequests(data.transfers ?? []); setError(''); } })
+      .then(({ data }) => { if (!controller.signal.aborted) { setResult({ periodRevision, requests: data.transfers ?? [] }); setError(''); } })
       .catch(error => { if (!controller.signal.aborted) setError(recoveryError(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [transfers, refresh, live]);
-  const items = transfers ?? requests;
+  }, [transfers, refresh, live, periodRevision]);
+  const items = transfers ?? (result?.periodRevision === periodRevision ? result.requests : []);
   const selectedRequest = items[0];
   const printInput = useMemo(() => selectedRequest ? roomTransferPreview(selectedRequest) : null, [selectedRequest]);
   const detailRows = useMemo(() => selectedRequest ? roomTransferDetailChanges(selectedRequest).map(change => ({
@@ -77,7 +78,7 @@ export default function RoomTransferRequests({ transfers, stage, onClose, onRevi
     };
   }, [onClose, decision, detailsOpen]);
   const decide = async () => {
-    if (!decision || busy) return;
+    if (!decision || busy || readOnly || !items.some(item => item.id === decision.request.id && item.status === `pending_${stage}`)) return;
     if (decision.action === 'reject' && !reason.trim()) { setError('A rejection reason is required.'); return; }
     setBusy(true); setError('');
     try {
@@ -93,12 +94,12 @@ export default function RoomTransferRequests({ transfers, stage, onClose, onRevi
   const sundayNotice = decision?.request.enables_sunday
     ? ` This transfer moves classes to Sunday, so final approval also enables Sunday classes for ${decision.request.department}.` : '';
   const confirmation = <>
-    <ConfirmModal isOpen={decision?.action === 'approve'} title="Approve room schedule reassignment"
+    <ConfirmModal isOpen={!readOnly && items.length > 0 && decision?.action === 'approve'} title="Approve room schedule reassignment"
       message={(stage === 'dean' ? 'Approve this room schedule reassignment and forward it to the VPAA? Existing schedules will remain unchanged.' : 'Approve these proposed room schedule reassignments and apply the schedule changes?') + sundayNotice}
       confirmLabel="Approve transfer" variant="maroon" onConfirm={decide} onCancel={cancelDecision} isConfirming={busy}>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
     </ConfirmModal>
-    <ScheduleRejectionModal open={decision?.action === 'reject'} title="Reject room schedule reassignment"
+    <ScheduleRejectionModal open={!readOnly && items.length > 0 && decision?.action === 'reject'} title="Reject room schedule reassignment"
       description="Reject this request and retain the original schedules?" reasonLabel="Rejection reason"
       reason={reason} error={error} isSubmitting={busy} maxLength={1000} closeOnEscape
       confirmLabel="Reject transfer" submittingLabel="Rejecting..." onReasonChange={value => { setReason(value); setError(''); }}
@@ -106,7 +107,7 @@ export default function RoomTransferRequests({ transfers, stage, onClose, onRevi
   </>;
   if (review && onClose) return <>
     {selectedRequest && <ScheduleApprovalPreviewModal open title="Room Schedule Reassignment Details" printInput={printInput}
-      canAct={selectedRequest.status === `pending_${stage}`} inert={decision !== null || detailsOpen} closeOnEscape onClose={onClose}
+      canAct={!readOnly && selectedRequest.status === `pending_${stage}`} inert={decision !== null || detailsOpen} closeOnEscape onClose={onClose}
       emptyMessage="The proposed schedule preview is unavailable. View Details to review every proposed change."
       headerActions={<button ref={details} type="button" aria-haspopup="dialog" onClick={event => { returnFocus.current = event.currentTarget; setDetailsOpen(true); }}
         className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">View Details</button>}
@@ -135,7 +136,7 @@ export default function RoomTransferRequests({ transfers, stage, onClose, onRevi
       </li>)}</ul>
       {item.enables_sunday && <p className="mt-2 text-sm text-amber-900">Final approval also enables Sunday classes for {item.department}.</p>}
       {item.rejection_reason && <p className="mt-2 text-sm text-red-800">Rejection reason: {item.rejection_reason}</p>}
-      {review && item.status === `pending_${stage}` && <div className="mt-3 flex gap-2">
+      {review && !readOnly && item.status === `pending_${stage}` && <div className="mt-3 flex gap-2">
         {(['approve', 'reject'] as const).map(action => <button key={action} type="button" disabled={busy} onClick={() => { setDecision({ request: item, action }); setReason(''); setError(''); }} className="rounded-lg border border-primary px-4 py-2 text-sm font-semibold text-primary disabled:opacity-50">{action === 'approve' ? 'Approve' : 'Reject'}</button>)}
       </div>}
     </details>)}

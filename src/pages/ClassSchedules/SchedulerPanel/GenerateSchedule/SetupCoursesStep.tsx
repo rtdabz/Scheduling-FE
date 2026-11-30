@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   AlertCircle,
   BookMarked,
@@ -12,7 +12,6 @@ import {
   ListOrdered,
   MapPin,
   Minus,
-  Search,
   Settings2,
 } from "lucide-react";
 import type { Course, Section } from "../types";
@@ -203,7 +202,7 @@ export default function SetupCoursesStep({
     return initial;
   });
 
-  useEffect(() => {
+  if (courses.some((course) => !courseConfigs[course.id])) {
     setCourseConfigs((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -222,7 +221,7 @@ export default function SetupCoursesStep({
       }
       return changed ? next : prev;
     });
-  }, [configs, consecutiveRules, courses, fieldCourseCodes, requiredDays, sections]);
+  }
 
   const withRequiredDay = useCallback(
     (course: Course, config: CourseClassConfig): CourseClassConfig => {

@@ -157,23 +157,24 @@ export function HelperBuddy({ message }: { message: HelperMessage | null }) {
 
   useEffect(() => {
     if (!message) return;
-    if (!ALLOWED_REMINDERS.includes(message.text)) {
-      setVisible(false);
-      return;
-    }
-    if (shownTexts.has(message.text)) {
-      setVisible(false);
-      return;
-    }
-    shownTexts.add(message.text);
-
-    setExpression(expressionByType[message.type]);
-    setVisible(true);
-
-    if (message.text !== "You can edit a schedule by clicking its card") {
-      const timer = setTimeout(() => setVisible(false), 6000);
-      return () => clearTimeout(timer);
-    }
+    let hideTimer: number | undefined;
+    // Start the display and its dismissal together so an interrupted mount does not consume the reminder.
+    const showTimer = window.setTimeout(() => {
+      if (!ALLOWED_REMINDERS.includes(message.text) || shownTexts.has(message.text)) {
+        setVisible(false);
+        return;
+      }
+      shownTexts.add(message.text);
+      setExpression(expressionByType[message.type]);
+      setVisible(true);
+      if (message.text !== "You can edit a schedule by clicking its card") {
+        hideTimer = window.setTimeout(() => setVisible(false), 6000);
+      }
+    }, 0);
+    return () => {
+      window.clearTimeout(showTimer);
+      window.clearTimeout(hideTimer);
+    };
   }, [message]);
 
   return (

@@ -168,10 +168,14 @@ export default function ResolveConflictModal({
 
   useEffect(() => {
     const controller = new AbortController();
-    void load(controller.signal);
-    void loadResolutions(controller.signal);
-
-    return () => controller.abort();
+    const task = window.setTimeout(() => {
+      void load(controller.signal);
+      void loadResolutions(controller.signal);
+    }, 0);
+    return () => {
+      window.clearTimeout(task);
+      controller.abort();
+    };
   }, [load, loadResolutions]);
 
   const pick = (conflict: ScheduleConflict) => {

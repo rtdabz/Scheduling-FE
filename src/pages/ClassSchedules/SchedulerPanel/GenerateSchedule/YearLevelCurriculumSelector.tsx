@@ -5,8 +5,10 @@ import type { Curriculum } from "../../../../types/curriculum";
 import { curriculumLifecycleBadge } from "../../../../types/curriculum";
 import { useToast } from "../../../../context/ToastContext";
 import type { Section } from "../types";
-import { getCachedData, hasCachedData, loadCachedData } from "../../../../lib/dataCache";
+import { getCachedData, loadCachedData } from "../../../../lib/dataCache";
 import { activeCurriculaCacheKey } from "./generatorCache";
+
+const EMPTY_CURRICULA: Curriculum[] = [];
 
 interface Props {
   departmentId: number | null;
@@ -44,37 +46,30 @@ export default function YearLevelCurriculumSelector({
   const { toast } = useToast();
   const cacheKey =
     departmentId === null ? null : activeCurriculaCacheKey(departmentId);
-  const [activeCurricula, setCurricula] = useState<Curriculum[]>(
-    () => (cacheKey ? getCachedData<Curriculum[]>(cacheKey) ?? [] : []),
-  );
-  const [loading, setLoading] = useState(false);
+  const [loadedCurricula, setLoadedCurricula] = useState<{ key: string; curricula: Curriculum[] } | null>(null);
+  const cached = cacheKey === null ? undefined : getCachedData<Curriculum[]>(cacheKey);
+  const loaded = cacheKey !== null && loadedCurricula?.key === cacheKey ? loadedCurricula : null;
+  const activeCurricula = loaded?.curricula ?? cached ?? EMPTY_CURRICULA;
+  const loading = cacheKey !== null && loaded === null && cached === undefined;
   const [applying, setApplying] = useState(false);
   const [choice, setChoice] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (departmentId === null || cacheKey === null) {
-      setCurricula([]);
-      return;
-    }
+    if (departmentId === null || cacheKey === null) return;
 
     let cancelled = false;
     const cached = getCachedData<Curriculum[]>(cacheKey);
-    if (cached) setCurricula(cached);
-    setLoading(!hasCachedData(cacheKey));
 
     loadCachedData<Curriculum[]>(cacheKey, () =>
       curriculumService.getActiveCurricula(departmentId),
     )
       .then((list) => {
-        if (!cancelled) setCurricula(list);
+        if (!cancelled) setLoadedCurricula({ key: cacheKey, curricula: list });
       })
       .catch(() => {
-        if (!cancelled && !cached) setCurricula([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadedCurricula({ key: cacheKey, curricula: cached ?? EMPTY_CURRICULA });
       });
 
     return () => {
@@ -116,9 +111,11 @@ export default function YearLevelCurriculumSelector({
   const savedUnavailable =
     sectionScope && currentId !== null && !loading && !curricula.some((curriculum) => curriculum.id === currentId);
 
-  useEffect(() => {
+  const [choiceSource, setChoiceSource] = useState({ currentId, yearLevel, sectionKey });
+  if (choiceSource.currentId !== currentId || choiceSource.yearLevel !== yearLevel || choiceSource.sectionKey !== sectionKey) {
+    setChoiceSource({ currentId, yearLevel, sectionKey });
     setChoice(currentId);
-  }, [currentId, yearLevel, sectionKey]);
+  }
 
   const [openedFor, setOpenedFor] = useState(sectionKey);
   if (openedFor !== sectionKey) {

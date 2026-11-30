@@ -266,13 +266,29 @@ describe('Room recovery workflow', () => {
         semesters: [{ ...data.semesters[0], is_active: false }, { id: 2, academic_year: '2026-2027', semester: '2nd', is_active: true }],
         transfers: historical ? [pendingTransfer] : [], schedules: historical ? [{ ...data.schedules[0], pending_transfer_id: 'plan-1' }] : [] } };
     });
-    render(<MemoryRouter initialEntries={['/?recovery=open&room_transfer=plan-1']}><RoomReassignmentPanel /></MemoryRouter>);
+    const Workspace = () => {
+      const [, setParams] = useSearchParams();
+      return <><button onClick={() => setParams({ recovery: 'open' })}>Open current workspace</button><RoomReassignmentPanel /></>;
+    };
+    render(<MemoryRouter initialEntries={['/?recovery=open&room_transfer=plan-1']}><Workspace /></MemoryRouter>);
     expect(await screen.findByText('Incident semester: 2026-2027 · First Semester')).toBeTruthy();
     const details = await screen.findByRole('dialog', { name: 'Submitted room schedule reassignments' });
     expect(within(details).getByRole('table', { name: 'Submitted room schedule reassignment schedules' })).toBeTruthy();
     fireEvent.click(within(details).getByRole('button', { name: 'Close modal' }));
-    expect((screen.getByRole('checkbox', { name: /^Select SCI101/ }) as HTMLInputElement).disabled).toBe(true);
-    expect(api.get).toHaveBeenCalledWith('/room-recovery/transfers', expect.anything());
+    expect(await screen.findByText(/Current semester:.*Second Semester/)).toBeTruthy();
+    expect(screen.queryByText('SCI101')).toBeNull();
+    expect(api.get).toHaveBeenCalledWith('/room-recovery/transfers', expect.objectContaining({ params: { plan_id: 'plan-1' } }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Reassign Room Schedule' })).getByRole('button', { name: 'Close modal' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open current workspace' }));
+    expect(await screen.findByText(/Current semester:.*Second Semester/)).toBeTruthy();
+    expect(screen.queryByText('SCI101')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View history' }));
+    const history = screen.getByRole('dialog', { name: 'Room Reassignment History' });
+    await within(history).findByRole('option', { name: '1st Semester, AY 2026-2027' });
+    fireEvent.change(within(history).getByRole('combobox', { name: 'Academic period' }), { target: { value: '1' } });
+    expect(await within(history).findByText(/Pending Dean Approval.*Science/)).toBeTruthy();
+    expect(within(history).queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
   it('opens submitted requests in a separate read-only modal and returns focus to View Details', async () => {
@@ -362,7 +378,7 @@ describe('Room recovery workflow', () => {
   it('automatically resolves an older incident semester and labels it without a selector', async () => {
     vi.mocked(api.get).mockImplementation(async (_url, options) => {
       const semester = Number(options?.params.semester_id) || 2;
-      return { data: { ...data, semester_id: semester, pending_count: semester === 2 ? 9 : 1,
+      return { data: { ...data, cases: semester === 1 ? data.cases : [], semester_id: semester, pending_count: semester === 2 ? 9 : 1,
         semesters: [{ ...data.semesters[0], is_active: 0 }, { id: 2, academic_year: '2026-2027', semester: '2nd', is_active: 1 }],
         schedules: [{ ...data.schedules[0], id: semester === 1 ? 11 : 22, course: semester === 1 ? 'SCI101' : 'SCI202' }],
       } };

@@ -35,15 +35,17 @@ interface SystemNotification {
   remarks?: string | null;
   metadata?: Record<string, unknown> | null;
   read_at?: string | null;
-  created_at: string;
+  created_at: string | null;
   actor?: NotificationUser | null;
   department?: NotificationDepartment | null;
+  semester_id?: number | null;
   academic_semester?: NotificationSemester | null;
 }
 
 interface NotificationResponse {
   data: SystemNotification[];
   unread_count: number;
+  next_cursor?: string | null;
 }
 
 interface UseSystemNotificationsResult {
@@ -51,11 +53,15 @@ interface UseSystemNotificationsResult {
   unreadCount: number;
   isLoading: boolean;
   refresh: () => Promise<void>;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  loadMore: () => Promise<void>;
   markAsRead: (id: number) => Promise<void>;
   markAllAsRead: () => Promise<void>;
 }
 
-const formatTimestamp = (value: string): string => {
+const formatTimestamp = (value: string | null): string => {
+  if (value === null) return 'Date unavailable';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Just now';
 
@@ -102,17 +108,22 @@ const buildActionText = (notification: SystemNotification): string => {
   }
 };
 
-export function useSystemNotifications(limit = 8, pollMs = 15000): UseSystemNotificationsResult {
+export function useSystemNotifications(limit = 8, pollMs = 15000, unreadOnly = false, expanded = true): UseSystemNotificationsResult {
   const [, updateIdentity] = useState(0);
   const scope = notificationScope();
   const role = getStoredUserRole();
   const [feed, setFeed] = useState({
     scope: null as string | null,
+    unreadOnly: false,
     notifications: [] as SystemNotification[],
     unreadCount: 0,
     isLoading: true,
+    nextCursor: null as string | null,
   });
-  const { notifications, unreadCount, isLoading, scope: loadedScope } = feed;
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const feedKey = JSON.stringify([scope, unreadOnly, limit, expanded]);
+  const pageDepth = useRef({ key: feedKey, count: 1 });
+  const matchesFilter = feed.scope === scope && feed.unreadOnly === unreadOnly;
   const requestVersion = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -120,21 +131,52 @@ export function useSystemNotifications(limit = 8, pollMs = 15000): UseSystemNoti
       updateIdentity(value => value + 1);
       return;
     }
+    if (pageDepth.current.key !== feedKey) return;
     const version = ++requestVersion.current;
     try {
-      const response = await api.get<NotificationResponse>('/notifications', {
-        params: { limit },
-      });
-      if (version !== requestVersion.current || notificationScope() !== scope) return;
-      setFeed({ scope, notifications: response.data.data, unreadCount: response.data.unread_count, isLoading: false });
+      const pages = pageDepth.current.count;
+      const notifications = new Map<number, SystemNotification>();
+      let nextCursor: string | null = null;
+      let unreadCount = 0;
+
+      // Refresh the loaded range from the beginning so new arrivals cannot leave a gap between pages.
+      for (let page = 0; page < pages; page++) {
+        const { data }: { data: NotificationResponse } = await api.get<NotificationResponse>('/notifications', {
+          params: { limit, ...(unreadOnly ? { unread_only: 1 } : {}), ...(nextCursor ? { cursor: nextCursor } : {}) },
+        });
+        if (version !== requestVersion.current || notificationScope() !== scope) return;
+        for (const notification of data.data) notifications.set(notification.id, notification);
+        unreadCount = data.unread_count;
+        nextCursor = data.next_cursor ?? null;
+        if (nextCursor === null) break;
+      }
+
+      setFeed({ scope, unreadOnly, notifications: [...notifications.values()], unreadCount, isLoading: false, nextCursor });
     } catch (error) {
       if (version === requestVersion.current && notificationScope() === scope) {
-        setFeed(previous => previous.scope === scope ? { ...previous, isLoading: false }
-          : { scope, notifications: [], unreadCount: 0, isLoading: false });
+        setFeed(previous => previous.scope === scope && previous.unreadOnly === unreadOnly
+          ? { ...previous, isLoading: false }
+          : { scope, unreadOnly, notifications: [], unreadCount: previous.scope === scope ? previous.unreadCount : 0, isLoading: false, nextCursor: null });
       }
       throw error;
     }
-  }, [limit, scope]);
+  }, [feedKey, limit, scope, setFeed, unreadOnly]);
+
+  const loadMore = useCallback(async () => {
+    if (!matchesFilter || !feed.nextCursor || isLoadingMore) return;
+    const depth = pageDepth.current.key === feedKey ? pageDepth.current.count : 1;
+    const nextDepth = { key: feedKey, count: depth + 1 };
+    pageDepth.current = nextDepth;
+    setIsLoadingMore(true);
+    try {
+      await refresh();
+    } catch (error) {
+      if (pageDepth.current === nextDepth) pageDepth.current = { key: feedKey, count: depth };
+      throw error;
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [feed.nextCursor, feedKey, isLoadingMore, matchesFilter, refresh, setIsLoadingMore]);
 
   const markAsRead = useCallback(async (id: number) => {
     if (notificationScope() !== scope) return;
@@ -149,6 +191,7 @@ export function useSystemNotifications(limit = 8, pollMs = 15000): UseSystemNoti
   }, [refresh, scope]);
 
   useEffect(() => {
+    pageDepth.current = { key: feedKey, count: 1 };
     let active = true;
     let timerId: number | undefined;
     let inFlight = false;
@@ -181,11 +224,12 @@ export function useSystemNotifications(limit = 8, pollMs = 15000): UseSystemNoti
 
     return () => {
       active = false;
+      pageDepth.current = { key: '', count: 1 };
       requestVersion.current += 1;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (timerId !== undefined) window.clearTimeout(timerId);
     };
-  }, [refresh, pollMs]);
+  }, [feedKey, refresh, pollMs]);
 
   useEffect(() => {
     const changed = () => updateIdentity(value => value + 1);
@@ -202,8 +246,8 @@ export function useSystemNotifications(limit = 8, pollMs = 15000): UseSystemNoti
   });
 
   const feedItems = useMemo<ActivityFeedItem[]>(() => {
-    if (loadedScope !== scope) return [];
-    return notifications.map((notification) => ({
+    if (!matchesFilter) return [];
+    return feed.notifications.map((notification) => ({
       id: notification.id,
       type: notification.type,
       title: notification.title,
@@ -211,14 +255,17 @@ export function useSystemNotifications(limit = 8, pollMs = 15000): UseSystemNoti
       timestamp: formatTimestamp(notification.created_at),
       remarks: notification.remarks ?? undefined,
       isUnread: notification.read_at === null || notification.read_at === undefined,
-      href: notificationLink(notification.type, role, notification.metadata),
+      href: notificationLink(notification.type, role, notification.metadata, notification.semester_id ?? notification.academic_semester?.id),
     }));
-  }, [notifications, role, loadedScope, scope]);
+  }, [feed.notifications, matchesFilter, role]);
 
   return {
     feedItems,
-    unreadCount: loadedScope === scope ? unreadCount : 0,
-    isLoading: loadedScope !== scope || isLoading,
+    unreadCount: feed.scope === scope ? feed.unreadCount : 0,
+    isLoading: !matchesFilter || feed.isLoading,
+    hasMore: matchesFilter && feed.nextCursor !== null,
+    isLoadingMore,
+    loadMore,
     refresh,
     markAsRead,
     markAllAsRead,

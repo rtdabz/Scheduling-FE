@@ -311,9 +311,10 @@ export const mapApiFaculty = (f: InitialDataResponse["faculties"][number]): Facu
 export const mapApiSections = (
   sections: ApiSectionRecord[],
   semester: ApiSemesterRecord | null,
+  includeAllTerms = false,
 ): Section[] =>
   sections
-    .filter((s) => semester !== null && Number(s.semester_id) === Number(semester.id))
+    .filter((s) => semester === null ? includeAllTerms : Number(s.semester_id) === Number(semester.id))
     .map((s): Section => ({
       id: s.id.toString(),
       name: s.section_name,
@@ -335,7 +336,7 @@ export const mapApiSections = (
 
 export const mapInitialData = (
   initialData: InitialDataResponse,
-  options: { isVpaa: boolean; userDepartmentId?: number | null },
+  options: { isVpaa: boolean; userDepartmentId?: number | null; includeAllTerms?: boolean },
 ): SchedulerCacheData => {
   configureTimeGrid(initialData.time_grid);
 
@@ -375,10 +376,11 @@ export const mapInitialData = (
   const mappedFaculties = initialData.faculties.map(mapApiFaculty);
 
   const semester = initialData.active_semester;
-  const filteredSections = mapApiSections(initialData.sections, semester);
+  const filteredSections = mapApiSections(initialData.sections, semester, options.includeAllTerms);
 
   const filteredSchedules = mapApiSchedulesWithSignatories(
-    initialData.schedules.filter((item) => semester && Number(item.semester_id) === Number(semester.id)),
+    initialData.schedules.filter((item) =>
+      semester === null ? options.includeAllTerms : Number(item.semester_id) === Number(semester.id)),
     initialData.schedule_signatories,
   );
 

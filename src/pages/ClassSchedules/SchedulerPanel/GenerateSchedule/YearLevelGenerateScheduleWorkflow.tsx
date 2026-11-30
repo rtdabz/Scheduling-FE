@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -434,19 +434,15 @@ function GenerateScheduleWizard({
     yearLevelCurriculumId !== null && departmentId !== null
       ? curriculumCoursesCacheKey(departmentId, yearLevelCurriculumId, `${courseActor?.role ?? 'user'}:${courseActor?.program_id ?? 'all'}`)
       : null;
-  const [curriculumCourses, setCurriculumCourses] = useState<Course[] | null>(
-    () => (coursesCacheKey ? getCachedData<Course[]>(coursesCacheKey) ?? null : null),
-  );
+  const [loadedCourses, setLoadedCourses] = useState<{ key: string; courses: Course[] | null } | null>(null);
+  const curriculumCourses = coursesCacheKey === null ? null : loadedCourses?.key === coursesCacheKey
+    ? loadedCourses.courses : getCachedData<Course[]>(coursesCacheKey) ?? null;
 
   useEffect(() => {
-    if (coursesCacheKey === null || yearLevelCurriculumId === null || departmentId === null) {
-      setCurriculumCourses(null);
-      return;
-    }
+    if (coursesCacheKey === null || yearLevelCurriculumId === null || departmentId === null) return;
 
     let cancelled = false;
     const cached = getCachedData<Course[]>(coursesCacheKey);
-    if (cached) setCurriculumCourses(cached);
 
     loadCachedData<Course[]>(coursesCacheKey, async () => {
       const response = await api.get<ApiCourseRecord[]>("/courses", {
@@ -459,10 +455,10 @@ function GenerateScheduleWizard({
       return response.data.map(mapApiCourse);
     }, courseVisibilityRevision > 0)
       .then((list) => {
-        if (!cancelled) setCurriculumCourses(list);
+        if (!cancelled) setLoadedCourses({ key: coursesCacheKey, courses: list });
       })
       .catch(() => {
-        if (!cancelled && !cached) setCurriculumCourses(null);
+        if (!cancelled && !cached) setLoadedCourses({ key: coursesCacheKey, courses: null });
       });
 
     return () => {
@@ -579,10 +575,12 @@ function GenerateScheduleWizard({
   );
 
   const yearStatesRef = useRef(yearStates);
-  yearStatesRef.current = yearStates;
   const runYearLevel = run.status !== "idle" ? (run.meta?.yearLevel ?? null) : null;
   const runYearLevelRef = useRef(runYearLevel);
-  runYearLevelRef.current = runYearLevel;
+  useLayoutEffect(() => {
+    yearStatesRef.current = yearStates;
+    runYearLevelRef.current = runYearLevel;
+  }, [runYearLevel, yearStates]);
   const [restoredDraftKey, setRestoredDraftKey] = useState<string | null>(null);
 
   // Progress is auto-saved to the server (per user, department and semester) and restored on reopen.
@@ -691,27 +689,19 @@ function GenerateScheduleWizard({
   // can no longer be generated: switch to Selected sections, drop locked ones
   // from the selection, and when a single section is left, target it directly.
   // Waits for the saved draft to be restored, which would otherwise undo it.
-  useEffect(() => {
-    if (restoredDraftKey !== storageKey || generating) return;
-    const hasLocked = scopedSections.some((section) =>
-      lockedSectionIds.has(String(section.id)),
-    );
-    if (!hasLocked) return;
+  if (restoredDraftKey === storageKey && !generating
+    && scopedSections.some((section) => lockedSectionIds.has(String(section.id)))) {
     const selectable = scopedSections
       .map((section) => String(section.id))
       .filter((id) => !lockedSectionIds.has(id));
-    if (selectable.length === 0) return;
     const kept = (targetSectionIds ?? []).filter((id) => selectable.includes(id));
     const next = kept.length === 0 && selectable.length === 1 ? selectable : kept;
-    if (
-      targetSectionIds !== null &&
-      next.length === targetSectionIds.length &&
-      next.every((id, index) => id === targetSectionIds[index])
-    ) {
-      return;
+    if (selectable.length > 0 && (targetSectionIds === null
+      || next.length !== targetSectionIds.length
+      || next.some((id, index) => id !== targetSectionIds[index]))) {
+      setTargetSectionIds(next);
     }
-    setTargetSectionIds(next);
-  }, [generating, lockedSectionIds, restoredDraftKey, scopedSections, storageKey, targetSectionIds]);
+  }
 
   // Then compare with the server copy. When it is newer (e.g. saved on another device) and the
   // user has not started working here, it becomes this browser's copy and the wizard reopens on
@@ -759,14 +749,17 @@ function GenerateScheduleWizard({
     else settle();
   }, [restoredDraftKey, run, serverDraftParams, serverSyncedKey, storageKey]);
 
-  useEffect(() => {
+  const [yearSource, setYearSource] = useState<{ runYearLevel: number | null; availableYears: number[] } | null>(null);
+  if (yearSource?.availableYears !== availableYears || yearSource.runYearLevel !== runYearLevel) {
+    setYearSource({ availableYears, runYearLevel });
     if (runYearLevel !== null && availableYears.includes(runYearLevel)) {
       setYearLevel((current) => (current === runYearLevel ? current : runYearLevel));
     }
-  }, [availableYears, runYearLevel]);
+  }
 
   useEffect(() => {
     if (scopedSections.length === 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore and reconcile the section draft in the same effect batch.
     setActiveSectionId((current) =>
       scopedSections.some((section) => section.id === current)
         ? current
@@ -830,6 +823,7 @@ function GenerateScheduleWizard({
     if (!settings) return;
 
     const splitSettings = balancedSplitSettingsOf(settings);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reconcile persisted choices after the server's scheduling policy arrives.
     setConfigs((current) => Object.fromEntries(Object.entries(current).map(([sectionId, config]) => [
       sectionId,
       {
@@ -853,6 +847,7 @@ function GenerateScheduleWizard({
     if (!settings) return;
 
     const fieldCodes = new Set(settings.field_course_codes ?? []);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Drop invalid saved pins together with their Integrated combinations.
     setConfigs((current) =>
       Object.fromEntries(
         Object.entries(current).map(([sectionId, config]) => {
@@ -888,13 +883,14 @@ function GenerateScheduleWizard({
     : null;
 
   const settingsToastRef = useRef(toast);
-  settingsToastRef.current = toast;
+  useLayoutEffect(() => { settingsToastRef.current = toast; }, [toast]);
 
   useEffect(() => {
     if (settingsCacheKey === null || !settingsSectionId) return;
 
     let cancelled = false;
     const cached = getCachedData<SettingsResponse>(settingsCacheKey);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Publish the scoped cache before requesting fresh policy.
     if (cached) setSettings(withoutCourseRules(cached));
     setLoadingSettings(!hasCachedData(settingsCacheKey));
 
@@ -927,7 +923,6 @@ function GenerateScheduleWizard({
   useEffect(() => {
     let cancelled = false;
     const cached = getCachedData<ApiRoomRecord[]>(roomsCacheKey);
-    if (cached) setRooms(cached);
 
     loadCachedData<ApiRoomRecord[]>(roomsCacheKey, async () => {
       const response = await api.get<ApiRoomRecord[]>("/rooms");
@@ -981,18 +976,16 @@ function GenerateScheduleWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSectionId, configs, restoredDraftKey, setupDraft, step, storageKey, targetSectionIds, yearLevel, run.runId, serverDraft.save, serverSyncedKey]);
 
-  useEffect(() => {
-    if (!yearLevelGenerationAllowed && step !== 1) {
-      setStep(1);
-    }
-  }, [step, yearLevelGenerationAllowed]);
+  if (!yearLevelGenerationAllowed && step !== 1) setStep(1);
 
-  useEffect(() => {
-    if (run.status === "idle") return;
-    const target: Step = run.isActive ? 3 : lastStep;
-    setStepDirection("forward");
-    setStep((current) => (current === target ? current : target));
-  }, [run.isActive, run.status]);
+  const [stepSource, setStepSource] = useState<{ status: typeof run.status; isActive: boolean } | null>(null);
+  if (stepSource?.status !== run.status || stepSource.isActive !== run.isActive) {
+    setStepSource({ status: run.status, isActive: run.isActive });
+    if (run.status !== "idle") {
+      setStepDirection("forward");
+      setStep(run.isActive ? 3 : lastStep);
+    }
+  }
 
   useEffect(() => {
     if (step === lastStep && run.status === "completed") run.markReviewed();
@@ -1513,21 +1506,21 @@ function GenerateScheduleWizard({
           .map((section) => String(section.id))
           .filter((id) => coveredSectionIds.has(id)),
       );
-      const generatedCourseKeys = new Set([
-        ...preview.map((r) => `${r.section_id}:${r.course_id ?? r.subject_id}`),
-        ...remainingUnplaced.map((course) => `${course.section_id}:${course.course_id}`),
-      ]);
       const deleteIds = existingSchedules
         .filter(
           (schedule) =>
             sectionIds.has(String(schedule.sectionId)) &&
-            generatedCourseKeys.has(`${schedule.sectionId}:${schedule.courseId || schedule.subjectId}`) &&
+            replacedCourseKeys.has(`${schedule.sectionId}:${schedule.courseId || schedule.subjectId}`) &&
             (!activeSemester ||
               Number(schedule.semesterId) === Number(activeSemester.id)) &&
             replaceableStatuses.has(schedule.status),
         )
         .map((schedule) => Number(schedule.id))
         .filter((id) => id > 0);
+      const replaceCourses = Array.from(replacedCourseKeys, (key) => {
+        const [sectionId, courseId] = key.split(":").map(Number);
+        return { section_id: sectionId, course_id: courseId };
+      }).filter((pair) => sectionIds.has(String(pair.section_id)) && pair.course_id > 0);
       const operations = preview.map((r) => ({
         semester_id: Number(r.semester_id),
         section_id: Number(r.section_id),
@@ -1555,6 +1548,8 @@ function GenerateScheduleWizard({
             .map(Number)
             .filter((id) => id > 0),
           replace_semester_id: activeSemester ? Number(activeSemester.id) : undefined,
+          replace_courses: replaceCourses,
+          expected_active_semester_id: activeSemester ? Number(activeSemester.id) : undefined,
           ...componentRequiredDaysContext(run.result?.component_required_days),
         },
       );
@@ -1604,6 +1599,7 @@ function GenerateScheduleWizard({
         .flat()
         .slice(0, 3)
         .join(" | ");
+      if (apiError.response?.status === 409) void onSectionsChanged?.();
 
       toast.error(
         violations.length > 0 ? "Schedule Conflict" : "Save Failed",
@@ -1932,7 +1928,9 @@ function GenerateScheduleWizard({
                     <DraftIssuesPanel
                       issues={draftIssues}
                       reviewing={reviewing}
-                      message={run.result?.message ?? null}
+                      message={run.result?.generation_metrics?.search_limit_reached
+                        ? "The search reached its limit. Review the unplaced courses below or adjust the generation settings and try again."
+                        : run.result?.message ?? null}
                       error={currentReview?.error ?? null}
                       onApply={(options) => void applyDraftFixes(options)}
                       onRetry={() => {

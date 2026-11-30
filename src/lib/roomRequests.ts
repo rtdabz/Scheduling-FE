@@ -126,6 +126,7 @@ export interface RoomOccupancySchedule {
 export interface RoomRequestInput {
   room_id: number;
   semester_id?: number;
+  expected_active_semester_id?: number;
   /** The program the room is for. A Program Head always sends for their own program. */
   program_id?: number | null;
   purpose: string;
@@ -151,8 +152,10 @@ export const fetchActiveSemester = async (): Promise<RoomRequestSemester | null>
   }
 };
 
-export const fetchRoomRequests = async (params?: { status?: RoomRequestStatus; semester_id?: number }) =>
-  (await api.get<RoomRequest[]>('/room-requests', { params })).data;
+export const fetchRoomRequests = async (
+  params?: { status?: RoomRequestStatus; semester_id?: number; expected_active_semester_id?: number },
+  signal?: AbortSignal,
+) => (await api.get<RoomRequest[]>('/room-requests', signal ? { params, signal } : { params })).data;
 
 /** Omitting the semester lets the server default to the active one. */
 export const fetchRoomOccupancy = async (roomId: number, semesterId?: number | null) =>

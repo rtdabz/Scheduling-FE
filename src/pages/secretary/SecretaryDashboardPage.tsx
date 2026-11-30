@@ -354,7 +354,7 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
     if (!departmentId || !canSubmit || submitting) return;
     setSubmitting(true);
     try {
-      await api.post(`/departments/${departmentId}/submit-schedules`);
+      await api.post(`/departments/${departmentId}/submit-schedules`, { expected_active_semester_id: semester?.id });
       toast.success('Submitted', 'Department schedules were sent to the Dean for approval.');
       refetchStatus();
       setReloadKey(k => k + 1);

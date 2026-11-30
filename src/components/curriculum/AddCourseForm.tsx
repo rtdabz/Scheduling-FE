@@ -40,10 +40,12 @@ export default function AddCourseForm({
   const [semester, setSemester] = useState<number>(initialSemester);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  const [initialTerm, setInitialTerm] = useState({ yearLevel: initialYearLevel, semester: initialSemester });
+  if (initialTerm.yearLevel !== initialYearLevel || initialTerm.semester !== initialSemester) {
+    setInitialTerm({ yearLevel: initialYearLevel, semester: initialSemester });
     setYearLevel(initialYearLevel);
     setSemester(initialSemester);
-  }, [initialYearLevel, initialSemester]);
+  }
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {

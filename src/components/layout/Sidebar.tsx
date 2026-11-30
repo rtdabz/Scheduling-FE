@@ -148,8 +148,10 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
 
   const approvalsRevision = useLiveRevision(['approvals']);
   const roomsRevision = useLiveRevision(['rooms']);
+  const roomPeriodRevision = useLiveRevision(['settings'], true);
+  const roomBadgeScope = `${badgeScope}:${roomPeriodRevision}`;
   const [roomBadge, setRoomBadge] = useState({ scope: '', count: 0 });
-  const pendingRoomCount = roomBadge.scope === badgeScope ? roomBadge.count : 0;
+  const pendingRoomCount = roomBadge.scope === roomBadgeScope ? roomBadge.count : 0;
 
   useEffect(() => {
     // Room-request badges belong to the department office (Secretary or Director).
@@ -177,13 +179,13 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
           const incoming = reqs.filter(
             (r) => (r.owner_department?.id ?? r.room?.department_id) === deptId,
           );
-          setRoomBadge({ scope: badgeScope, count: incoming.length });
+          setRoomBadge({ scope: roomBadgeScope, count: incoming.length });
         } else {
-          setRoomBadge({ scope: badgeScope, count: 0 });
+          setRoomBadge({ scope: roomBadgeScope, count: 0 });
         }
       } catch {
         if (!controller.signal.aborted) {
-          setRoomBadge({ scope: badgeScope, count: 0 });
+          setRoomBadge({ scope: roomBadgeScope, count: 0 });
         }
       }
     };
@@ -194,12 +196,12 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [role, user?.department_id, roomsRevision, badgeScope]);
+  }, [role, user?.department_id, roomsRevision, roomBadgeScope]);
 
   // Classes needing a room reassignment, shown on Facilities for roles that reassign from there.
   const recoveryRevision = useLiveRevision(['rooms', 'schedules', 'approvals']);
   const [reassignBadge, setReassignBadge] = useState({ scope: '', count: 0 });
-  const pendingReassignCount = reassignBadge.scope === badgeScope ? reassignBadge.count : 0;
+  const pendingReassignCount = reassignBadge.scope === roomBadgeScope ? reassignBadge.count : 0;
 
   useEffect(() => {
     if (!reassignsRoomSchedulesFromFacilities(role)) return;
@@ -208,9 +210,9 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
     const load = async () => {
       try {
         const { data } = await getRecovery(undefined, controller.signal, false);
-        if (!controller.signal.aborted) setReassignBadge({ scope: badgeScope, count: data.pending_count ?? 0 });
+        if (!controller.signal.aborted) setReassignBadge({ scope: roomBadgeScope, count: data.pending_count ?? 0 });
       } catch {
-        if (!controller.signal.aborted) setReassignBadge({ scope: badgeScope, count: 0 });
+        if (!controller.signal.aborted) setReassignBadge({ scope: roomBadgeScope, count: 0 });
       }
     };
     const timeoutId = window.setTimeout(load, 0);
@@ -221,7 +223,7 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
       window.clearInterval(poll);
       controller.abort();
     };
-  }, [role, recoveryRevision, badgeScope]);
+  }, [role, recoveryRevision, roomBadgeScope]);
 
   useEffect(() => {
     if (role !== 'dean' && role !== 'vpaa') {

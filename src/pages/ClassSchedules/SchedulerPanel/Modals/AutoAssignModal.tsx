@@ -12,7 +12,7 @@ import { facultyEligibilityForSubject, subjectForSchedule } from "../facultyElig
 import { instructorMeetingGroupKey } from "../instructorAssignmentScope";
 import { AVAILABILITY_WARNING_TITLE, isAvailabilityWarning } from "../../../../lib/availabilityWindows";
 import { LOAD_TIER_LABELS, basicLoadOf, loadTierForUnits, type LoadAllowances, type LoadTier } from "../../../../lib/facultyLoad";
-import { employmentLabel } from "../EmploymentBadge";
+import { employmentLabel } from "../employmentLabel";
 import LoadingSpinner from "../../../../components/ui/LoadingSpinner";
 import { useWorkflowDialog } from "../GenerateSchedule/useWorkflowDialog";
 import { useInstructorAssignmentDraft, type DraftScope, type InstructorAssignmentDraftPayload } from "../hooks/useInstructorAssignmentDraft";

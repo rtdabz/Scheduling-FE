@@ -493,7 +493,8 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
   const [activeSemester, setActiveSemester] = useState<ApiSemester | null>(cachedAssignmentData?.active_semester ?? null);
   const [currentDepartmentId, setCurrentDepartmentId] = useState<number | null>(user.department_id ?? null);
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
-  const autoOpenedRef = useRef(false);
+  const [autoOpened, setAutoOpened] = useState(false);
+  const [linkedDepartmentId] = useState(() => Number(new URLSearchParams(window.location.search).get("department")));
   const [selectedSection, setSelectedSection] = useState("all");
   const [facultyConflictCount, setFacultyConflictCount] = useState(0);
   const [facultyResolvedCount, setFacultyResolvedCount] = useState(0);
@@ -735,17 +736,11 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     [offeringDepartments],
   );
 
-  useEffect(() => {
-    if (autoOpenedRef.current || selectedDepartmentId !== null || isLoading) return;
-    const requested = Number(new URLSearchParams(window.location.search).get("department"));
-    const deepLinked = offeringDepartments.find(
-      (item) => Number(item.department.id) === requested,
-    );
-    if (deepLinked) {
-      autoOpenedRef.current = true;
-      setSelectedDepartmentId(Number(deepLinked.department.id));
-    }
-  }, [assignmentLocked, isLoading, offeringDepartments, selectedDepartmentId]);
+  if (!autoOpened && selectedDepartmentId === null && !isLoading
+    && offeringDepartments.some((item) => Number(item.department.id) === linkedDepartmentId)) {
+    setAutoOpened(true);
+    setSelectedDepartmentId(linkedDepartmentId);
+  }
   const selectedDepartment = selectedDepartmentId
     ? departmentMap.get(selectedDepartmentId) ?? null
     : null;

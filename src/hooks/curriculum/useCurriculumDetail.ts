@@ -113,9 +113,9 @@ export function useCurriculumDetail(id: string | undefined) {
   }, []);
 
   useEffect(() => {
-    if (id) {
-      fetchCurriculum();
-    }
+    if (!id) return;
+    const task = window.setTimeout(() => { void fetchCurriculum(); }, 0);
+    return () => window.clearTimeout(task);
   }, [id, fetchCurriculum]);
 
   useLiveRefresh(['curriculum', 'courses'], () => {
@@ -123,10 +123,12 @@ export function useCurriculumDetail(id: string | undefined) {
   });
 
   useEffect(() => {
-    if (curriculum) {
-      fetchCourses(curriculum.department_id);
-      fetchPrograms(curriculum.department_id);
-    }
+    if (!curriculum) return;
+    const task = window.setTimeout(() => {
+      void fetchCourses(curriculum.department_id);
+      void fetchPrograms(curriculum.department_id);
+    }, 0);
+    return () => window.clearTimeout(task);
   }, [curriculum, fetchCourses, fetchPrograms]);
 
   useEffect(() => {

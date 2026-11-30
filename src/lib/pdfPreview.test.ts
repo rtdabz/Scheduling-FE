@@ -36,7 +36,7 @@ describe('native PDF previews', () => {
     expect(preview.document.body.textContent).toContain('Preparing PDF');
     expect(preview.opener).toBeNull();
     const blob = new Blob(['%PDF-1.3']);
-    await handle.show(blob, 'report.pdf');
+    await expect(handle.show(blob, 'report.pdf')).resolves.toBe('preview');
     expect(api.post).toHaveBeenCalledWith('/pdf-previews', blob, {
       params: { filename: 'report.pdf' }, headers: { 'Content-Type': 'application/pdf' },
     });
@@ -55,7 +55,7 @@ describe('native PDF previews', () => {
     vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:pdf'), revokeObjectURL: vi.fn() });
     let name = '';
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { name = this.download; });
-    await openPdfPreview().show(new Blob(['pdf']), 'teaching-load-CIT.pdf');
+    await expect(openPdfPreview().show(new Blob(['pdf']), 'teaching-load-CIT.pdf')).resolves.toBe('download');
     expect(name).toBe('teaching-load-CIT.pdf');
     expect(api.post).not.toHaveBeenCalled();
     vi.runAllTimers();
@@ -65,7 +65,7 @@ describe('native PDF previews', () => {
     const preview = mockPreview();
     const handle = openPdfPreview();
     preview.closed = true;
-    await handle.show(new Blob(['pdf']), 'report.pdf');
+    await expect(handle.show(new Blob(['pdf']), 'report.pdf')).resolves.toBeNull();
     expect(api.post).not.toHaveBeenCalled();
   });
 

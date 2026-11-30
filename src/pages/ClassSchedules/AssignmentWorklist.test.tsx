@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import AssignmentWorklist, { meetingPatterns } from "./AssignmentWorklist";
+import AssignmentWorklist from "./AssignmentWorklist";
+import { meetingPatterns } from "./meetingPatterns";
 import type { WorklistClass } from "./AssignmentWorklist";
 
 // vitest runs without `globals`, so Testing Library never registers its own

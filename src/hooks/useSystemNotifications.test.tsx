@@ -34,6 +34,50 @@ afterEach(() => {
 });
 
 describe('useSystemNotifications', () => {
+  it('loads older unread notifications and refreshes consecutive pages after a new arrival', async () => {
+    const firstPage = (id: number, unread: number, next: string) => ({
+      data: { ...response(id, unread).data, next_cursor: next },
+    });
+    const { result, rerender } = renderHook(({ unreadOnly }) => useSystemNotifications(8, 15000, unreadOnly),
+      { initialProps: { unreadOnly: false } });
+    const recent = response(10, 2);
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { ...recent.data, data: [{ ...recent.data.data[0], read_at: '2026-11-13T09:00:00Z' }] } });
+    await start();
+    expect(result.current.feedItems[0].isUnread).toBe(false);
+
+    vi.mocked(api.get).mockResolvedValueOnce(firstPage(8, 2, 'after-eight'));
+    rerender({ unreadOnly: true });
+    expect(result.current.unreadCount).toBe(2);
+    await start();
+    expect(api.get).toHaveBeenLastCalledWith('/notifications', { params: { limit: 8, unread_only: 1 } });
+    expect(result.current.feedItems.map(item => item.id)).toEqual([8]);
+    expect(result.current.hasMore).toBe(true);
+
+    vi.mocked(api.get).mockResolvedValueOnce(firstPage(8, 2, 'after-eight')).mockResolvedValueOnce(response(7, 2));
+    await act(async () => { await result.current.loadMore(); });
+    expect(api.get).toHaveBeenLastCalledWith('/notifications', { params: { limit: 8, unread_only: 1, cursor: 'after-eight' } });
+    expect(result.current.feedItems.map(item => item.id)).toEqual([8, 7]);
+    expect(result.current.hasMore).toBe(false);
+
+    vi.mocked(api.get).mockResolvedValueOnce(firstPage(11, 3, 'after-eleven')).mockResolvedValueOnce(firstPage(8, 3, 'after-eight'));
+    await act(async () => { changed('notifications'); });
+    expect(api.get).toHaveBeenLastCalledWith('/notifications', { params: { limit: 8, unread_only: 1, cursor: 'after-eleven' } });
+    expect(result.current.feedItems.map(item => item.id)).toEqual([11, 8]);
+    expect(result.current.unreadCount).toBe(3);
+    expect(result.current.hasMore).toBe(true);
+  });
+
+  it('uses the notification record’s academic period for a Program Head room request', async () => {
+    user(1, 'program_head');
+    const notice = response(10, 1, 'room_request_rejected');
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { ...notice.data, data: [{
+      ...notice.data.data[0], semester_id: 4, metadata: { room_request_id: 7, room_id: 22 },
+    }] } });
+    const { result } = renderHook(() => useSystemNotifications());
+    await start();
+    expect(result.current.feedItems[0].href).toBe('/program_head/room-requests?room=22&request=7&semester=4');
+  });
+
   it('uses the authorized backend list and count together without deriving the badge from the page size', async () => {
     const { result } = renderHook(() => useSystemNotifications(1));
     await start();

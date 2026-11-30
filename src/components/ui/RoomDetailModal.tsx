@@ -87,6 +87,7 @@ export default function RoomDetailModal({ isOpen, onClose, roomId, initialViewMo
 
   useEffect(() => {
     if (!isOpen || !roomId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Closing a snapshot clears its cached room and timetable together.
       setRoom(null);
       setSchedules([]);
       setIsLoading(true);

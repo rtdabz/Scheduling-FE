@@ -14,6 +14,7 @@ import TableActionButton from '../../components/ui/TableActionButton';
 import DataTable from '../../components/ui/DataTable';
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import RoomTransferRequests from '../../components/rooms/RoomTransferRequests';
+import RoomReassignmentHistory from '../../components/rooms/RoomReassignmentHistory';
 import LoadErrorBanner from '../../components/ui/LoadErrorBanner';
 import TruncatedDataNotice from '../../components/ui/TruncatedDataNotice';
 import ScheduleApprovalPreviewModal from '../../components/scheduling/ScheduleApprovalPreviewModal';
@@ -335,8 +336,9 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isTruncated, setIsTruncated] = useState(cached?.isTruncated ?? false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [transfers, setTransfers] = useState<RoomTransferRequest[]>([]);
-  const [transfersLoading, setTransfersLoading] = useState(true);
+  const [transferResult, setTransferResult] = useState<{ key: string; transfers: RoomTransferRequest[] } | null>(null);
+  const [linkedTransfer, setLinkedTransfer] = useState<{ key: string; transfer: RoomTransferRequest } | null>(null);
+  const [transferHistoryOpen, setTransferHistoryOpen] = useState(false);
   const [transfersError, setTransfersError] = useState('');
 
   const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab>('pending');
@@ -369,15 +371,41 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const requestKey = `${cacheKey}|${liveRevision}|${reloadKey}`;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const queueFresh = loadedKey === requestKey;
+  const transfersLoading = transferResult?.key !== requestKey;
+  const transfers = useMemo(() => transferResult?.key === requestKey ? transferResult.transfers : [], [transferResult, requestKey]);
+  const linkedTransferId = params.get('room_transfer');
+  const linkedTransferKey = `${requestKey}|${linkedTransferId}`;
+  const liveLinkedTransfer = transfers.find(transfer => transfer.id === linkedTransferId);
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.get<{ transfers: RoomTransferRequest[] }>('/room-recovery/transfers', { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) { setTransfers(data.transfers ?? []); setTransfersError(''); } })
-      .catch(error => { if (!controller.signal.aborted) setTransfersError(recoveryError(error)); })
-      .finally(() => { if (!controller.signal.aborted) setTransfersLoading(false); });
+    void api.get<{ transfers: RoomTransferRequest[]; active_semester_id?: number }>('/room-recovery/transfers', { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const records = (data.transfers ?? []).filter(transfer => data.active_semester_id === undefined || transfer.semester_id === data.active_semester_id);
+        setTransferResult({ key: requestKey, transfers: records });
+        setTransfersError('');
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setTransferResult({ key: requestKey, transfers: [] });
+        setTransfersError(recoveryError(error));
+      });
     return () => controller.abort();
-  }, [liveRevision, reloadKey, stage, scopeDepartmentId]);
+  }, [requestKey]);
+
+  useEffect(() => {
+    if (!linkedTransferId || liveLinkedTransfer || transfersLoading) return;
+    const controller = new AbortController();
+    void api.get<{ transfers: RoomTransferRequest[] }>('/room-recovery/transfers', {
+      params: { plan_id: linkedTransferId }, signal: controller.signal,
+    }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      const transfer = data.transfers?.find(item => item.id === linkedTransferId);
+      if (transfer) setLinkedTransfer({ key: linkedTransferKey, transfer });
+    }).catch(error => { if (!controller.signal.aborted) setTransfersError(recoveryError(error)); });
+    return () => controller.abort();
+  }, [linkedTransferId, linkedTransferKey, liveLinkedTransfer, transfersLoading]);
 
   useEffect(() => {
     let active = true;
@@ -950,8 +978,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   });
 
   const selectClass = 'px-3.5 py-2.5 border border-gray-300 rounded-xl outline-none text-xs bg-white text-gray-800 font-sans font-bold focus:ring-1 focus:ring-[#5A1220] focus:border-[#5A1220] cursor-pointer hover:border-gray-400 transition-colors';
-  const viewTransferId = viewEntry ? viewEntry.transfer?.id : params.get('room_transfer');
-  const viewTransfer = transfers.find(transfer => transfer.id === viewTransferId);
+  const historicalTransfer = linkedTransfer?.key === linkedTransferKey ? linkedTransfer.transfer : null;
+  const viewTransfer = viewEntry ? viewEntry.transfer : liveLinkedTransfer ?? historicalTransfer;
 
   return (
     <div className="relative">
@@ -975,6 +1003,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
             </button>
           );
         })}
+        <button type="button" className={`${selectClass} ml-auto`} onClick={() => setTransferHistoryOpen(true)}>Room reassignment history</button>
       </div>
 
       <FilterBar id="schedule-approval-filters" breakpoint="sm" className="mb-6">
@@ -1044,7 +1073,9 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         />
       </div>
 
-      {viewTransfer && <RoomTransferRequests transfers={[viewTransfer]} stage={stage} onClose={closeTransfer} onReviewed={transferReviewed} />}
+      {viewTransfer && <RoomTransferRequests key={viewTransfer.id} transfers={[viewTransfer]} stage={stage}
+        readOnly={!viewEntry && !liveLinkedTransfer} onClose={closeTransfer} onReviewed={transferReviewed} />}
+      {transferHistoryOpen && <RoomReassignmentHistory onClose={() => setTransferHistoryOpen(false)} />}
       {viewEntry && !viewEntry.transfer && (
         <>
           <ScheduleApprovalPreviewModal

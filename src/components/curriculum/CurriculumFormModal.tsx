@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Modal from '../ui/Modal';
 import { ModalButton, ModalField } from '../ui/ModalForm';
 import { modalBody, modalControl } from '../ui/modalStyles';
@@ -39,7 +39,10 @@ export default function CurriculumFormModal({
   const departmentPrograms = programs.filter((program) => program.department_id === departmentId && officeCanManageProgram(program.id));
   const canChooseProgram = getStoredUserRole() !== 'program_head';
 
-  useEffect(() => {
+  const source = { isOpen, isEditMode, curriculum };
+  const [formSource, setFormSource] = useState<typeof source | null>(null);
+  if (formSource?.isOpen !== isOpen || formSource.isEditMode !== isEditMode || formSource.curriculum !== curriculum) {
+    setFormSource(source);
     if (isOpen) {
       if (isEditMode && curriculum) {
         setName(curriculum.name);
@@ -59,7 +62,7 @@ export default function CurriculumFormModal({
       setCodeError('');
       setEffectiveYearError('');
     }
-  }, [isOpen, isEditMode, curriculum]);
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

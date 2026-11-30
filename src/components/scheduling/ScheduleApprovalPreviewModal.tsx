@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import LoadingSpinner from '../ui/LoadingSpinner';
 import Modal from '../ui/Modal';
@@ -41,7 +41,7 @@ export default function ScheduleApprovalPreviewModal({
   // being generated, which could leave the preview stuck on "Preparing" while updates keep arriving.
   const inputKey = useMemo(() => (open && printInput ? JSON.stringify(printInput) : null), [open, printInput]);
   const latestInput = useRef(printInput);
-  latestInput.current = printInput;
+  useLayoutEffect(() => { latestInput.current = printInput; }, [printInput]);
 
   useEffect(() => {
     const input = latestInput.current;

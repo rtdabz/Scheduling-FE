@@ -8,7 +8,9 @@ export interface SystemFontsRegistration {
   hasDisplay: boolean;
 }
 
-export function registerSystemPdfFonts(doc: any): SystemFontsRegistration {
+type PdfFontRegistry = Partial<Pick<import('jspdf').jsPDF, 'addFileToVFS' | 'addFont'>>;
+
+export function registerSystemPdfFonts(doc: PdfFontRegistry): SystemFontsRegistration {
   let hasSans = false;
   let hasDisplay = false;
   try {

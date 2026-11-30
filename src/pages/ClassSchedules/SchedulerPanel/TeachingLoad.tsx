@@ -21,7 +21,7 @@ import { loadSheetSignatories } from "./teachingLoadSignatories";
 import { formPageSize } from "./teachingLoadForm";
 import { facultyNameParts } from "./teachingLoadName";
 import { buildExportFilename } from "../../../lib/exportFile";
-import { openPdfPreview } from "../../../lib/pdfPreview";
+import { openPdfPreview, type PdfDelivery } from "../../../lib/pdfPreview";
 import { loadCorsImage } from "../../../lib/loadCorsImage";
 
 interface TeachingLoadProps {
@@ -35,6 +35,7 @@ interface TeachingLoadProps {
   departments: Department[];
   selectedSectionId: string;
   selectedFacultyId?: string;
+  onPdfReady?: (delivery: PdfDelivery) => void;
 }
 
 const DESIGNATION_LABELS: Record<FacultyAdministrativePost, string> = {
@@ -72,6 +73,7 @@ export default function TeachingLoad({
   departments,
   selectedSectionId,
   selectedFacultyId,
+  onPdfReady,
 }: TeachingLoadProps) {
   const { toast } = useToast();
   const isPrintingRef = useRef(false);
@@ -88,8 +90,12 @@ export default function TeachingLoad({
         fetchInstitutionSettings(),
       ]);
       const result = generatePdf(JsPDF, logoImg, muniImg, settings);
-      if (result) await preview.show(result.blob, result.filename);
-      else preview.close();
+      if (result) {
+        const delivery = await preview.show(result.blob, result.filename);
+        if (delivery) onPdfReady?.(delivery);
+      } else {
+        preview.close();
+      }
     } catch {
       preview.close();
       toast.error("Print Failed", "Could not generate teaching load PDF.");

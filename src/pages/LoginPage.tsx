@@ -33,7 +33,11 @@ interface ApiErrorResponse {
 export default function LoginPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const [username, setUsername] = useState('');
+  const [entryParams] = useState(() => new URLSearchParams(window.location.search));
+  const token = entryParams.get('reset_token');
+  const email = entryParams.get('email');
+  const hasResetLink = Boolean(token && email);
+  const [username, setUsername] = useState(hasResetLink ? email ?? '' : '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showResetPassword, setShowResetPassword] = useState(false);
@@ -48,11 +52,11 @@ export default function LoginPage() {
   const [forgotEmail, setForgotEmail] = useState('');
   const [showForgot, setShowForgot] = useState(false);
   const [isSendingResetLink, setIsSendingResetLink] = useState(false);
-  const [resetToken, setResetToken] = useState('');
+  const resetToken = hasResetLink ? token ?? '' : '';
   const [resetPassword, setResetPassword] = useState('');
   const [resetConfirmation, setResetConfirmation] = useState('');
-  const [isResetMode, setIsResetMode] = useState(false);
-  const [isInviteMode, setIsInviteMode] = useState(false);
+  const [isResetMode, setIsResetMode] = useState(hasResetLink);
+  const [isInviteMode, setIsInviteMode] = useState(hasResetLink && entryParams.get('invite') === '1');
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [resetMismatch, setResetMismatch] = useState(false);
 
@@ -89,14 +93,7 @@ export default function LoginPage() {
     const googleState = params.get('google_state');
     const googleError = params.get('google_error');
     const token = params.get('reset_token');
-    const email = params.get('email');
     if (googleError) toast.error('Google Login Failed', googleError);
-    if (token && email) {
-      setResetToken(token);
-      setUsername(email);
-      setIsResetMode(true);
-      setIsInviteMode(params.get('invite') === '1');
-    }
     const expectedGoogleState = sessionStorage.getItem('google_oauth_state');
     if (googleCode && googleState && expectedGoogleState && googleState === expectedGoogleState) {
       // Returning from Google: attach a fix only if location was already granted (no prompt here).
