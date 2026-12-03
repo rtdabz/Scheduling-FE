@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -51,7 +52,7 @@ import { officePath } from '../../lib/roles';
 
 interface Schedule { id:number; semester_id:number; section_id:number; faculty_id?:number|null; room_id?:number|null; mode?:string|null; day:string; start_time:string; end_time:string; status:string; meeting_type?:string|null; course_id?:number|null; subject_id?:number|null; course?:{id?:number;course_code:string;course_name?:string;course_category?:string|null;units?:number}|null; subject?:{id?:number;subject_code:string;subject_name?:string;subject_category?:string|null;units?:number}|null; faculty?:{id?:number;first_name:string;last_name:string}|null; room?:{id?:number;room_code:string;room_type?:string;building?:string|null}|null; section?:{id?:number;section_name:string}|null; department_id?:number|null }
 interface Room { id:number; room_code:string; room_type:string; building?:string|null; status?:string|null; department_id?:number|null }
-interface Section { id:number; section_name:string; department_id?:number|null }
+interface Section { id:number; section_name:string; department_id?:number|null; program_id?:number|null }
 interface Faculty { id:number; first_name:string; last_name:string; max_units:number; assigned_units?:number; deload_units?:number; profile_picture?:string|null; department_id:number }
 interface Subject { id:number; subject_code:string; subject_name:string; department_id?:number|null }
 interface Semester { id:number; status:string }
@@ -130,6 +131,7 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
   const canUpdateSchedules = hasStoredCapability('schedule.update');
   const canAssignInstructors = hasStoredCapability('schedule.assign_instructor');
   const isProgramHead = role === 'program_head';
+  const programId = user?.program_id;
   const paths = isProgramHead
     ? {
         sections: '/program_head/sections',
@@ -149,7 +151,10 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
         crossDepartment: officePath(role, '/secretary/cross-department-assignments'),
       };
   const roomAssignmentPath = canUpdateSchedules ? paths.schedules : paths.rooms;
-  const cacheKey = `dashboard:${user?.role ?? 'secretary'}:${user?.id ?? departmentId ?? 'current'}`;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const cacheKey = isProgramHead
+    ? `dashboard:program_head:${user?.id ?? 'current'}:${departmentId ?? 'none'}:${programId ?? 'none'}`
+    : `dashboard:${user?.role ?? 'secretary'}:${user?.id ?? departmentId ?? 'current'}` + semesterCacheSuffix;
   const cached = getCachedData<Overview>(cacheKey);
 
   const [loading, setLoading] = useState(!hasCachedData(cacheKey));
@@ -181,7 +186,12 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
       setLoadError(null);
       try {
         const overview = await loadCachedData<Overview>(cacheKey, async () => {
-          const { data = {} } = await api.get<InitialData>('/initial-data');
+          const { data = {} } = isProgramHead
+            ? await api.get<InitialData>('/initial-data', { params: {
+              include: 'schedules,departments,rooms,sections,faculties,courses',
+              schedule_scope: 'program',
+            } })
+            : await api.get<InitialData>('/initial-data');
           return {
             schedules: Array.isArray(data.schedules) ? data.schedules : [],
             departments: Array.isArray(data.departments) ? data.departments : [],
@@ -212,7 +222,7 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
 
     load();
     return () => { active = false; };
-  }, [cacheKey, reloadKey, liveRevision]);
+  }, [cacheKey, isProgramHead, reloadKey, liveRevision]);
 
   const {
     draftingProgress,
@@ -227,7 +237,9 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
     refetch: refetchStatus,
   } = useDepartmentScheduleStatus(departmentId);
 
-  const visibleSections = useMemo(() => inDepartment(sections, departmentId), [sections, departmentId]);
+  const visibleSections = useMemo(() => inDepartment(sections, departmentId).filter(section => (
+    !isProgramHead || (programId != null && section.program_id != null && Number(section.program_id) === Number(programId))
+  )), [sections, departmentId, isProgramHead, programId]);
   const visibleRooms = useMemo(() => inDepartment(rooms, departmentId), [rooms, departmentId]);
   const visibleSubjects = useMemo(() => inDepartment(subjects, departmentId), [subjects, departmentId]);
   const visibleFaculty = useMemo(
@@ -240,8 +252,8 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
   const visibleSchedules = useMemo(
     () => schedules.filter(s =>
       (!semesterId || Number(s.semester_id) === Number(semesterId)) &&
-      (sectionIds.has(s.section_id) || Number(s.department_id) === Number(departmentId))),
-    [schedules, semesterId, sectionIds, departmentId],
+      (sectionIds.has(s.section_id) || (!isProgramHead && Number(s.department_id) === Number(departmentId)))),
+    [schedules, semesterId, sectionIds, departmentId, isProgramHead],
   );
 
   const calendarSchedules = useMemo<CalendarSchedule[]>(() => withCalendarDepartments(filterVpaaApprovedSchedules(visibleSchedules).map(item => ({
@@ -700,10 +712,10 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
         </div>
 
         <div className="mt-4 flex items-baseline justify-between gap-2">
-          <span className="text-xs font-semibold text-text">Room usage</span>
-          <span className="text-[11px] tabular-nums text-muted">{roomsUsed} of {assignableRooms.length} rooms in use</span>
+          <span className="text-xs font-semibold text-text">{isProgramHead ? 'Program room usage' : 'Room usage'}</span>
+          <span className="text-[11px] tabular-nums text-muted">{roomsUsed} of {assignableRooms.length} rooms {isProgramHead ? 'used by your program' : 'in use'}</span>
         </div>
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stage-idle" role="progressbar" aria-label="Rooms in use" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent(roomsUsed, assignableRooms.length)}>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stage-idle" role="progressbar" aria-label={isProgramHead ? 'Rooms used by your program' : 'Rooms in use'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent(roomsUsed, assignableRooms.length)}>
           <div className="h-full rounded-full bg-primary" style={{ width: `${percent(roomsUsed, assignableRooms.length)}%` }}/>
         </div>
 

@@ -3,13 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearDataCache, setCachedData } from '../../lib/dataCache';
 import DeanScheduleViewer from './Schedules';
 import type { CalendarSchedule, GanttDay } from '../vpaa/calendar/ganttLayout';
+import type { SchedulePdfInput } from '../ClassSchedules/SchedulerPanel/schedulePdf';
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
+  buildPdf: vi.fn<(inputs: SchedulePdfInput[]) => Promise<Blob>>(async () => new Blob()),
+  preview: { show: vi.fn(), close: vi.fn() },
   user: { role: 'dean', department_id: 1 as number | null, department: { department_name: 'Information Technology' } },
 }));
 
 vi.mock('../../lib/api', () => ({ default: { get: (...args: unknown[]) => mocks.apiGet(...args) } }));
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ toast: { warning: vi.fn(), error: vi.fn() } }) }));
+vi.mock('../../lib/pdfPreview', () => ({ openPdfPreview: () => mocks.preview }));
+vi.mock('../ClassSchedules/SchedulerPanel/schedulePdf', () => ({
+  buildSchedulesPdf: mocks.buildPdf,
+  getSchedulePdfFilename: () => 'department-schedule.pdf',
+}));
 vi.mock('../../lib/storedUser', () => ({ getStoredUser: () => mocks.user }));
 vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0 }));
 vi.mock('../vpaa/calendar/MasterGantt', () => ({ default: ({ days, onSelect }: { days: GanttDay[]; onSelect: (schedule: CalendarSchedule) => void }) => (
@@ -27,7 +36,8 @@ const meeting = (id: number, overrides: Record<string, unknown>) => ({
 });
 
 const payload = {
-  active_semester: { id: 1 },
+  active_semester: { id: 1, semester: '2nd', academic_year: '2025-2026' },
+  time_grid: { opening_time: '07:30', closing_time: '18:00', slot_minutes: 30 },
   sections: [
     { id: 10, section_name: 'IT-1A', department_id: 1, semester_id: 1 },
     { id: 11, section_name: 'IT-1B', department_id: 1, semester_id: 1 },
@@ -48,6 +58,7 @@ const roomConflict = {
 describe('Dean Schedules table (shared with approval Schedule details)', () => {
   beforeEach(() => {
     clearDataCache();
+    vi.clearAllMocks();
     mocks.user.role = 'dean';
     mocks.user.department_id = 1;
     mocks.apiGet.mockReset().mockImplementation((url: string) => (url === '/conflicts'
@@ -58,6 +69,60 @@ describe('Dean Schedules table (shared with approval Schedule details)', () => {
 
   const table = () => screen.getByRole('table', { name: 'Department schedules' });
   const bodyRows = () => within(table()).getAllByRole('row').slice(1);
+
+  it('uses the weekly calendar controls without the row grouping selector', async () => {
+    render(<DeanScheduleViewer />);
+    await screen.findByRole('button', { name: 'Gantt class 1' });
+    expect(screen.getByRole('heading', { name: 'Weekly timeline' })).toBeTruthy();
+    expect(screen.getByText('2nd Semester · AY 2025-2026')).toBeTruthy();
+    expect(screen.getByText('Standard hours 7:30 AM – 6 PM')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /rows|department/i })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Day only' })).toBeNull();
+
+    const days = screen.getByRole('group', { name: 'Days shown' });
+    expect(within(days).getByRole('button', { name: 'Sun' })).toBeTruthy();
+    fireEvent.click(within(days).getByRole('button', { name: 'Tue' }));
+    expect(screen.getByRole('status').textContent).toBe('1 class in view');
+    fireEvent.click(within(days).getByRole('button', { name: 'All days' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Session type' })).getByRole('button', { name: 'Laboratory' }));
+    expect(screen.getAllByRole('button', { name: /^Gantt class/ }).map((button) => button.textContent)).toEqual(['Gantt class 1']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search classes' }), { target: { value: 'Course 3' } });
+    expect(screen.getAllByRole('button', { name: /^Gantt class/ }).map((button) => button.textContent)).toEqual(['Gantt class 3']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+    expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Full screen' })).toBeTruthy();
+  });
+
+  it('prints approved meetings from the dean’s department', async () => {
+    mocks.apiGet.mockImplementation((url: string) => Promise.resolve({ data: url === '/conflicts'
+      ? { conflicts: [] }
+      : {
+        ...payload,
+        rooms: [], courses: [], faculties: [], users: [],
+        departments: [{ id: 1, department_code: 'CIT', department_name: 'Information Technology' }],
+        sections: [...payload.sections, { id: 20, section_name: 'BA-1A', department_id: 2, semester_id: 1 }],
+        schedules: [
+          meeting(1, {}),
+          meeting(2, { status: 'draft' }),
+          meeting(3, { department_id: 2, section_id: 20 }),
+          meeting(4, { department_id: 2 }),
+        ],
+      } }));
+
+    render(<DeanScheduleViewer />);
+    await screen.findByRole('button', { name: 'Gantt class 1' });
+    expect(screen.getAllByRole('button', { name: /^Gantt class/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Print calendar' }));
+    await waitFor(() => expect(mocks.preview.show).toHaveBeenCalled());
+    expect(mocks.buildPdf).toHaveBeenCalledWith([expect.objectContaining({
+      allSchedules: [expect.objectContaining({ id: '1' })],
+      sections: [expect.objectContaining({ id: '10' })],
+    })]);
+  });
 
   it('keeps the seven columns, chronological rows, badges, 12-hour times, and conflict marking', async () => {
     render(<DeanScheduleViewer />);

@@ -397,6 +397,31 @@ describe('VpaaDashboardPage', () => {
     await waitFor(() => expect(get).toHaveBeenCalledWith('/initial-data', { params: { schedule_limit: 2000 } }));
   });
 
+  it('counts backend-approved legacy and partially recalled sections outside the meeting preview', async () => {
+    const resolved = {
+      ...initialData,
+      // The capped preview need not contain the legacy or approved included section.
+      schedules: [initialData.schedules[2]],
+      sections: initialData.sections.map((section, i) => ({
+        ...section,
+        submission_status: ['vpaa_approved', 'vpaa_approved', 'dean_approved', 'recalled'][i],
+        submission_revision_number: [null, 2, 1, 1][i],
+      })),
+      schedule_submissions: [
+        submission(4, 1, 'partially_withdrawn', [2], { revision_number: 2 }),
+        initialData.schedule_submissions[1],
+        submission(5, 3, 'pending_vpaa', [4]),
+      ],
+    };
+    const lookup = get.getMockImplementation()!;
+    get.mockImplementation((url: string) => url === '/initial-data' ? Promise.resolve({ data: resolved }) : lookup(url));
+
+    renderPage();
+    expect(await screen.findByText('2 / 4 sections approved')).toBeTruthy();
+    await openTab(/Attentions/);
+    expect(await screen.findByText('1 Section Awaiting VPAA Review')).toBeTruthy();
+  });
+
   it('still renders when the insights endpoint fails', async () => {
     get.mockImplementation((url: string) => {
       if (url === '/initial-data') return Promise.resolve({ data: initialData });

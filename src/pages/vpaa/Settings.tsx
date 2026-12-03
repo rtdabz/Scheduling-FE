@@ -1,3 +1,5 @@
+import { useLiveRefresh } from '../../hooks/useLiveRefresh';
+import { usePeriodConfirmation } from '../../hooks/usePeriodConfirmation';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useBeforeUnload, useBlocker, useLocation, useSearchParams } from 'react-router-dom';
 import { CalendarRange, CheckCircle2, Clock3, History, Save, Signature, TriangleAlert, type LucideIcon } from 'lucide-react';
@@ -95,6 +97,7 @@ function SaveFooter({ dirty, saving, disabled, label, discard, save }: {
 
 export default function Settings() {
   const { toast, confirm } = useToast();
+  const confirmActivation = usePeriodConfirmation();
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const requestedSection = searchParams.get('section') || location.hash.slice(1);
@@ -202,6 +205,11 @@ export default function Settings() {
     return () => { generation.semesters++; generation.hours++; generation.signatories++; generation.history++; };
   }, [fetchSemesters, fetchHours, fetchSignatories, fetchHistory]);
 
+  useLiveRefresh(['settings', 'academic-period'], () => {
+    void fetchSemesters(true);
+    void fetchHistory();
+  });
+
   const activeSemester = semesters.find(item => item.is_active);
   const semesterCards = useMemo(() => (['1st', '2nd', 'summer'] as const).map(period => {
     const records = semesters.filter(item => item.semester === period).sort((a, b) => b.academic_year.localeCompare(a.academic_year));
@@ -285,7 +293,7 @@ export default function Settings() {
       const to = `${SEMESTER_LABELS[semester.semester]} · AY ${semester.academic_year}`;
       const { data: preview } = await api.get<ActivationPreview>(`/semesters/${semester.id}/activation-preview`);
       const counts = `The destination has ${countLabel(preview.sections, 'section')}, ${countLabel(preview.meetings, 'meeting')} (${preview.staffed_meetings} with instructors), and ${countLabel(preview.course_delegations, 'course delegation')}.`;
-      if (!await confirm({ title: 'Change active semester?', message: `From: ${from}\nTo: ${to}\n\n${counts}\n\nExisting schedules, sections, submissions, and Schedule History are retained. The scheduling workspaces open the destination's saved records.`, confirmLabel: 'Activate semester', cancelLabel: 'Cancel', variant: 'maroon' })) return;
+      if (!await confirmActivation({ title: 'Change active semester?', message: `From: ${from}\nTo: ${to}\n\n${counts}\n\nExisting schedules, sections, submissions, and Schedule History are retained. The scheduling workspaces open the destination's saved records.`, confirmLabel: 'Activate semester', cancelLabel: 'Cancel', variant: 'maroon' })) return;
       let saved: Semester;
       try {
         const { data } = await api.patch<{ semester: Semester }>(`/semesters/${semester.id}/activate`, {

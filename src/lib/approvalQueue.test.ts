@@ -55,6 +55,13 @@ describe('splitSubmission', () => {
 
     expect(slices).toEqual([expect.objectContaining({ key: '16', sectionIds: ['97', '99'] })]);
   });
+
+  it.each(['cancelled', 'pending_dean', 'pending_vpaa', 'approved'] as const)(
+    'omits a %s submission after its last section is deleted',
+    (status) => {
+      expect(splitSubmission(submission(status, []), () => [])).toEqual([]);
+    },
+  );
 });
 
 describe('stageOfScheduleStatuses', () => {

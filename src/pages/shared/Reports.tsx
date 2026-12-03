@@ -28,18 +28,17 @@ import DashboardMetricCard from '../../components/overview/DashboardMetricCard';
 import DepartmentLogo from '../../components/ui/DepartmentLogo';
 import PrintSchedule from '../ClassSchedules/SchedulerPanel/PrintSchedule';
 import TeachingLoad from '../ClassSchedules/SchedulerPanel/TeachingLoad';
-import type { Room } from '../ClassSchedules/SchedulerPanel/types';
+import type { ApiRoomRecord, Room } from '../ClassSchedules/SchedulerPanel/types';
 import type { SchedulerCacheData } from '../ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
 import { getDeptBadgeStyles } from '../../lib/departmentTheme';
 import api from '../../lib/api';
-import { getCachedData, hasCachedData, setCachedData } from '../../lib/dataCache';
-import { getStoredUser } from '../../lib/storedUser';
+import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { basicLoadOf } from '../../lib/facultyLoad';
 import { dayNameToIndex } from '../../lib/timeGrid';
 import { openPdfPreview, type PdfDelivery } from '../../lib/pdfPreview';
 import { fullSemesterLabel } from '../../lib/semesterLabel';
 import { buildRoomUtilizationPdf, getRoomUtilizationPdfFilename, type RoomUtilizationPdfInput } from '../../lib/roomUtilizationPdf';
-import { operatingWindowLabel, summarizeRoomUtilization } from '../../lib/roomUtilizationReport';
+import { operatingWindowLabel, roomMeetingsFor, summarizeRoomUtilization } from '../../lib/roomUtilizationReport';
 import {
   RoomRequestsTable,
   RoomUtilizationTable,
@@ -49,7 +48,6 @@ import {
   type ReportRoom,
 } from '../../components/reports/ReportDetailTables';
 import {
-  defaultReportTerm,
   fetchReportData,
   fetchReportsOverview,
   type ReportDepartment,
@@ -58,6 +56,11 @@ import {
 } from '../../lib/reports';
 
 export type ReportKind = 'schedule' | 'load' | 'room';
+
+const REPORT_LIVE_TOPICS = [
+  'settings', 'academic-period', 'schedules', 'approvals', 'assignments', 'rooms',
+  'faculty', 'sections', 'departments', 'courses', 'curriculum', 'users',
+] as const;
 
 interface PrintJob {
   kind: 'schedule' | 'load';
@@ -79,6 +82,7 @@ interface ReportRow {
   label: string;
   description: string;
   count: number;
+  ready: boolean;
 }
 
 const TABS: { kind: ReportKind; label: string; description: string; icon: typeof CalendarDays }[] = [
@@ -103,11 +107,11 @@ const TABS: { kind: ReportKind; label: string; description: string; icon: typeof
 ];
 
 const rowsFor = (department: ReportDepartment, kind: ReportKind): ReportRow[] => {
-  const countOf = (item: { complete_section_count: number; instructor_count: number }) => {
-    if (kind === 'schedule') return item.complete_section_count;
-    if (kind === 'load') return item.instructor_count;
-    // Room use is measured from fully approved sections, so that is what makes the report ready.
-    return item.complete_section_count;
+  const readiness = (item: ReportDepartment | ReportDepartment['programs'][number]) => {
+    const count = kind === 'schedule' ? item.complete_section_count
+      : kind === 'load' ? item.instructor_count
+        : item.room_booking_count ?? 0;
+    return { count, ready: count > 0 || (kind === 'room' && item.complete_section_count > 0) };
   };
 
   const suffix =
@@ -122,7 +126,7 @@ const rowsFor = (department: ReportDepartment, kind: ReportKind): ReportRow[] =>
       programId: program.id,
       label: `${program.code} ${suffix}`,
       description: program.name,
-      count: countOf(program),
+      ...readiness(program),
     }));
   }
 
@@ -134,7 +138,7 @@ const rowsFor = (department: ReportDepartment, kind: ReportKind): ReportRow[] =>
     description: department.programs.length > 0
       ? `All programs: ${department.programs.map((program) => program.code).join(', ')}`
       : 'All programs in this department',
-    count: countOf(department),
+    ...readiness(department),
   }];
 };
 
@@ -142,14 +146,14 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 
 function readyDetail(kind: ReportKind, count: number): string {
   if (kind === 'load') return `${plural(count, 'instructor')} with approved load`;
-  if (kind === 'room') return `From ${plural(count, 'approved section')}`;
+  if (kind === 'room') return plural(count, 'approved room booking');
   return plural(count, 'approved section');
 }
 
 function notReadyReason(kind: ReportKind, noApprovedTerm: boolean): string {
   if (noApprovedTerm) return 'No term has VPAA-approved schedules yet.';
   if (kind === 'load') return 'No instructor has a VPAA-approved load this term.';
-  if (kind === 'room') return 'Needs a fully VPAA-approved section this term.';
+  if (kind === 'room') return 'No approved room bookings this term.';
   return 'No section is fully VPAA-approved this term.';
 }
 
@@ -178,6 +182,7 @@ interface ReportDetailModalProps {
   onClose: () => void;
   onPrint?: () => void;
   isPrinting?: boolean;
+  isRefreshing?: boolean;
 }
 
 function reportRooms(data: SchedulerCacheData): Pick<Room, 'id' | 'name' | 'building' | 'roomType' | 'status'>[] {
@@ -195,17 +200,23 @@ function reportRooms(data: SchedulerCacheData): Pick<Room, 'id' | 'name' | 'buil
 /** Every room in the report scope, including unused ones when the room summary lists them. */
 function roomInventory(data: ReportData): ReportRoom[] {
   if (!data.roomSummary?.rooms) return reportRooms(data);
-  return data.roomSummary.rooms.map((room) => ({
+  return data.roomSummary.rooms.map(toReportRoom);
+}
+
+function toReportRoom(room: ApiRoomRecord): ReportRoom {
+  return {
     id: String(room.id), name: room.room_code, building: room.building,
     roomType: room.room_type, status: room.status,
-  }));
+  };
+}
+
+function roomReportRooms(data: ReportData): ReportRoom[] {
+  return [...roomInventory(data), ...(data.roomSummary?.borrowed_rooms ?? []).map(toReportRoom)];
 }
 
 /** Scheduled class count and weekday-ordered short day names for one room. */
-function roomUsage(data: SchedulerCacheData, room: ReportRoom): { classCount: number; days: string } {
-  const schedules = data.schedules.filter(
-    (s) => (s.roomId && s.roomId === room.id) || (s.roomName && s.roomName === room.name),
-  );
+function roomUsage(data: ReportData, room: ReportRoom): { classCount: number; days: string } {
+  const schedules = roomMeetingsFor(room, data.roomBookings ?? data.schedules);
   const days = Array.from(new Set(schedules.map((s) => s.day).filter(Boolean)))
     .sort((a, b) => dayNameToIndex(a) - dayNameToIndex(b))
     .map((day) => day.slice(0, 3))
@@ -215,17 +226,19 @@ function roomUsage(data: SchedulerCacheData, room: ReportRoom): { classCount: nu
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
-function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isPrinting = false }: ReportDetailModalProps) {
+function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isPrinting = false, isRefreshing = false }: ReportDetailModalProps) {
   const [scheduleView, setScheduleView] = useState<'classes' | 'sections' | 'instructors' | 'rooms'>('classes');
   const [loadView, setLoadView] = useState<'instructors' | 'assigned' | 'overloaded' | 'average'>('instructors');
   const [showRoomRequests, setShowRoomRequests] = useState(false);
   const [roomRequestOption, setRoomRequestOption] = useState<'requester' | 'requested_by' | null>(null);
   const [roomInventoryView, setRoomInventoryView] = useState<'all' | 'laboratory' | 'unavailable' | null>(null);
 
-  const roomList = useMemo(
-    () => (roomInventoryView === null ? reportRooms(data) : roomInventory(data)),
-    [data, roomInventoryView],
-  );
+  const roomList = useMemo(() => {
+    if (roomInventoryView !== null) return roomInventory(data);
+    if (!data.roomBookings) return reportRooms(data);
+    const occupiedRoomIds = new Set(data.roomBookings.map((booking) => booking.roomId));
+    return roomReportRooms(data).filter((room) => occupiedRoomIds.has(room.id));
+  }, [data, roomInventoryView]);
   const roomRequests = data.roomSummary?.requests.filter((request) =>
     request.direction === (roomRequestOption === 'requester' ? 'sent' : 'received'),
   ) ?? [];
@@ -312,12 +325,12 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
         <button
           type="button"
           onClick={onPrint}
-          disabled={isPrinting}
+          disabled={isPrinting || isRefreshing}
           title="Generate a printable PDF of this report"
           className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-bold text-[#4e0a10] transition-colors hover:bg-amber-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C9952A] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isPrinting ? <LoadingSpinner size={13} className="animate-spin" /> : <Printer size={13} aria-hidden="true" />}
-          {isPrinting ? 'Preparing PDF...' : 'Generate PDF'}
+          {isRefreshing ? 'Refreshing report…' : isPrinting ? 'Preparing PDF...' : 'Generate PDF'}
         </button>
       )}
       footer={<>
@@ -517,6 +530,7 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
         >
           {kind === 'schedule' && scheduleView !== 'classes' && (
             <ScheduleGroupsTable
+              key={scheduleView}
               id="department-schedule-table"
               label={scheduleViewLabel}
               heading={scheduleGroupHeading}
@@ -530,6 +544,7 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
 
           {kind === 'load' && !showAssignmentsByTerm && (
             <TeachingLoadTable
+              key={loadView}
               id="teaching-load-table"
               label={loadViewLabel}
               faculties={filteredFaculty}
@@ -563,7 +578,7 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
           )}
 
           {kind === 'room' && !showRoomRequests && (
-            <RoomUtilizationTable id="room-utilization-table" rows={roomRows} showStatus={showRoomStatus} />
+            <RoomUtilizationTable key={roomInventoryView ?? 'utilization'} id="room-utilization-table" rows={roomRows} showStatus={showRoomStatus} />
           )}
 
         </div>
@@ -575,9 +590,9 @@ function ReportDetailModal({ row, kind, data, generatedAt, onClose, onPrint, isP
 
 export default function Reports() {
   const { toast } = useToast();
-  const cacheKey = `dashboard:reports:${getStoredUser()?.id ?? 'current'}`;
-  const [overview, setOverview] = useState<ReportsOverview | null>(() => getCachedData<ReportsOverview>(cacheKey) ?? null);
-  const [isLoading, setIsLoading] = useState(() => !hasCachedData(cacheKey));
+  const [termSelection, setTermSelection] = useState<number | 'active'>('active');
+  const [loadedOverview, setLoadedOverview] = useState<ReportsOverview | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [kind, setKind] = useState<ReportKind>('schedule');
   const [loadingRowKey, setLoadingRowKey] = useState<string | null>(null);
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null);
@@ -585,52 +600,92 @@ export default function Reports() {
   const [job, setJob] = useState<PrintJob | null>(null);
   const [isPrintOpen, setIsPrintOpen] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const initialTermId = useRef(overview?.semester?.id ?? null);
+  const isBusy = loadingRowKey !== null || loadingDetailKey !== null;
+  const loadId = useRef(0);
+  const termListRequest = useRef(0);
+  const discardRequest = useCallback(() => { loadId.current++; }, []);
 
-  /** Loads the directory for one term; without one, opens on the default term once the term list is known. */
   const load = useCallback(
-    async (requestedTermId: number | null) => {
+    async (requestedTerm: number | 'active', openPreview: DetailState | null = null) => {
+      const id = ++loadId.current;
+      setIsLoading(true);
+      setLoadError(false);
+      if (!openPreview) setDetailData(null);
+      setJob(null);
+      setIsPrintOpen(false);
+      setLoadingDetailKey(null);
+      setLoadingRowKey(null);
       try {
-        let data = await fetchReportsOverview(requestedTermId);
-        const terms = data.terms;
-        const stillListed = requestedTermId !== null && terms?.some((term) => term.id === requestedTermId);
-        if (terms && terms.length > 0 && !stillListed) {
-          const term = defaultReportTerm(terms);
-          if (term && term.id !== requestedTermId) data = await fetchReportsOverview(term.id);
+        const data = await fetchReportsOverview(requestedTerm);
+        if (id !== loadId.current) return;
+        if (requestedTerm !== 'active' && data.semester?.id !== requestedTerm) {
+          throw new Error('The report directory did not match the selected academic term.');
         }
-        setCachedData(cacheKey, data);
-        setOverview(data);
-        setLoadError(false);
+        if (requestedTerm === 'active' && data.semester && !data.semester.is_active) {
+          throw new Error('The result did not match the active academic term.');
+        }
+        setLoadedOverview(data);
+
+        if (openPreview) {
+          const semesterId = data.semester?.id;
+          if (semesterId == null || semesterId !== openPreview.data.activeSemester?.id) {
+            setDetailData(current => current === openPreview ? null : current);
+            return;
+          }
+          try {
+            const updated = await fetchReportData(openPreview.row.departmentId, openPreview.row.programId, semesterId);
+            if (id !== loadId.current) return;
+            setDetailData(current => current === openPreview ? { ...openPreview, data: updated, generatedAt: new Date() } : current);
+          } catch {
+            if (id !== loadId.current) return;
+            setDetailData(current => current === openPreview ? null : current);
+            toast.error('Could Not Refresh Report', 'Open the report again to retry.');
+          }
+        }
       } catch {
+        if (id !== loadId.current) return;
+        setDetailData(current => current === openPreview ? null : current);
         setLoadError(true);
         toast.error('Reports Unavailable', 'The report list could not be loaded.');
       } finally {
-        setIsLoading(false);
+        if (id === loadId.current) setIsLoading(false);
       }
     },
-    [cacheKey, toast],
+    [toast],
   );
 
   useEffect(() => {
-    void load(initialTermId.current);
-  }, [load]);
+    const timer = window.setTimeout(() => { void load('active'); }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      discardRequest();
+    };
+  }, [discardRequest, load]);
+  useLiveRefresh(REPORT_LIVE_TOPICS, (topics) => {
+    if (termSelection === 'active') {
+      if (topics.length === 0 && (isLoading || isBusy || isPrintOpen)) return;
+      void load(termSelection, detailData);
+    } else if (topics.includes('academic-period')) {
+      const id = loadId.current;
+      const request = ++termListRequest.current;
+      void fetchReportsOverview('active').then(({ terms }) => {
+        if (id === loadId.current && request === termListRequest.current) {
+          setLoadedOverview(current => current && { ...current, terms });
+        }
+      }).catch(() => undefined);
+    }
+  }, true);
 
-  const terms = overview?.terms;
+  const overview = isLoading || loadError ? null : loadedOverview;
+  const terms = (loadedOverview?.terms ?? []).filter((term) => !term.is_active || term.id === termSelection);
   const selectedTerm = overview?.semester ?? null;
-  // Older API responses carry no term list; their counts already span every term.
-  const termsSupported = terms !== undefined;
-  const noApprovedTerm = termsSupported && terms.length === 0;
-  const isBusy = loadingRowKey !== null || loadingDetailKey !== null;
-
-  const refresh = () => {
-    setIsLoading(true);
-    void load(selectedTerm?.id ?? null);
-  };
-
-  const changeTerm = (termId: number) => {
-    if (termId === selectedTerm?.id) return;
-    setIsLoading(true);
-    void load(termId);
+  const noActiveTerm = overview !== null && termSelection === 'active' && selectedTerm === null;
+  const noApprovedTerm = (overview?.terms?.length ?? 0) === 0;
+  const refresh = () => { void load(termSelection); };
+  const changeTerm = (value: string) => {
+    const term = value === 'active' ? value : Number(value);
+    setTermSelection(term);
+    void load(term);
   };
 
   const recordActivity = (row: ReportRow, reportKind: ReportKind, data: ReportData, milestone: 'viewed' | 'generated' | 'downloaded') => {
@@ -650,10 +705,11 @@ export default function Reports() {
 
   /** The room PDF is generated here and shown in a preview tab opened before any await. */
   const printRoomPdf = async (row: ReportRow, data: ReportData) => {
+    const id = loadId.current;
     const preview = openPdfPreview();
     setLoadingRowKey(row.key);
     try {
-      const inventory = roomInventory(data);
+      const inventory = roomReportRooms(data);
       const physicalRooms = inventory.filter((room) => room.roomType !== 'online');
       const virtualCount = inventory.length - physicalRooms.length;
       const input: RoomUtilizationPdfInput = {
@@ -674,7 +730,7 @@ export default function Reports() {
             scheduledClasses: classCount,
             daysUtilized: days,
             status: room.status === 'not available' ? 'Unavailable' : classCount > 0 ? 'In Use' : 'Available',
-            usage: summarizeRoomUtilization(room, data.schedules),
+            usage: summarizeRoomUtilization(room, data.roomBookings ?? data.schedules),
           };
         }),
         scope: row.description,
@@ -682,22 +738,28 @@ export default function Reports() {
         generatedAt: new Date(),
         note: [
           data.roomSummary ? 'Room inventory and availability reflect current records.' : null,
+          data.roomSummary?.borrowed_rooms?.length ? 'Inventory totals cover owned rooms. Borrowed rooms show this department’s approved bookings.' : null,
           virtualCount > 0 ? `${virtualCount} virtual (online) room${virtualCount === 1 ? ' is' : 's are'} not counted in utilization.` : null,
         ].filter(Boolean).join(' ') || null,
       };
-      const delivery = await preview.show(await buildRoomUtilizationPdf(input), getRoomUtilizationPdfFilename(input));
+      const blob = await buildRoomUtilizationPdf(input);
+      if (id !== loadId.current) {
+        preview.close();
+        return;
+      }
+      const delivery = await preview.show(blob, getRoomUtilizationPdfFilename(input));
       if (delivery) recordPdf(row, 'room', data, delivery);
     } catch {
       preview.close();
-      toast.error('PDF Not Generated', 'The room utilization PDF could not be generated.');
+      if (id === loadId.current) toast.error('PDF Not Generated', 'The room utilization PDF could not be generated.');
     } finally {
-      setLoadingRowKey(null);
+      if (id === loadId.current) setLoadingRowKey(null);
     }
   };
 
   /** Generates the PDF from the data shown in the preview, so the document matches what was reviewed. */
   const generatePdf = async ({ row, kind: reportKind, data }: DetailState) => {
-    if (loadingRowKey) return;
+    if (isLoading || loadingRowKey) return;
     if (reportKind === 'room') {
       await printRoomPdf(row, data);
       return;
@@ -711,16 +773,18 @@ export default function Reports() {
   };
 
   const openDetail = async (row: ReportRow) => {
-    if (isBusy) return;
+    if (isBusy || !selectedTerm) return;
+    const id = loadId.current;
     setLoadingDetailKey(row.key);
     try {
-      const data = await fetchReportData(row.departmentId, row.programId, selectedTerm?.id ?? null);
+      const data = await fetchReportData(row.departmentId, row.programId, selectedTerm.id);
+      if (id !== loadId.current) return;
       setDetailData({ row, kind, data, generatedAt: new Date() });
       recordActivity(row, kind, data, 'viewed');
     } catch {
-      toast.error('Could Not Open Report', 'The report data could not be loaded.');
+      if (id === loadId.current) toast.error('Could Not Open Report', 'The report data could not be loaded.');
     } finally {
-      setLoadingDetailKey(null);
+      if (id === loadId.current) setLoadingDetailKey(null);
     }
   };
 
@@ -729,12 +793,12 @@ export default function Reports() {
   const reportGroups = departments
     .map((department) => ({ department, rows: rowsFor(department, kind) }))
     .filter((group) => group.rows.length > 0);
-  const availableCount = reportGroups.reduce((total, group) => total + group.rows.filter((row) => row.count > 0).length, 0);
+  const availableCount = reportGroups.reduce((total, group) => total + group.rows.filter((row) => row.ready).length, 0);
   const totalScopeCount = reportGroups.reduce((total, group) => total + group.rows.length, 0);
   const totalSectionsCount = departments.reduce((acc, d) => acc + d.complete_section_count, 0);
   const totalInstructorsCount = departments.reduce((acc, d) => acc + d.instructor_count, 0);
   const metricsLoading = isLoading && !overview;
-  const termText = selectedTerm ? fullSemesterLabel(selectedTerm) : termsSupported ? null : 'All terms';
+  const termText = selectedTerm ? fullSemesterLabel(selectedTerm) : null;
 
   return (
     <div className="space-y-4">
@@ -751,24 +815,22 @@ export default function Reports() {
           </div>
         </div>
         <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
-          {termsSupported && (
-            <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-muted sm:flex-row sm:items-center sm:gap-2">
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-muted sm:flex-row sm:items-center sm:gap-2">
               <span className="shrink-0">Academic term</span>
               <select
-                value={selectedTerm?.id ?? ''}
-                onChange={(event) => changeTerm(Number(event.target.value))}
-                disabled={noApprovedTerm || isLoading || isBusy}
+                value={termSelection}
+                onChange={(event) => changeTerm(event.target.value)}
+                disabled={isLoading || isBusy || terms.length === 0}
                 className="h-9 w-full min-w-0 cursor-pointer rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-text transition-colors hover:border-primary/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60 sm:w-[17rem]"
               >
-                {noApprovedTerm && <option value="">No approved terms yet</option>}
+                <option value="active">Current semester</option>
                 {terms.map((term) => (
                   <option key={term.id} value={term.id}>
-                    {fullSemesterLabel(term)}{term.is_active ? ' (current)' : ''}
+                    {fullSemesterLabel(term)}
                   </option>
                 ))}
               </select>
-            </label>
-          )}
+          </label>
           <button
             type="button"
             aria-label="Refresh"
@@ -866,8 +928,13 @@ export default function Reports() {
       {loadError && (
         <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <AlertCircle size={16} className="shrink-0" aria-hidden="true" />
-          <p>{overview ? 'The report list could not be refreshed. Previously loaded reports are shown.' : 'The report list could not be loaded. Use Refresh to try again.'}</p>
+          <p>The report list could not be loaded. Use Refresh to try again.</p>
         </div>
+      )}
+      {noActiveTerm && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          The active semester is unavailable. Select a saved semester to view its reports.
+        </p>
       )}
 
       <section
@@ -903,6 +970,8 @@ export default function Reports() {
           </div>
         ) : !overview && loadError ? (
           <div className="px-5 py-10 text-center text-sm text-muted">Reports are temporarily unavailable.</div>
+        ) : noActiveTerm && reportGroups.length === 0 ? (
+          <div className="px-5 py-10 text-center text-sm text-muted">No current semester reports are available.</div>
         ) : reportGroups.length === 0 ? (
           <div className="flex flex-col items-center px-5 py-10 text-center">
             <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-parchment text-muted">
@@ -921,7 +990,7 @@ export default function Reports() {
               <section key={department.id} aria-label={department.name}>
                 <ul className="divide-y divide-border/70">
                   {rows.map((row) => {
-                    const ready = row.count > 0;
+                    const ready = row.ready;
                     const isDetailLoading = loadingDetailKey === row.key;
                     return (
                       <li
@@ -995,6 +1064,7 @@ export default function Reports() {
             new Set(detailData.data.schedules.map((schedule) => schedule.semesterId)).size > 1
             ? undefined : () => { void generatePdf(detailData); }}
           isPrinting={loadingRowKey === detailData.row.key}
+          isRefreshing={isLoading}
         />
       )}
 

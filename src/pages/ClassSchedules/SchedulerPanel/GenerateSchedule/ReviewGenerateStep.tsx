@@ -25,14 +25,17 @@ import {
   consecutiveRulesBySection,
   consecutiveSummary,
   type ConsecutiveDayRule,
+  type DeliveryMode,
 } from "./courseClassConfig";
+import { deliveryModeTones } from "./deliveryModeTones";
 
 export type ReviewCourseRow = {
   course: Course;
   hybrid: boolean;
   integratedOnSite?: boolean;
   /** How the course is delivered, as chosen in Setup Courses. */
-  delivery?: "onsite" | "hybrid" | "online";
+  delivery?: DeliveryMode;
+  field?: boolean;
   split: boolean;
   preferredRoom?: string | null;
   /** Lecture/Laboratory Required Day labels, with sections when they differ. */
@@ -160,7 +163,7 @@ type PlanRow = ReviewCourseRow & {
   consecutiveDays: number | null;
 };
 
-const DELIVERY_LABEL: Record<NonNullable<ReviewCourseRow["delivery"]>, string> = {
+const DELIVERY_LABEL: Record<DeliveryMode, string> = {
   onsite: "On-site",
   hybrid: "Hybrid",
   online: "Online",
@@ -184,11 +187,6 @@ const meetingsDetail = (row: PlanRow) =>
         ? "Split across two days"
         : "Once a week";
 
-const DELIVERY_TONE: Record<NonNullable<ReviewCourseRow["delivery"]>, string> = {
-  onsite: "bg-slate-100 text-slate-700",
-  hybrid: "bg-sky-50 text-sky-800",
-  online: "bg-emerald-50 text-emerald-700",
-};
 const RULE_TONE = "border border-slate-200 bg-white text-slate-700";
 
 const planColumns: ColumnDef<PlanRow>[] = [
@@ -234,7 +232,7 @@ const planColumns: ColumnDef<PlanRow>[] = [
             Field
           </Tag>
         ) : (
-          <Tag tone={DELIVERY_TONE[row.delivery ?? "onsite"]}>
+          <Tag tone={deliveryModeTones[row.delivery ?? "onsite"]}>
             {DELIVERY_LABEL[row.delivery ?? "onsite"]}
           </Tag>
         )}
@@ -257,7 +255,7 @@ const planColumns: ColumnDef<PlanRow>[] = [
             {row.consecutive}
           </Tag>
         )}
-        {row.preferredRoom && !row.field && (
+        {row.preferredRoom && (
           <Tag tone={RULE_TONE}>
             <DoorOpen className="h-2.5 w-2.5" />
             {row.preferredRoom}
@@ -556,7 +554,7 @@ export default function ReviewGenerateStep({
   const planRows: PlanRow[] = courseRows.map((row) => ({
     ...row,
     forcedDays: forcedDaysByCourseId.get(String(row.course.id)) ?? [],
-      field: isConfiguredFieldCourse(row.course, fieldCodes),
+      field: Boolean(row.field || isConfiguredFieldCourse(row.course, fieldCodes)),
     ...consecutiveFor(String(row.course.id)),
   }));
   const ruledCourseCount = planRows.filter(

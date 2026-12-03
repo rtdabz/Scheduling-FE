@@ -28,6 +28,7 @@ afterEach(() => {
 });
 
 const schedule = (over: Record<string, unknown> & { id: number }) => ({
+  semester_id: 1,
   status: 'faculty_assignment',
   day: 'Monday',
   start_time: '08:00:00',
@@ -70,15 +71,24 @@ const defaultSchedules = [
   }),
 ];
 
+const page = (data: unknown[], next_cursor: string | null = null) => ({ data: { data, next_cursor } });
+
 const mockApi = (
   scheduleRows: unknown[] = defaultSchedules,
-  options: { semester?: unknown; settings?: unknown } = {},
+  options: { semester?: { id: number; academic_year: string; semester: string } | null; settings?: unknown } = {},
 ) => {
-  get.mockImplementation((url: string) => {
-    if (url === '/schedules') return Promise.resolve({ data: scheduleRows });
+  const semester = options.semester === undefined ? { id: 1, academic_year: '2026-2027', semester: '1st' } : options.semester;
+  get.mockImplementation((url: string, request?: { params?: { department_id?: number } }) => {
+    if (url === '/schedules') {
+      const department = request?.params?.department_id;
+      return Promise.resolve(page(department === undefined ? scheduleRows : scheduleRows.filter(
+        (row) => (row as { department_id?: number }).department_id === department,
+      )));
+    }
+    if (url === '/initial-data') return Promise.resolve({ data: { active_semester: semester, departments, users: [] } });
     if (url === '/departments') return Promise.resolve({ data: departments });
     if (url === '/semesters/active') {
-      return options.semester ? Promise.resolve({ data: options.semester }) : Promise.reject({ response: { status: 404 } });
+      return semester ? Promise.resolve({ data: semester }) : Promise.reject({ response: { status: 404 } });
     }
     if (url === '/timeslots') {
       return Promise.resolve({ data: { settings: options.settings ?? { opening_time: '07:00', closing_time: '20:30', slot_interval: 30 } } });
@@ -107,6 +117,33 @@ const block = (code: string) => {
 const waitForChart = () => waitFor(() => expect(screen.getByRole('region', { name: 'Master calendar timeline' })).toBeTruthy());
 
 describe('VpaaCalendarPage Gantt timeline', () => {
+  it('never loads all periods when the active semester is unavailable', async () => {
+    mockApi(defaultSchedules, { semester: null });
+    render(<VpaaCalendarPage />);
+    expect((await screen.findByRole('alert')).textContent).toContain('The active semester is unavailable.');
+    expect(get.mock.calls.some(([url]) => url === '/schedules')).toBe(false);
+    expect((screen.getByRole('button', { name: 'Print calendar' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('discards a late response after switching to another academic year', async () => {
+    let finishPrevious!: (value: ReturnType<typeof page>) => void;
+    get.mockImplementation((url: string) => {
+      if (url === '/schedules') return new Promise(resolve => { finishPrevious = resolve; });
+      if (url === '/semesters/active') return Promise.resolve({ data: { id: 1, academic_year: '2025-2026', semester: '1st' } });
+      return Promise.resolve({ data: [] });
+    });
+    render(<VpaaCalendarPage />);
+    await waitFor(() => expect(finishPrevious).toBeDefined());
+    mockApi([schedule({ id: 2, semester_id: 2, course: { course_code: 'NEW101' } }), schedule({ id: 1 })], {
+      semester: { id: 2, academic_year: '2026-2027', semester: '1st' },
+    });
+    await act(async () => { window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['academic-period'] } })); });
+    await waitForChart();
+    await act(async () => { finishPrevious(page(defaultSchedules)); });
+    expect(block('NEW101')).toBeTruthy();
+    expect(() => block('IT 101')).toThrow();
+  });
+
   it('removes a returned meeting from open details and hover cards after a live refresh', async () => {
     render(<VpaaCalendarPage />);
     await waitForChart();
@@ -125,37 +162,57 @@ describe('VpaaCalendarPage Gantt timeline', () => {
     expect(screen.getByRole('button', { name: 'Full screen' })).toBeTruthy();
   });
 
-  it('prints only approved schedules even when the print response contains drafts', async () => {
-    const printRows = [schedule({ id: 1, semester_id: 1 }), schedule({ id: 10, semester_id: 1, status: 'approved_by_dean' }), schedule({ id: 11, semester_id: 1, status: 'draft' })];
-    get.mockImplementation((url: string) => {
-      if (url === '/initial-data') return Promise.resolve({ data: {
-        active_semester: { id: 1, academic_year: '2026-2027', semester: '1st' },
-        departments, schedules: printRows,
-        sections: [{ id: 1, section_name: 'BSIT 1A', department_id: 1, year_level: 1, semester: '1st', semester_id: 1, status: 'active' }],
-        rooms: [], courses: [], faculties: [], users: [],
-      } });
-      if (url === '/schedules') return Promise.resolve({ data: printRows });
-      if (url === '/departments') return Promise.resolve({ data: departments });
-      return Promise.resolve({ data: null });
+  it('prints all pages of the selected department from the same published meetings as the timeline', async () => {
+    const sameRoom = { ...defaultSchedules[1], day: 'Monday', room_id: 1 };
+    mockApi([defaultSchedules[0], sameRoom]);
+    const lookup = get.getMockImplementation()!;
+    const laterPage = schedule({ id: 2053, day: 'Wednesday', course: { course_code: 'TAIL 101' } });
+    get.mockImplementation((url: string, options?: { params?: { cursor?: string; department_id?: number } }) => {
+      if (url !== '/schedules' || !options?.params?.department_id) return lookup(url, options);
+      return Promise.resolve(options.params.cursor === 'tail'
+        ? page([laterPage, schedule({ id: 2054, status: 'draft' })])
+        : page([defaultSchedules[0]], 'tail'));
     });
     render(<VpaaCalendarPage />);
     await waitForChart();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Department' }), { target: { value: '1' } });
+    await waitFor(() => expect(block('TAIL 101')).toBeTruthy());
+    expect(block('IT 101').getAttribute('aria-label')).toContain('Overlaps 1 class on room');
+    expect(() => block('ACCT 1')).toThrow();
+    expect(get).toHaveBeenCalledWith('/schedules', expect.objectContaining({ params: expect.objectContaining({ department_id: 1, semester_id: 1, cursor: 'tail' }) }));
+    const meetingRequests = get.mock.calls.filter(([url]) => url === '/schedules').length;
     fireEvent.click(screen.getByRole('button', { name: 'Print calendar' }));
     await waitFor(() => expect(buildPdf).toHaveBeenCalledOnce());
-    expect(get).toHaveBeenCalledWith('/initial-data', { params: { view: 'gantt', schedule_limit: 2000 } });
-    expect(buildPdf.mock.calls[0][0]).toEqual([expect.objectContaining({ allSchedules: [expect.objectContaining({ id: '1', status: 'faculty_assignment' })] })]);
+    expect(get).toHaveBeenCalledWith('/initial-data', { params: { include: 'departments,users' } });
+    expect(get.mock.calls.filter(([url]) => url === '/schedules')).toHaveLength(meetingRequests);
+    expect(buildPdf.mock.calls[0][0]).toEqual([expect.objectContaining({ allSchedules: [
+      expect.objectContaining({ id: '1', status: 'faculty_assignment' }),
+      expect.objectContaining({ id: '2053', status: 'faculty_assignment' }),
+    ] })]);
     await waitFor(() => expect(preview.show).toHaveBeenCalled());
+  });
+
+  it('does not print the incoming semester from an outgoing calendar view', async () => {
+    const lookup = get.getMockImplementation()!;
+    get.mockImplementation((url: string, options?: unknown) => url === '/initial-data'
+      ? Promise.resolve({ data: { active_semester: { id: 2 } } })
+      : lookup(url, options));
+    render(<VpaaCalendarPage />);
+    await waitForChart();
+    fireEvent.click(screen.getByRole('button', { name: 'Print calendar' }));
+    await waitFor(() => expect(preview.close).toHaveBeenCalled());
+    expect(buildPdf).not.toHaveBeenCalled();
   });
 
   it('requests approved-only data and excludes unapproved rows from the timeline and details', async () => {
     const unapproved = ['draft', 'completed', 'submitted', 'approved_by_dean', 'conditionally_approved', 'revision', 'rejected', 'rejected_by_dean', undefined];
     mockApi([
-      schedule({ id: 1 }),
-      ...unapproved.map((status, index) => schedule({ id: index + 10, status, day: 'Wednesday', start_time: '05:00:00', end_time: '23:00:00' })),
+      schedule({ id: 1, semester_id: 5 }),
+      ...unapproved.map((status, index) => schedule({ id: index + 10, semester_id: 5, status, day: 'Wednesday', start_time: '05:00:00', end_time: '23:00:00' })),
     ], { semester: { id: 5, academic_year: '2026-2027', semester: '1st' } });
     render(<VpaaCalendarPage />);
     await waitForChart();
-    expect(get).toHaveBeenCalledWith('/schedules', { params: { view: 'gantt', per_page: 1000, semester_id: 5 } });
+    expect(get).toHaveBeenCalledWith('/schedules', expect.objectContaining({ params: expect.objectContaining({ view: 'gantt', paginate: true, semester_id: 5 }) }));
     expect(screen.getByRole('status').textContent).toBe('1 class in view');
     expect(screen.queryByText('5 AM')).toBeNull();
     expect(screen.queryByText('11 PM')).toBeNull();
@@ -216,7 +273,7 @@ describe('VpaaCalendarPage Gantt timeline', () => {
   });
 
   it('scopes schedules to the active semester when one exists', async () => {
-    mockApi(defaultSchedules, { semester: { id: 7, academic_year: '2026-2027', semester: '1st' } });
+    mockApi(defaultSchedules.map(row => ({ ...row, semester_id: 7 })), { semester: { id: 7, academic_year: '2026-2027', semester: '1st' } });
     render(<VpaaCalendarPage />);
     await waitForChart();
 
@@ -387,6 +444,7 @@ describe('VpaaCalendarPage Gantt timeline', () => {
     });
     render(<VpaaCalendarPage />);
     await waitForChart();
+    await waitFor(() => expect(resize).toBeTypeOf('function'));
 
     // Ticks run in 90-minute steps from opening (7 AM, 8:30 AM, 10 AM, ...) and
     // widen to multiples of 90 minutes when the track is too narrow for them.

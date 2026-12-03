@@ -228,6 +228,9 @@ describe('Create New Account layout', () => {
 
     expect(screen.getByText('Ana Reyes')).toBeTruthy();
     expect(screen.getByText('@ccsdean')).toBeTruthy();
+    const uploadPhoto = screen.getByRole('button', { name: 'Upload profile photo' });
+    expect(uploadPhoto.querySelector('svg.lucide-camera')).toBeTruthy();
+    expect(within(uploadPhoto).queryByText('AR')).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Inactive' }));
     fireEvent.click(screen.getByLabelText(/Create new instructor profile/));
@@ -238,8 +241,36 @@ describe('Create New Account layout', () => {
   });
 });
 
+it('uses the instructor-style profile icon for users without a photo', async () => {
+  const account = createdUser({ email: 'account@school.edu.ph', role: 'secretary' });
+  const photo = '/profile-photo.png';
+  const users = [
+    { ...account, id: 1, name: 'Ana Reyes', username: 'ana' },
+    { ...account, id: 2, name: 'Maria Santos', username: 'maria', profile_picture: photo },
+  ];
+  get.mockImplementation((url: string) => Promise.resolve({ data: url === '/user' ? users : [] }));
+
+  const { container } = render(<VpaaUsers />);
+  const name = await screen.findByRole('heading', { name: 'Ana Reyes' });
+  expect(container.querySelectorAll('svg.lucide-user-round')).toHaveLength(1);
+  expect(screen.getByRole('img', { name: 'Maria Santos' }).getAttribute('src')).toBe(photo);
+  expect(screen.queryByText('AR')).toBeNull();
+
+  fireEvent.click(name);
+  const details = screen.getByRole('dialog', { name: 'Ana Reyes' });
+  expect(details.querySelector('svg.lucide-user-round')).toBeTruthy();
+  expect(within(details).queryByText('AR')).toBeNull();
+  fireEvent.click(within(details).getByRole('button', { name: 'Close modal' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'List View' }));
+  const row = screen.getByRole('row', { name: /Ana Reyes/ });
+  expect(row.querySelector('svg.lucide-user-round')).toBeTruthy();
+  expect(within(row).queryByText('AR')).toBeNull();
+  expect(screen.getByRole('img', { name: 'Maria Santos' }).getAttribute('src')).toBe(photo);
+});
+
 describe('Users grid paging', () => {
-  it('pages the grid so users past the first page stay reachable', async () => {
+  it('shows six cards per page independently of the list page size', async () => {
     const roster = Array.from({ length: 12 }, (_, index) => ({
       ...createdUser({ email: `user${index + 1}@school.edu.ph`, role: 'secretary' }),
       id: index + 1, name: `Grid Person ${String(index + 1).padStart(2, '0')}`, username: `grid${index + 1}`,
@@ -248,12 +279,30 @@ describe('Users grid paging', () => {
 
     render(<VpaaUsers />);
     expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
-    expect(screen.queryAllByText(/^Grid Person \d+$/)).toHaveLength(10);
-    expect(screen.queryByText('Grid Person 11')).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 3, name: /^Grid Person \d+$/ })).toHaveLength(6);
+    expect(screen.queryByText('Grid Person 07')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Rows per page' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(await screen.findByText('Grid Person 11')).toBeTruthy();
-    expect(screen.queryAllByText(/^Grid Person \d+$/)).toHaveLength(2);
+    expect(screen.getByText('Grid Person 07')).toBeTruthy();
+    expect(screen.getAllByRole('heading', { level: 3, name: /^Grid Person \d+$/ })).toHaveLength(6);
+
+    const search = screen.getByPlaceholderText('Search name, username, or role...');
+    fireEvent.change(search, { target: { value: 'Grid Person 01' } });
+    expect(screen.getByText('Grid Person 01')).toBeTruthy();
+    expect(screen.getByText('Page 1 of 1')).toBeTruthy();
+    fireEvent.change(search, { target: { value: '' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'List View' }));
+    const listPageSize = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Rows per page' });
+    expect(listPageSize.value).toBe('10');
+    fireEvent.change(listPageSize, { target: { value: '25' } });
+    expect(screen.getByText('Grid Person 12')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Grid View' }));
+    expect(screen.getAllByRole('heading', { level: 3, name: /^Grid Person \d+$/ })).toHaveLength(6);
+    fireEvent.click(screen.getByRole('button', { name: 'List View' }));
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Rows per page' }).value).toBe('25');
     expect(post).not.toHaveBeenCalled();
   });
 });

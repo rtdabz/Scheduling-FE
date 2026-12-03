@@ -2,6 +2,7 @@ export type QueueSubmissionStatus =
   | 'pending_dean'
   | 'pending_vpaa'
   | 'approved'
+  | 'cancelled'
   | 'withdrawn'
   | 'partially_withdrawn'
   | 'rejected_by_dean'
@@ -35,6 +36,8 @@ export const splitSubmission = <T extends QueueSubmissionLike>(
   submission: T,
   scheduleStatusesOf: (sectionIds: string[]) => Iterable<string>,
 ): QueueSlice<T>[] => {
+  if (submission.status === 'cancelled') return [];
+
   const ids = (state: 'included' | 'withdrawn') => submission.sections
     .filter((section) => (section.pivot?.state ?? 'included') === state)
     .map((section) => String(section.id));
@@ -47,6 +50,7 @@ export const splitSubmission = <T extends QueueSubmissionLike>(
 
   const withdrawn = ids('withdrawn');
   const included = ids('included');
+  if (included.length === 0 && ['pending_dean', 'pending_vpaa', 'approved'].includes(submission.status)) return [];
 
   if ((submission.status === 'rejected_by_dean' || submission.status === 'rejected_by_vpaa') && withdrawn.length > 0) {
     return [

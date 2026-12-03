@@ -6,6 +6,7 @@ import SystemHeader from './SystemHeader'
 import SessionTimeoutGuard from './SessionTimeoutGuard'
 import ConnectionBanner from './ConnectionBanner'
 import DepartmentSetupBanner from './DepartmentSetupBanner'
+import ActiveSemesterProvider from './ActiveSemesterProvider'
 import RouteLoadingBar from '../ui/RouteLoadingBar'
 import { useActiveSemester } from '../../hooks/useActiveSemester'
 import { SIDEBAR_PIN_QUERY, useMediaQuery } from '../../hooks/useMediaQuery'
@@ -23,6 +24,11 @@ import { programHeadNav } from '../../navigation/programHeadNav'
 import type { NavSection } from '../../navigation/types'
 
 export default function AppLayout() {
+  const userId = getStoredUser()?.id
+  return <ActiveSemesterProvider key={userId} userId={userId}><AuthenticatedLayout /></ActiveSemesterProvider>
+}
+
+function AuthenticatedLayout() {
   // Wide screens pin the expanded sidebar beside the page; narrower ones keep the 64px rail (hidden on
   // phones) and open the sidebar over the page, so content keeps its width. Crossing the threshold
   // (resize, zoom, docking a laptop) resets the sidebar to that size's default.
@@ -126,7 +132,7 @@ export default function AppLayout() {
         className="flex flex-col flex-1 min-w-0 overflow-hidden print:block print:w-full print:overflow-visible"
       >
         <div className="print:hidden">
-          <SystemHeader activeSemester={activeSemester} sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(prev => !prev)} />
+          <SystemHeader activeSemester={activeSemester ?? null} sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(prev => !prev)} />
           <ConnectionBanner />
           <DepartmentSetupBanner user={user} />
         </div>

@@ -2,6 +2,8 @@ import { useState, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Skeleton from '../../components/ui/Skeleton';
 import DataTable from '../../components/ui/DataTable';
+import CardGrid from '../../components/ui/CardGrid';
+import Pager from '../../components/ui/Pager';
 import SearchInput from '../../components/ui/SearchInput';
 import {
   Pencil,
@@ -525,89 +527,84 @@ function CurriculumManagePage() {
       </div>
 
       <div id="curriculum-list">
-      {isLoading ? (
-        viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm space-y-4 animate-pulse">
-                <Skeleton className="h-5 w-3/4" />
-                <Skeleton className="h-4 w-1/2" />
-                <div className="pt-4 border-t border-gray-100 flex justify-between">
-                  <Skeleton className="h-4 w-20" />
-                  <Skeleton className="h-4 w-20" />
+        {viewMode === 'grid' ? (
+          <CardGrid
+            pagination={!isLoading && gridTotalPages > 1 && (
+              <Pager
+                pageIndex={currentGridPage - 1}
+                pageSize={GRID_PAGE_SIZE}
+                total={gridFilteredCurriculumList.length}
+                totalLabel="curricula"
+                onPageChange={(index) => setGridPage(index + 1)}
+              />
+            )}
+          >
+            {isLoading ? (
+              Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="grid-card-accent bg-white rounded-2xl p-6 border border-gray-200 shadow-sm space-y-4 animate-pulse">
+                  <Skeleton className="h-5 w-3/4" />
+                  <Skeleton className="h-4 w-1/2" />
+                  <div className="pt-4 border-t border-gray-100 flex justify-between">
+                    <Skeleton className="h-4 w-20" />
+                    <Skeleton className="h-4 w-20" />
+                  </div>
                 </div>
+              ))
+            ) : gridPaginatedCurriculumList.length === 0 ? (
+              <div className="col-span-full bg-white rounded-2xl p-12 border border-gray-100 text-center text-gray-400">
+                <BookOpen size={36} className="mx-auto text-gray-300 mb-2" />
+                <p className="font-semibold text-gray-600">No curriculum found</p>
               </div>
-            ))}
-          </div>
-        ) : (
+            ) : (
+              gridPaginatedCurriculumList.map((item) => (
+                <CurriculumCard
+                  key={item.id}
+                  curriculum={item}
+                  canEdit={canManageCurriculum && canAuthorCurriculum(item)}
+                  onView={setViewCurriculumId}
+                  onOpen={(c) =>
+                    navigate(
+                      canManageCurriculum && canAuthorCurriculum(c)
+                        ? `${curriculumPathFor(c.id)}?mode=edit`
+                        : curriculumPathFor(c.id),
+                    )
+                  }
+                  onEdit={(c) => {
+                    setEditingCurriculum(c);
+                    setIsEditMode(true);
+                    setIsFormModalOpen(true);
+                  }}
+                  onDuplicate={handleDuplicate}
+                  onStatusChange={handleStatusChange}
+                  onArchive={triggerArchiveConfirmation}
+                />
+              ))
+            )}
+          </CardGrid>
+        ) : isLoading ? (
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden p-6 space-y-3">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-12 w-full rounded-xl" />
             ))}
           </div>
-        )
-      ) : viewMode === 'list' ? (
-        <DataTable
-          table={table}
-          variant="card"
-          totalLabel="curricula"
-          ariaLabel="Curriculum"
-          onRowClick={(item) => setViewCurriculumId(item.id)}
-          scrollClassName="overflow-x-auto"
-          cellClassName={() => 'whitespace-nowrap'}
-          emptyState={
-            <>
-              <BookOpen size={36} className="mx-auto text-gray-300 mb-2" />
-              <p className="font-semibold text-gray-600">No curriculum found</p>
-              <p className="text-xs text-gray-400 mt-1">Try adjusting your filters or search criteria.</p>
-            </>
-          }
-        />
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {gridPaginatedCurriculumList.length === 0 ? (
-            <div className="col-span-full bg-white rounded-2xl p-12 border border-gray-100 text-center text-gray-400">
-              <BookOpen size={36} className="mx-auto text-gray-300 mb-2" />
-              <p className="font-semibold text-gray-600">No curriculum found</p>
-            </div>
-          ) : (
-            gridPaginatedCurriculumList.map((item) => (
-              <CurriculumCard
-                key={item.id}
-                curriculum={item}
-                canEdit={canManageCurriculum && canAuthorCurriculum(item)}
-                onView={setViewCurriculumId}
-                onOpen={(c) =>
-                  navigate(
-                    canManageCurriculum && canAuthorCurriculum(c)
-                      ? `${curriculumPathFor(c.id)}?mode=edit`
-                      : curriculumPathFor(c.id),
-                  )
-                }
-                onEdit={(c) => {
-                  setEditingCurriculum(c);
-                  setIsEditMode(true);
-                  setIsFormModalOpen(true);
-                }}
-                onDuplicate={handleDuplicate}
-                onStatusChange={handleStatusChange}
-                onArchive={triggerArchiveConfirmation}
-              />
-            ))
-          )}
-          {gridTotalPages > 1 && (
-            <nav aria-label="Curriculum pages" className="col-span-full flex items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white px-5 py-3 text-xs font-semibold text-gray-500 shadow-sm">
-              <span>
-                Page {currentGridPage} of {gridTotalPages} · {gridFilteredCurriculumList.length} curricula
-              </span>
-              <span className="flex gap-2">
-                <button type="button" onClick={() => setGridPage(currentGridPage - 1)} disabled={currentGridPage <= 1} className="rounded-lg border border-gray-200 px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
-                <button type="button" onClick={() => setGridPage(currentGridPage + 1)} disabled={currentGridPage >= gridTotalPages} className="rounded-lg border border-gray-200 px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
-              </span>
-            </nav>
-          )}
-        </div>
-      )}
+        ) : (
+          <DataTable
+            table={table}
+            variant="card"
+            totalLabel="curricula"
+            ariaLabel="Curriculum"
+            onRowClick={(item) => setViewCurriculumId(item.id)}
+            scrollClassName="overflow-x-auto"
+            cellClassName={() => 'whitespace-nowrap'}
+            emptyState={
+              <>
+                <BookOpen size={36} className="mx-auto text-gray-300 mb-2" />
+                <p className="font-semibold text-gray-600">No curriculum found</p>
+                <p className="text-xs text-gray-400 mt-1">Try adjusting your filters or search criteria.</p>
+              </>
+            }
+          />
+        )}
       </div>
 
       {classificationSettings && (

@@ -31,11 +31,13 @@ import api from '../../lib/api';
 import { getCachedData, hasCachedData, loadCachedData, setCachedData } from '../../lib/dataCache';
 import { invalidateCacheGroups } from '../../lib/cacheGroups';
 import { GRID_CARD_HOVER } from '../../lib/cardStyles';
+import CardGrid from '../../components/ui/CardGrid';
 import RoomDetailModal from '../../components/ui/RoomDetailModal';
 import RoomRecoveryActions from '../../components/rooms/RoomRecoveryActions';
 import RoomReassignmentPanel from '../../components/rooms/RoomReassignmentPanel';
 import { recoveryError, type RoomReassignmentActivity } from '../../lib/roomRecovery';
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
+import { useActiveSemester, useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import TruncatedDataNotice from '../../components/ui/TruncatedDataNotice';
 import { getStoredUser } from '../../lib/storedUser';
 import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
@@ -146,21 +148,29 @@ const mapApiRoom = (r: ApiRoom): Room => ({
 
 export default function Rooms() {
   const roomRevision = useLiveRevision(['rooms', 'schedules']);
+  const { semester: verifiedSemester, isLoading: checkingSemester, revision: periodRevision } = useActiveSemester();
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
   const { toast } = useToast();
   const user = getStoredUser();
-  const roomsCacheKey = `page:rooms:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}:published`;
+  const roomsCacheKey = `page:rooms:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}:published${semesterCacheSuffix}`;
   const cachedRoomsData = getCachedData<RoomsPageData>(roomsCacheKey);
   const [rooms, setRooms] = useState<Room[]>(cachedRoomsData?.rooms ?? []);
   const [departments, setDepartments] = useState<Department[]>(cachedRoomsData?.departments ?? []);
-  const [schedules, setSchedules] = useState<Schedule[]>(() => (cachedRoomsData?.schedules ?? []).filter(schedule => isVpaaApproved(schedule.status)));
+  const [loadedSchedules, setSchedules] = useState<Schedule[]>(cachedRoomsData?.schedules ?? []);
   const [activeSemester, setActiveSemester] = useState<unknown>(cachedRoomsData?.activeSemester ?? null);
   const [schedulesTruncated, setSchedulesTruncated] = useState(cachedRoomsData?.schedulesTruncated ?? false);
-  const activeSemesterId = Number((activeSemester as { id?: number | string } | null)?.id) || undefined;
-  const [isLoading, setIsLoading] = useState(!hasCachedData(roomsCacheKey));
+  const loadedSemesterId = Number((activeSemester as { id?: number | string } | null)?.id) || undefined;
+  const activeSemesterId = verifiedSemester === undefined ? loadedSemesterId : verifiedSemester?.id;
+  const schedules = useMemo(() => loadedSchedules.filter(schedule =>
+    Number(schedule.semester_id) === activeSemesterId && isVpaaApproved(schedule.status)), [activeSemesterId, loadedSchedules]);
+  const [loading, setIsLoading] = useState(!hasCachedData(roomsCacheKey));
+  const [settledKey, setSettledKey] = useState(roomsCacheKey);
+  const isLoading = checkingSemester || settledKey !== roomsCacheKey || loading;
   const [loadError, setLoadError] = useState(false);
   const [selectedRoomIdForDetail, setSelectedRoomIdForDetail] = useState<number | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [printOrigin, setPrintOrigin] = useState<'table' | 'details' | null>(null);
+  const [linkedHighlight, setLinkedHighlight] = useState<{ roomId: number; slots: LinkedSlot[]; seq: number } | null>(null);
 
   const role = user?.role?.toLowerCase() ?? '';
   const isVpaa = role === 'vpaa';
@@ -170,10 +180,23 @@ export default function Rooms() {
   const canReassignRoomSchedules = reassignsRoomSchedulesFromFacilities(role);
   const [pendingReassignmentCount, setPendingReassignmentCount] = useState(0);
   const [reassignActivity, setReassignActivity] = useState<Record<string, RoomReassignmentActivity>>({});
+  const [hiddenRoomIds, setHiddenRoomIds] = useState<Set<number> | null>(null);
+  const [recoveryRoomId, setRecoveryRoomId] = useState('');
+  const [previousPeriod, setPreviousPeriod] = useState(periodRevision);
+  if (previousPeriod !== periodRevision) {
+    setPreviousPeriod(periodRevision);
+    setSelectedRoomIdForDetail(null);
+    setIsDetailModalOpen(false);
+    setPrintOrigin(null);
+    setPendingReassignmentCount(0);
+    setReassignActivity({});
+    setHiddenRoomIds(null);
+    setRecoveryRoomId('');
+    setLinkedHighlight(null);
+  }
 
   const isProgramHead = role === 'program_head';
   const userProgramId = user?.program_id ?? null;
-  const [hiddenRoomIds, setHiddenRoomIds] = useState<Set<number> | null>(null);
 
   const location = useLocation();
   const [departmentFilter, setDepartmentFilter] = useState('');
@@ -184,7 +207,7 @@ export default function Rooms() {
   );
 
   useEffect(() => {
-    if (!isProgramHead) return;
+    if (!isProgramHead || checkingSemester) return;
     let cancelled = false;
     api.get<{ data?: { rooms?: { id: number; home_program_id: number | null; days: Record<string, { program_id: number | null }> | null }[] } }>('/program-rooms')
       .then((res) => {
@@ -202,7 +225,7 @@ export default function Rooms() {
         if (!cancelled) toast.error('Error', 'Failed to load the rooms assigned to your program.');
       });
     return () => { cancelled = true; };
-  }, [isProgramHead, userProgramId, toast]);
+  }, [isProgramHead, userProgramId, toast, checkingSemester, periodRevision]);
 
   const filteredRooms = useMemo(() => {
     if (isVpaa) return rooms;
@@ -220,9 +243,8 @@ export default function Rooms() {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedRoomId = Number(searchParams.get('room')) || null;
   const [handledRoomLink, setHandledRoomLink] = useState<number | null>(null);
-  const [linkedHighlight, setLinkedHighlight] = useState<{ roomId: number; slots: LinkedSlot[]; seq: number } | null>(null);
   if (linkedRoomId === null && handledRoomLink !== null) setHandledRoomLink(null);
-  if (linkedRoomId !== null && linkedRoomId !== handledRoomLink && filteredRooms.length > 0) {
+  if (!checkingSemester && linkedRoomId !== null && linkedRoomId !== handledRoomLink && filteredRooms.length > 0) {
     setHandledRoomLink(linkedRoomId);
     const room = filteredRooms.find(r => r.id === linkedRoomId);
     if (room) {
@@ -244,7 +266,6 @@ export default function Rooms() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [recoveryRoomId, setRecoveryRoomId] = useState('');
   const [saveError, setSaveError] = useState('');
 
   const [roomCode, setRoomCode] = useState('');
@@ -279,6 +300,8 @@ export default function Rooms() {
   }, [selectedBuilding, isEditMode, building, rooms]);
 
   useEffect(() => {
+    if (checkingSemester) return;
+    let active = true;
     const fetchData = async () => {
       try {
         const data = await loadCachedData<RoomsPageData>(roomsCacheKey, async () => {
@@ -299,6 +322,7 @@ export default function Rooms() {
             schedulesTruncated: initialDataRes.data?.schedules_truncated === true,
           };
         });
+        if (!active) return;
         setRooms(data.rooms);
         setDepartments(data.departments);
         setSchedules((data.schedules ?? []).filter(schedule => isVpaaApproved(schedule.status)));
@@ -306,14 +330,19 @@ export default function Rooms() {
         setSchedulesTruncated(data.schedulesTruncated === true);
         setLoadError(false);
       } catch {
+        if (!active) return;
         setLoadError(true);
         toast.error('Error', 'Failed to load rooms and schedules data.');
       } finally {
-        setIsLoading(false);
+        if (active) {
+          setSettledKey(roomsCacheKey);
+          setIsLoading(false);
+        }
       }
     };
     void fetchData();
-  }, [roomsCacheKey, toast, roomRevision]);
+    return () => { active = false; };
+  }, [checkingSemester, roomsCacheKey, toast, roomRevision, periodRevision]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -834,9 +863,9 @@ export default function Rooms() {
       <div id="rooms-workspace" data-building-open={selectedBuilding !== null}>
       {isLoading ? (
         viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <CardGrid>
             {Array.from({ length: 6 }).map((_, index) => (
-              <div key={index} className="bg-white border border-gray-100 rounded-2xl p-6 space-y-4 shadow-sm animate-pulse">
+              <div key={index} className="grid-card-accent bg-white border border-gray-200 rounded-2xl p-6 space-y-4 shadow-sm animate-pulse">
                 <div className="space-y-2">
                   <Skeleton className="h-4 w-32" />
                   <Skeleton className="h-3 w-20" />
@@ -848,7 +877,7 @@ export default function Rooms() {
                 </div>
               </div>
             ))}
-          </div>
+          </CardGrid>
         ) : (
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden font-sans">
             <div className="p-4 border-b border-gray-100 flex items-center justify-between">
@@ -878,8 +907,7 @@ export default function Rooms() {
               <p className="text-xs">Try adjusting your search criteria or add a room.</p>
             </div>
           ) : viewMode === 'grid' ? (
-            <>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <CardGrid pagination={<Pager {...buildingPager.pagerProps} totalLabel="buildings" pageSizeOptions={GRID_PAGE_SIZES} />}>
               {buildingPager.pageItems.map((building) => {
                 const percent = Math.round((building.availableCount / building.totalCount) * 100);
                 return (
@@ -895,7 +923,7 @@ export default function Rooms() {
                         openBuilding(building.name);
                       }
                     }}
-                    className={`bg-white border border-gray-100 rounded-2xl p-6 shadow-sm hover:shadow-md cursor-pointer flex flex-col justify-between space-y-4 group relative overflow-hidden font-sans ${GRID_CARD_HOVER}`}
+                    className={`grid-card-accent bg-white border border-gray-200 rounded-2xl p-6 shadow-sm hover:shadow-md cursor-pointer flex flex-col justify-between space-y-4 group font-sans ${GRID_CARD_HOVER}`}
                   >
                     <div className="flex items-center justify-end relative z-10">
                       <span className="text-[11px] font-bold uppercase tracking-wider bg-gray-50 text-gray-500 border border-gray-150 px-2 py-0.5 rounded-full">
@@ -946,9 +974,7 @@ export default function Rooms() {
                   </div>
                 );
               })}
-            </div>
-            <Pager {...buildingPager.pagerProps} totalLabel="buildings" variant="card" pageSizeOptions={GRID_PAGE_SIZES} />
-            </>
+            </CardGrid>
           ) : (
             <BuildingsTable
               buildings={buildings}
@@ -990,8 +1016,7 @@ export default function Rooms() {
               <p className="text-xs">Adjust search parameters or check another building.</p>
             </div>
           ) : viewMode === 'grid' ? (
-            <>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <CardGrid pagination={<Pager {...roomPager.pagerProps} totalLabel="rooms" pageSizeOptions={GRID_PAGE_SIZES} />}>
               {roomPager.pageItems.map((room) => {
                 const liveStatus = getRoomStatusToday(room.id);
                 
@@ -1011,7 +1036,7 @@ export default function Rooms() {
                       setSelectedRoomIdForDetail(room.id);
                       setIsDetailModalOpen(true);
                     }}
-                    className={`bg-white border border-gray-150 rounded-2xl p-5 shadow-sm hover:shadow-md cursor-pointer flex flex-col justify-between space-y-4 group relative overflow-hidden font-sans ${GRID_CARD_HOVER}`}
+                    className={`grid-card-accent bg-white border border-gray-200 rounded-2xl p-5 shadow-sm hover:shadow-md cursor-pointer flex flex-col justify-between space-y-4 group font-sans ${GRID_CARD_HOVER}`}
                   >
                     <div className="flex items-start justify-between relative z-10">
                       <div className="space-y-1">
@@ -1062,7 +1087,7 @@ export default function Rooms() {
                       </div>
                     </div>
 
-                    <div className="flex justify-end gap-2 border-t border-gray-100 pt-3 relative z-10" onClick={e => e.stopPropagation()}>
+                    <div className="relative z-10 flex flex-wrap justify-end gap-2 border-t border-gray-100 pt-3" onClick={e => e.stopPropagation()}>
                       <button
                         type="button"
                         aria-label={`View details of ${room.room_code}`}
@@ -1102,9 +1127,7 @@ export default function Rooms() {
                   </div>
                 );
               })}
-            </div>
-            <Pager {...roomPager.pagerProps} totalLabel="rooms" variant="card" pageSizeOptions={GRID_PAGE_SIZES} />
-            </>
+            </CardGrid>
           ) : (
             <RoomsTable
               rooms={roomsInSelectedBuilding}
@@ -1360,6 +1383,7 @@ export default function Rooms() {
           setSelectedRoomIdForDetail(null);
         }}
         roomId={selectedRoomIdForDetail}
+        semesterId={activeSemesterId ?? null}
         highlightSlots={linkedHighlight?.roomId === selectedRoomIdForDetail ? linkedHighlight.slots : undefined}
         initialViewMode="grid"
         onPrint={() => setPrintOrigin('details')}
@@ -1367,7 +1391,7 @@ export default function Rooms() {
         className="room-timetable-modal"
         initialRoom={rooms.find(room => room.id === selectedRoomIdForDetail) ?? null}
         initialSchedules={schedules}
-        initialSchedulesComplete={!schedulesTruncated}
+        initialSchedulesComplete={!isLoading && loadedSemesterId === activeSemesterId && !schedulesTruncated}
       />
       <style>{`body.room-timetable-print-only > div[role="presentation"] { visibility: hidden; }
       @page room-timetable { size: A4 landscape; margin: 0.35in; }

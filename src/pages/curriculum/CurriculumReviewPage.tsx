@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Eye, Printer } from 'lucide-react';
+import { Archive, Eye, Printer } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import {
   useReactTable,
   getCoreRowModel,
@@ -19,8 +20,11 @@ import { useToast } from '../../context/ToastContext';
 import type { Curriculum, CurriculumStatus } from '../../types/curriculum';
 import { curriculumLifecycleBadge } from '../../types/curriculum';
 import FilterBar from '../../components/ui/FilterBar';
+import { buttonClass } from '../../components/ui/buttonStyles';
 import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
+import { getStoredUserRole } from '../../lib/storedUser';
+import { ARCHIVE_MODULES } from '../vpaa/archive/archiveTypes';
 
 type ReviewTab = CurriculumStatus;
 
@@ -231,16 +235,24 @@ export default function CurriculumReviewPage() {
 
   return (
     <div className="relative">
-      <CurriculumStatusTabs
-        id="curriculum-review-tabs"
-        tabs={reviewTabs}
-        selected={selectedTab}
-        counts={tabCounts}
-        onSelect={(status) => {
-          setSelectedTab(status);
-          resetPage();
-        }}
-      />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <CurriculumStatusTabs
+          id="curriculum-review-tabs"
+          className="flex flex-wrap gap-1.5"
+          tabs={reviewTabs}
+          selected={selectedTab}
+          counts={tabCounts}
+          onSelect={(status) => {
+            setSelectedTab(status);
+            resetPage();
+          }}
+        />
+        {getStoredUserRole() === 'vpaa' && (
+          <Link to={ARCHIVE_MODULES.curriculum.path} className={buttonClass({ variant: 'secondary' })}>
+            <Archive size={15} aria-hidden="true" /> Archived Courses
+          </Link>
+        )}
+      </div>
 
       <FilterBar id="curriculum-review-filters" breakpoint="sm" className="mb-6">
         <div className="flex flex-col sm:flex-row gap-3 flex-1">

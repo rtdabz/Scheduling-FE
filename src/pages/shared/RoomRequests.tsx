@@ -1,8 +1,10 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { buttonClass } from '../../components/ui/buttonStyles';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useSearchParams } from 'react-router-dom';
 import RoomRecoveryAlerts from '../../components/rooms/RoomRecoveryAlerts';
+import RoomReassignmentPanel from '../../components/rooms/RoomReassignmentPanel';
 import RoomRequestHistory from './RoomRequestHistory';
 import {
   ArrowLeft,
@@ -18,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import DataTable from '../../components/ui/DataTable';
+import CardGrid from '../../components/ui/CardGrid';
 import { TablePager } from '../../components/ui/Pager';
 import RoomDetailContent from '../../components/ui/RoomDetailContent';
 import SearchInput from '../../components/ui/SearchInput';
@@ -122,11 +125,14 @@ export default function RoomRequests() {
   const requestRestriction = !access.ready ? 'Checking program permissions…'
     : officeManagesNoProgram(access.user) ? 'Every program is managed by its Program Head. Only the Program Heads can send room requests.' : null;
   const canRequest = hasStoredCapability('room.request');
+  const isSecretary = access.user?.role === 'secretary';
+  const canReviewRecovery = isSecretary && hasStoredCapability('schedule.view');
   const departmentId = getStoredUserDepartmentId();
   const loadSequence = useRef(0);
   const semesterRevision = useLiveRevision(['settings'], true);
 
-  const cacheKey = `page:rooms:room-requests:${departmentId ?? 'all'}`;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const cacheKey = `page:rooms:room-requests:${departmentId ?? 'all'}` + semesterCacheSuffix;
   const [cached] = useState(() => {
     const data = getCachedData<RoomRequestsPageData>(cacheKey);
     if (data?.timeGrid) configureTimeGrid(data.timeGrid);
@@ -477,14 +483,13 @@ export default function RoomRequests() {
   });
 
   const renderDepartmentGrid = () => (
-    <div className="space-y-4">
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    <CardGrid pagination={<TablePager table={departmentTable} totalLabel="departments" />}>
       {departmentTable.getRowModel().rows.map(({ original: department }) => {
         const assignedRooms = rooms.filter((room) => room.department_id === department.id);
         return (
           <article
             key={department.id}
-            className={`bg-white border border-gray-100 rounded-2xl p-6 shadow-sm cursor-pointer flex flex-col justify-between space-y-4 group relative overflow-hidden font-sans ${GRID_CARD_HOVER}`}
+            className={`grid-card-accent bg-white border border-gray-200 rounded-2xl p-6 shadow-sm cursor-pointer flex flex-col justify-between space-y-4 group font-sans ${GRID_CARD_HOVER}`}
             onClick={() => openDepartment(department)}
           >
             {department.logo && (
@@ -514,9 +519,7 @@ export default function RoomRequests() {
       {sortedDepartments.length === 0 && (
         <EmptyState title="No departments found" description="Try adjusting your search criteria." />
       )}
-    </div>
-    <TablePager table={departmentTable} totalLabel="departments" variant="card" />
-    </div>
+    </CardGrid>
   );
 
   const renderRooms = () => (
@@ -559,8 +562,7 @@ export default function RoomRequests() {
           rowClassName={() => 'group'}
         />
       ) : (
-        <>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <CardGrid pagination={<TablePager table={roomTable} totalLabel="rooms" />}>
           {roomTable.getRowModel().rows.map(({ original: room }) => {
             const deptLogo = room.department?.logo || (room.department_id ? departments.find((d) => d.id === room.department_id)?.logo : null) || selectedDepartment?.logo || null;
 
@@ -568,7 +570,7 @@ export default function RoomRequests() {
               <div
                 key={room.id}
                 onClick={() => setSelectedRoom(room)}
-                className={`bg-white border border-gray-150 rounded-2xl p-5 shadow-sm cursor-pointer flex flex-col justify-between space-y-4 group relative overflow-hidden font-sans ${GRID_CARD_HOVER}`}
+                className={`grid-card-accent bg-white border border-gray-200 rounded-2xl p-5 shadow-sm cursor-pointer flex flex-col justify-between space-y-4 group font-sans ${GRID_CARD_HOVER}`}
               >
                 {deptLogo && (
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 p-4 overflow-hidden">
@@ -612,9 +614,7 @@ export default function RoomRequests() {
               </div>
             );
           })}
-        </div>
-        <TablePager table={roomTable} totalLabel="rooms" variant="card" />
-        </>
+        </CardGrid>
       )}
     </div>
   );
@@ -628,6 +628,13 @@ export default function RoomRequests() {
       />
       <div className="flex flex-wrap items-center gap-3">
         <RequestsButton count={pendingFromOthers} onClick={() => setShowRequests(true)} />
+        {canReviewRecovery && (
+          <RoomRecoveryAlerts onReview={() => setSearchParams(current => {
+            const next = new URLSearchParams(current);
+            next.set('recovery', 'open');
+            return next;
+          }, { replace: true })} />
+        )}
 
         <div className="flex items-center bg-gray-100/90 border border-gray-200 rounded-xl p-1">
           <button
@@ -769,16 +776,17 @@ export default function RoomRequests() {
 
   return (
     <div className="space-y-6">
-      <RoomRecoveryAlerts />
+      {!isSecretary && <RoomRecoveryAlerts />}
       {filterBar}
+      {canReviewRecovery && searchParams.has('recovery') && <RoomReassignmentPanel semesterId={semesterId ?? undefined} />}
 
       {selectedDepartment ? (
         renderRooms()
       ) : isLoading ? (
         viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <CardGrid>
             {Array.from({ length: 6 }).map((_, index) => (
-              <div key={index} className="bg-white border border-gray-100 rounded-2xl p-6 space-y-4 shadow-sm animate-pulse">
+              <div key={index} className="grid-card-accent bg-white border border-gray-200 rounded-2xl p-6 space-y-4 shadow-sm animate-pulse">
                 <div className="flex items-center gap-3">
                   <Skeleton className="h-10 w-10 rounded-xl" />
                   <div className="space-y-2">
@@ -793,7 +801,7 @@ export default function RoomRequests() {
                 </div>
               </div>
             ))}
-          </div>
+          </CardGrid>
         ) : (
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden font-sans">
             <div className="p-4 border-b border-gray-100 flex items-center justify-between">

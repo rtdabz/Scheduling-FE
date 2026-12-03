@@ -80,6 +80,9 @@ export default function EditCourseModal({
 
     setError(null);
 
+    const owningProgramId = courseCategory === 'minor' && course.category === 'major'
+      ? null
+      : Number(programId) || null;
     await onSave({
       courseId: course.id,
       courseCode: trimmedCode,
@@ -87,7 +90,7 @@ export default function EditCourseModal({
       courseCategory,
       lecUnits: Number(lecUnits),
       labUnits: Number(labUnits),
-      programId: courseCategory === 'major' && programId ? Number(programId) : null,
+      programId: owningProgramId,
     });
 
     onClose();

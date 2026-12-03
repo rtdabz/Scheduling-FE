@@ -5,6 +5,7 @@ import api from '../lib/api';
 import { buildInstructorTimetablePdf } from '../pages/ClassSchedules/SchedulerPanel/instructorTimetablePdf';
 import { openPdfPreview } from '../lib/pdfPreview';
 import { clearDataCache, setCachedData } from '../lib/dataCache';
+import { LIVE_UPDATE_EVENT } from '../lib/liveUpdates';
 
 const { toast, show, close } = vi.hoisted(() => ({
   toast: { error: vi.fn() }, show: vi.fn(), close: vi.fn(),
@@ -21,26 +22,27 @@ const schedule = (facultyId: number) => ({ id: facultyId, faculty_id: facultyId,
   semester_id: 1, section_id: 1, room_id: 1, day: 'Monday', start_time: '07:00:00', end_time: '09:00:00',
   course: { course_code: `C${facultyId}`, course_name: 'Course' } });
 const props = { facultyId: 1, facultyName: 'First Instructor', isOpen: true, onClose: vi.fn() };
+const activeSemester = { id: 1, academic_year: '2026-2027', semester: '1st' };
 
 beforeEach(() => {
   clearDataCache();
   show.mockResolvedValue(undefined);
   vi.mocked(buildInstructorTimetablePdf).mockResolvedValue(new Blob(['pdf']));
   vi.mocked(api.get).mockImplementation(async (url, config) => ({ data: url === '/departments'
-    ? [] : [schedule(config?.params.faculty_id)] }));
+    ? [] : url === '/semesters/active' ? activeSemester : [schedule(config?.params.faculty_id)] }));
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('instructor timetable printing', () => {
   it('prints and counts only VPAA-approved meetings from a mixed response', async () => {
-    vi.mocked(api.get).mockImplementation(async (url) => ({ data: url === '/departments' ? [] : [
+    vi.mocked(api.get).mockImplementation(async (url) => ({ data: url === '/departments' ? [] : url === '/semesters/active' ? activeSemester : [
       schedule(1), { ...schedule(1), id: 2, status: 'approved_by_dean' },
       { ...schedule(1), id: 3, status: 'draft' }, { ...schedule(1), id: 4, status: undefined },
     ] }));
     render(<InstructorTimetableModal {...props} />);
     await screen.findByText('1 Assigned Class');
     expect(api.get).toHaveBeenCalledWith('/schedules', expect.objectContaining({
-      params: expect.objectContaining({ view: 'gantt' }),
+      params: expect.objectContaining({ view: 'gantt', semester_id: 1 }),
     }));
     fireEvent.click(screen.getByRole('button', { name: 'Print Timetable' }));
     await waitFor(() => expect(buildInstructorTimetablePdf).toHaveBeenCalledOnce());
@@ -50,13 +52,28 @@ describe('instructor timetable printing', () => {
   it('passes the active semester so the printed timetable shows the academic year', async () => {
     const semester = { id: 7, academic_year: '2026-2027', semester: '1st' };
     vi.mocked(api.get).mockImplementation(async (url, config) => ({ data: url === '/departments'
-      ? [] : url === '/semesters/active' ? semester : [schedule(config?.params.faculty_id)] }));
+      ? [] : url === '/semesters/active' ? semester : [{ ...schedule(config?.params.faculty_id), semester_id: 7 }] }));
     render(<InstructorTimetableModal {...props} />);
     await screen.findByText('1 Assigned Class');
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/semesters/active'));
     fireEvent.click(screen.getByRole('button', { name: 'Print Timetable' }));
     await waitFor(() => expect(buildInstructorTimetablePdf).toHaveBeenCalledOnce());
     expect(vi.mocked(buildInstructorTimetablePdf).mock.calls[0][0].activeSemester).toEqual(semester);
+  });
+
+  it('reloads the open timetable for the new term and prints only its rows', async () => {
+    render(<InstructorTimetableModal {...props} />);
+    await screen.findByText('1 Assigned Class');
+    const next = { ...activeSemester, id: 2, academic_year: '2027-2028' };
+    vi.mocked(api.get).mockImplementation(async (url) => ({ data: url === '/semesters/active' ? next
+      : url === '/departments' ? [] : [schedule(1), { ...schedule(1), id: 2, semester_id: 2, course: { course_code: 'NEW101' } }] }));
+    await act(async () => { window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['settings'] } })); });
+    await screen.findByText(/AY 2027-2028/);
+    expect(screen.getByText('1 Assigned Class')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Print Timetable' }));
+    await waitFor(() => expect(buildInstructorTimetablePdf).toHaveBeenCalledWith(expect.objectContaining({
+      activeSemester: next, schedules: [expect.objectContaining({ courseCode: 'NEW101' })],
+    })));
   });
 
   it('prevents stale printing while another instructor loads and after a load failure', async () => {

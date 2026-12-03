@@ -281,6 +281,44 @@ const bookingOf = (schedule: ScheduleItem, departments: Department[], fallbackCo
   end: slotToTime24h(schedule.startSlot + schedule.durationSlots),
 });
 
+export const createFacultyConflictCheck = (
+  targets: ScheduleItem[],
+  bookings: ScheduleItem[],
+  faculties: Faculty[],
+  departments: Department[],
+) => {
+  const targetsById = new Map(targets.map((schedule) => [schedule.id, schedule]));
+  const facultyById = new Map(faculties.map((faculty) => [String(faculty.id), faculty]));
+  const bookingsByFaculty = new Map<string, ScheduleItem[]>();
+  for (const booking of bookings) {
+    if (!booking.facultyId) continue;
+    const existing = bookingsByFaculty.get(booking.facultyId);
+    if (existing) existing.push(booking);
+    else bookingsByFaculty.set(booking.facultyId, [booking]);
+  }
+
+  return (facultyId: string, scheduleId: string): string | null => {
+    const target = targetsById.get(scheduleId);
+    if (!target) return null;
+    const faculty = facultyById.get(facultyId);
+    if (isOutsideFacultyAvailability(faculty, target.dayIndex, target.startSlot, target.durationSlots)) {
+      return availabilityWarningMessage(faculty?.name ?? "the selected instructor");
+    }
+
+    const endSlot = target.startSlot + target.durationSlots;
+    const conflict = bookingsByFaculty.get(facultyId)?.find((booking) =>
+      booking.id !== scheduleId && !isLinkedMeetingBlock(target, booking)
+      && target.dayIndex === booking.dayIndex && target.startSlot < booking.startSlot + booking.durationSlots
+      && booking.startSlot < endSlot,
+    );
+    return conflict ? instructorConflictMessage(
+      faculty?.name,
+      slotOf(target.dayIndex, target.startSlot, target.durationSlots),
+      bookingOf(conflict, departments),
+    ) : null;
+  };
+};
+
 export const getConflictedScheduleMap = (
   schedules: ScheduleItem[],
   subjects: Subject[],
@@ -613,32 +651,10 @@ export const useConflict = ({
     return null;
   }, [faculties, subjects, sections, schedules, rooms, departments, fieldCourseAssignmentEnabled, fieldCourseCodes, sundayClassesEnabled]);
 
-  const checkFacultyConflict = useCallback((facultyId: string, scheduleId: string): string | null => {
-    const target = schedules.find((s) => s.id === scheduleId);
-    if (!target) return null;
-    const targetFaculty = faculties.find((f) => String(f.id) === String(facultyId));
-    if (isOutsideFacultyAvailability(targetFaculty, target.dayIndex, target.startSlot, target.durationSlots)) {
-      return availabilityWarningMessage(targetFaculty?.name ?? "the selected instructor");
-    }
-
-    const endSlot = target.startSlot + target.durationSlots;
-    for (const s of schedules) {
-      if (s.id === scheduleId) continue;
-      if (isLinkedMeetingBlock(target, s)) continue;
-      if (s.facultyId !== facultyId) continue;
-      const sEnd = s.startSlot + s.durationSlots;
-      const overlaps = target.dayIndex === s.dayIndex && target.startSlot < sEnd && s.startSlot < endSlot;
-      if (overlaps) {
-        const fac = faculties.find((f) => String(f.id) === String(facultyId));
-        return instructorConflictMessage(
-          fac?.name,
-          slotOf(target.dayIndex, target.startSlot, target.durationSlots),
-          bookingOf(s, departments)
-        );
-      }
-    }
-    return null;
-  }, [schedules, faculties, departments]);
+  const checkFacultyConflict = useMemo(
+    () => createFacultyConflictCheck(schedules, schedules, faculties, departments),
+    [schedules, faculties, departments],
+  );
 
   const checkMoveConflict = useCallback((scheduleId: string, dayIndex: number, startSlot: number): ConflictResult => {
     const schedule = schedules.find((item) => item.id === scheduleId);

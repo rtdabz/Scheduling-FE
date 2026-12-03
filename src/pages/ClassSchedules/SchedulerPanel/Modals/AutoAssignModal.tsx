@@ -1,3 +1,4 @@
+import { usePeriodConfirmation } from "../../../../hooks/usePeriodConfirmation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Ban, BookOpen, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, Info, Layers3, ListChecks, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Save, Search, Scale, SlidersHorizontal, UserCheck, UserRound, Users, X } from 'lucide-react';
@@ -44,6 +45,7 @@ interface AutoAssignModalProps {
   onRemoveAssignment?: (scheduleIds: string[]) => Promise<boolean>;
   /** When set, the list is auto-saved to the server for this department and semester and restored on reopen. */
   draftScope?: DraftScope | null;
+  prepareDraft?: boolean;
 }
 
 interface SectionGroup {
@@ -217,8 +219,10 @@ export default function AutoAssignModal({
   onAssign,
   onRemoveAssignment,
   draftScope = null,
+  prepareDraft = false,
 }: AutoAssignModalProps) {
-  const { confirm, toast } = useToast();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
   const faculties = useMemo(
     () => providedFaculties.filter((faculty) => (
       programId === null || Number(faculty.programId ?? 0) === Number(programId)
@@ -238,7 +242,8 @@ export default function AutoAssignModal({
   // Narrow screens only (see AutoAssignModal.css): folds the instructor list into a rail so the sections table gets the width.
   const [instructorsCollapsed, setInstructorsCollapsed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const draftStore = useInstructorAssignmentDraft(draftScope, isOpen);
+  const draftStore = useInstructorAssignmentDraft(draftScope, isOpen, prepareDraft);
+  const draftPending = Boolean(draftScope && prepareDraft && !draftStore.loaded);
   // Auto-save starts only once the saved progress has been restored into the form.
   const [draftReady, setDraftReady] = useState(false);
   const handleClose = () => {
@@ -247,6 +252,7 @@ export default function AutoAssignModal({
   };
   useWorkflowDialog(dialogRef, isOpen, handleClose, facultyActionSlotId === "bulk");
 
+  const subjectsById = useMemo(() => new Map(subjects.map((subject) => [subject.id, subject])), [subjects]);
   const groups = useMemo<SectionGroup[]>(() => {
     const map = new Map<string, SectionGroup>();
     schedules.forEach((schedule) => {
@@ -259,7 +265,7 @@ export default function AutoAssignModal({
       map.set(key, {
         key,
         courseId: schedule.courseId,
-        yearLevel: Number(subjects.find((subject) => subject.id === schedule.courseId)?.yearLevel ?? 1),
+        yearLevel: Number(subjectsById.get(schedule.courseId)?.yearLevel ?? 1),
         sectionId: schedule.sectionId,
         sectionName: schedule.sectionName,
         courseCode: schedule.courseCode,
@@ -279,7 +285,7 @@ export default function AutoAssignModal({
           : null,
       }))
       .sort((left, right) => left.courseCode.localeCompare(right.courseCode) || left.sectionName.localeCompare(right.sectionName));
-  }, [schedules, subjects]);
+  }, [schedules, subjectsById]);
 
   const courseOptions = useMemo(() => {
     const ids = new Set(groups.filter((group) => group.yearLevel === Number(yearLevel)).map((group) => group.courseId));
@@ -313,6 +319,7 @@ export default function AutoAssignModal({
   }, [assignments, faculties]);
 
   const checkedAssignments = useMemo(() => {
+    if (!isOpen || draftPending || assignments.length === 0) return [];
     const scheduleById = new Map(schedules.map((schedule) => [schedule.id, schedule]));
     const schedulesOf = (assignment: QueuedAssignment) => assignment.scheduleIds
       .map((scheduleId) => scheduleById.get(scheduleId))
@@ -332,7 +339,7 @@ export default function AutoAssignModal({
       }
       return { ...assignment, conflict };
     });
-  }, [assignments, checkFacultyConflict, schedules]);
+  }, [assignments, checkFacultyConflict, draftPending, isOpen, schedules]);
 
   /**
    * Rebuilds the saved list, keeping only unfinished work: classes that still exist, still have
@@ -432,9 +439,9 @@ export default function AutoAssignModal({
 
   const selectedFaculty = faculties.find((faculty) => faculty.id === facultyId);
   const currentLoad = facultyLoads.get(facultyId) ?? 0;
-  const courseGroups = useMemo(() => groups.filter((group) =>
-    group.yearLevel === Number(yearLevel) && group.courseId === courseId,
-  ), [courseId, groups, yearLevel]);
+  const courseGroups = useMemo(() => isOpen && !draftPending
+    ? groups.filter((group) => group.yearLevel === Number(yearLevel) && group.courseId === courseId)
+    : [], [courseId, draftPending, groups, isOpen, yearLevel]);
 
   const queuedKeys = new Set(assignments.map((assignment) => assignment.key));
   const getIssue = (group: SectionGroup): string | null => {
@@ -458,7 +465,7 @@ export default function AutoAssignModal({
 
     if (selectedFaculty) {
       const subject = subjectForSchedule(
-        subjects.find((item) => item.id === group.courseId),
+        subjectsById.get(group.courseId),
         group.schedules[0],
       );
       const eligibility = facultyEligibilityForSubject(
@@ -686,7 +693,7 @@ export default function AutoAssignModal({
 
         <WizardProgressStepper currentStep={step} steps={steps} ariaLabel="Auto-assign instructor steps" />
 
-        <main className="assign-modal-body workflow-body" aria-busy={isSaving} inert={isSaving}>
+        <main className="assign-modal-body workflow-body" aria-busy={isSaving || draftPending} inert={isSaving || draftPending}>
           {step === 1 && (
             <div className="assign-columns assign-select-columns" data-instructors-collapsed={instructorsCollapsed}>
               <InstructorList faculties={faculties} departmentId={departmentId} facultyId={facultyId} facultyLoads={facultyLoads} onSelect={selectFaculty} collapsed={instructorsCollapsed} onToggleCollapsed={() => setInstructorsCollapsed((current) => !current)} />
@@ -751,17 +758,17 @@ export default function AutoAssignModal({
               {step > 1 ? <><ChevronLeft className="h-4 w-4" /> Back</> : "Cancel"}
             </button>
             {step === 1 && (
-              <button type="button" onClick={() => setStep(2)} disabled={assignments.length === 0} className="assign-button assign-button-primary">
+              <button type="button" onClick={() => setStep(2)} disabled={draftPending || assignments.length === 0} className="assign-button assign-button-primary">
                 Review {assignments.length > 0 && `(${assignments.length})`} <ChevronRight className="h-4 w-4" />
               </button>
             )}
             {step === 2 && (
-              <button type="button" onClick={() => setStep(3)} disabled={assignments.length === 0} className="assign-button assign-button-primary">
+              <button type="button" onClick={() => setStep(3)} disabled={draftPending || assignments.length === 0} className="assign-button assign-button-primary">
                 Continue <ChevronRight className="h-4 w-4" />
               </button>
             )}
             {step === 3 && (
-              <button type="button" onClick={saveAssignments} disabled={isSaving || assignments.length === 0 || hasBlockedAssignments} className="assign-button assign-button-primary">
+              <button type="button" onClick={saveAssignments} disabled={isSaving || draftPending || assignments.length === 0 || hasBlockedAssignments} className="assign-button assign-button-primary">
                 {isSaving ? <LoadingSpinner className="h-4 w-4" /> : <Save className="h-4 w-4" />} {isSaving ? "Saving..." : "Save Assignments"}
               </button>
             )}

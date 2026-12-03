@@ -1,6 +1,9 @@
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import FacultyAvailabilityPanel from '../../../../components/faculty/FacultyAvailabilityPanel';
 import { clearDataCache } from '../../../../lib/dataCache';
+import { publishSavedInstructorAvailability } from '../../../../lib/instructorAvailabilitySync';
+import { publishLiveTopics, stopLiveUpdates } from '../../../../lib/liveUpdates';
 import type { ApiScheduleRecord } from '../types';
 import type { InitialDataResponse } from './initialDataMapper';
 import { useScheduler } from './useScheduler';
@@ -11,7 +14,6 @@ const { get, put, patch, toast, confirm } = vi.hoisted(() => ({
 }));
 vi.mock('../../../../lib/api', () => ({ default: { get, put, patch } }));
 vi.mock('../../../../context/ToastContext', () => ({ useToast: () => ({ toast, confirm }) }));
-vi.mock('../../../../hooks/useLiveRefresh', () => ({ useLiveRefresh: vi.fn() }));
 vi.mock('../../../../lib/conflicts', () => ({
   fetchConflicts: vi.fn().mockResolvedValue([]), fetchResolvedConflicts: vi.fn().mockResolvedValue([]),
   resolvedScheduleIds: () => new Set(),
@@ -61,7 +63,10 @@ beforeEach(() => {
     return Promise.resolve({ data: { schedules: payload.schedules } });
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  stopLiveUpdates();
+});
 
 const loadScheduler = async () => {
   const hook = renderHook(() => useScheduler());
@@ -69,6 +74,134 @@ const loadScheduler = async () => {
   expect(hook.result.current.schedules).toHaveLength(payload.schedules.length);
   return hook;
 };
+
+describe('scheduler availability updates', () => {
+  const addedWindow = { id: 1, faculty_id: 10, day_index: 0, start_time: '07:00:00', end_time: '09:00:00' };
+
+  beforeEach(() => {
+    payload.faculties = [{ ...faculty, employment_type: 'part-time', standard_availabilities: [
+      { day_index: 0, start_time: '17:30:00', end_time: '20:30:00' },
+    ] }];
+    payload.sections = [{ id: 30, section_name: 'BSHM 2A', year_level: 2, semester: '1st', semester_id: 1, department_id: 8 }];
+    payload.schedules = [meeting(1, { faculty_id: null, faculty: null })];
+  });
+
+  it('uses the saved window while the faculty-only refresh is still pending', async () => {
+    const { result } = await loadScheduler();
+    expect(result.current.checkFacultyConflict('10', '1')).toContain('available time');
+
+    let finishFacultyRefresh: ((response: { data: InitialDataResponse }) => void) | undefined;
+    const savedPayload = { ...payload, faculties: [{ ...payload.faculties[0], availabilities: [addedWindow] }] };
+    get.mockImplementation((url: string, config?: { params?: { include?: string } }) => {
+      if (url === '/faculties/10/availabilities') {
+        return Promise.resolve({ data: {
+          faculty_id: 10, employment_type: 'part-time', opening_time: '07:00:00', closing_time: '21:00:00',
+          availability_revision: 'before', availabilities: [], standard_availabilities: payload.faculties[0].standard_availabilities,
+        } });
+      }
+      if (url !== '/initial-data') return Promise.resolve({ data: {} });
+      if (config?.params?.include === 'schedules,sections') {
+        return Promise.resolve({ data: { ...payload, schedules: [meeting(1, {
+          faculty_id: null, faculty: null, start_time: '07:30:00',
+        })] } });
+      }
+      if (config?.params?.include === 'faculties') return new Promise(resolve => { finishFacultyRefresh = resolve; });
+      throw new Error('Availability must not reload the full timetable.');
+    });
+    get.mockClear();
+    put.mockResolvedValue({ data: { availabilities: [addedWindow] } });
+    render(<FacultyAvailabilityPanel facultyId={10} facultyName="Vincent Masayon" employmentType="part-time" canEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add window' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Teaching Availability' }));
+    const monday = dialog.getByRole('heading', { name: 'Monday' }).parentElement!;
+    fireEvent.click(within(monday).getByRole('button', { name: 'Add window' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Monday window end' }));
+    fireEvent.click(within(dialog.getByRole('listbox', { name: 'Hour' })).getByRole('option', { name: '9 AM' }));
+    fireEvent.click(within(dialog.getByRole('listbox', { name: 'Minute' })).getByRole('option', { name: '00' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Set time' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Save Availability' }));
+    await screen.findByText('Added windows');
+    await waitFor(() => expect(result.current.checkFacultyConflict('10', '1')).toBeNull());
+    expect(put).toHaveBeenCalledWith('/faculties/10/availabilities', {
+      expected_revision: 'before',
+      availabilities: [{ day_index: 0, start_time: '07:00', end_time: '09:00' }],
+    });
+
+    await waitFor(() => expect(finishFacultyRefresh).toBeDefined());
+    await act(async () => { await result.current.refreshSchedules(); });
+    const refreshedSchedule = result.current.schedules[0];
+    await act(async () => { finishFacultyRefresh?.({ data: savedPayload }); });
+
+    expect(get.mock.calls.filter(([url, config]) => url === '/initial-data' && !config?.params?.include)).toHaveLength(0);
+    expect(result.current.schedules[0]).toBe(refreshedSchedule);
+    expect(result.current.checkFacultyConflict('10', '1')).toBeNull();
+  });
+
+  it('uses the saved window when returning to a cached timetable before the full GET completes', async () => {
+    const previous = await loadScheduler();
+    expect(previous.result.current.checkFacultyConflict('10', '1')).toContain('available time');
+    previous.unmount();
+
+    let finishReload: ((response: { data: InitialDataResponse }) => void) | undefined;
+    const savedPayload = { ...payload, faculties: [{ ...payload.faculties[0], availabilities: [addedWindow] }] };
+    get.mockImplementation((url: string, config?: { params?: { include?: string } }) => {
+      if (url !== '/initial-data') return Promise.resolve({ data: {} });
+      if (config?.params?.include) return Promise.resolve({ data: savedPayload });
+      return new Promise(resolve => { finishReload = resolve; });
+    });
+    publishSavedInstructorAvailability({ faculty_id: 10, availabilities: [addedWindow] });
+
+    const { result } = renderHook(() => useScheduler());
+    expect(finishReload).toBeDefined();
+    expect(result.current.schedules).toHaveLength(1);
+    expect(result.current.checkFacultyConflict('10', '1')).toBeNull();
+    await act(async () => { finishReload?.({ data: savedPayload }); });
+    expect(result.current.checkFacultyConflict('10', '1')).toBeNull();
+  });
+
+  it('keeps the saved window when an older full refresh finishes after the save', async () => {
+    const { result } = await loadScheduler();
+    let finishOlderRead: ((response: { data: InitialDataResponse }) => void) | undefined;
+    const stale = payload;
+    const saved = { ...payload, faculties: [{ ...payload.faculties[0], availabilities: [addedWindow] }] };
+    get.mockImplementation((url: string, config?: { params?: { include?: string } }) => {
+      if (url !== '/initial-data') return Promise.resolve({ data: {} });
+      if (config?.params?.include) return Promise.resolve({ data: saved });
+      return new Promise(resolve => { finishOlderRead = resolve; });
+    });
+
+    let olderRead: Promise<void> | undefined;
+    act(() => { olderRead = result.current.refreshData({ silent: true }); });
+    act(() => publishSavedInstructorAvailability({ faculty_id: 10, availabilities: [addedWindow] }));
+    await act(async () => {
+      finishOlderRead?.({ data: stale });
+      await olderRead;
+    });
+    expect(result.current.checkFacultyConflict('10', '1')).toBeNull();
+  });
+
+  it('clears the open assignment warning when a timetable-only request supersedes a full refresh', async () => {
+    const { result } = await loadScheduler();
+    act(() => result.current.handleScheduleCardClick('1'));
+    act(() => result.current.handlePopupFacultyChange('10'));
+    expect(result.current.popupConflictWarning).toContain('available time');
+
+    payload = { ...payload, faculties: [{ ...payload.faculties[0], availabilities: [addedWindow] }] };
+    let finishFullRefresh: ((response: { data: InitialDataResponse }) => void) | undefined;
+    get.mockImplementation((url: string, config?: { params?: { include?: string } }) => {
+      if (url !== '/initial-data') return Promise.resolve({ data: {} });
+      if (config?.params?.include) return Promise.resolve({ data: payload });
+      return new Promise(resolve => { finishFullRefresh = resolve; });
+    });
+    act(() => publishLiveTopics(['faculty', 'assignments', 'schedules']));
+    await waitFor(() => expect(finishFullRefresh).toBeDefined());
+    await act(async () => { await result.current.refreshSchedules(); });
+    await act(async () => { finishFullRefresh?.({ data: payload }); });
+
+    expect(result.current.facultyAssignmentPopup?.facultyId).toBe('10');
+    expect(result.current.popupConflictWarning).toBe('');
+  });
+});
 
 describe('scheduler instructor mutations', () => {
   it('keeps hidden classes in conflict inputs while refusing assignment and bulk saves', async () => {

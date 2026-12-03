@@ -21,6 +21,7 @@ import {
   Archive,
   Trash2,
   KeyRound,
+  UserRound,
 } from 'lucide-react';
 import {
   useReactTable,
@@ -31,6 +32,7 @@ import {
 } from '@tanstack/react-table';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import DataTable from '../../components/ui/DataTable';
+import CardGrid from '../../components/ui/CardGrid';
 import { TablePager } from '../../components/ui/Pager';
 import TableActionButton from '../../components/ui/TableActionButton';
 import api from '../../lib/api';
@@ -144,6 +146,9 @@ interface UsersPageData {
   programs: Program[];
 }
 
+const GRID_PAGE_SIZE = 6;
+const GRID_PAGE_SIZE_OPTIONS = [GRID_PAGE_SIZE];
+
 const DISPLAY_ROLE_MAP: Record<string, string> = {
   'dean': 'Dean',
   'program_head': 'Program Head',
@@ -238,11 +243,16 @@ export default function VpaaUsers() {
   const [globalFilter, setGlobalFilter] = useState('');
   const [sorting, setSorting] = useState<SortingState>([]);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
+  const [gridPagination, setGridPagination] = useState({ pageIndex: 0, pageSize: GRID_PAGE_SIZE });
+  const [listPagination, setListPagination] = useState({ pageIndex: 0, pageSize: 10 });
+  const pagination = viewMode === 'grid' ? gridPagination : listPagination;
+  const setPagination = viewMode === 'grid' ? setGridPagination : setListPagination;
 
-  useEffect(() => {
+  function changeViewMode(nextView: typeof viewMode) {
+    if (nextView === viewMode) return;
     setPagination(prev => ({ ...prev, pageIndex: 0 }));
-  }, [viewMode]);
+    setViewMode(nextView);
+  }
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -307,7 +317,6 @@ export default function VpaaUsers() {
   };
 
   const previewName = formatPersonName(formData);
-  const previewInitials = `${formData.first_name.trim().charAt(0)}${formData.last_name.trim().charAt(0)}`.toUpperCase();
 
   const openCreateModal = () => {
     setIsEditMode(false);
@@ -795,13 +804,6 @@ export default function VpaaUsers() {
     }
   };
 
-  const getInitials = (fullName: string) => {
-    const parts = fullName.trim().split(/\s+/);
-    if (parts.length === 0 || !parts[0]) return 'U';
-    if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
-    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
-  };
-
   const columns = useMemo<ColumnDef<User>[]>(
     () => [
       {
@@ -811,14 +813,13 @@ export default function VpaaUsers() {
         cell: info => {
           const nameStr = info.getValue() as string;
           const userObj = info.row.original;
-          const initials = getInitials(nameStr);
           return (
             <div className="flex items-center gap-3">
               {userObj.profile_picture ? (
                 <img src={userObj.profile_picture} alt={nameStr} className="w-8 h-8 rounded-full object-cover border border-gray-200 shadow-sm shrink-0" />
               ) : (
-                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#4e0a10] to-[#C9952A] flex items-center justify-center text-white font-bold text-xs shadow-sm flex-shrink-0">
-                  {initials}
+                <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center shrink-0">
+                  <UserRound className="w-4 h-4" aria-hidden="true" />
                 </div>
               )}
               <span className="font-bold text-gray-800">{nameStr}</span>
@@ -999,7 +1000,10 @@ export default function VpaaUsers() {
       <FilterBar className="mb-6">
         <SearchInput
           value={globalFilter}
-          onChange={(e) => setGlobalFilter(e.target.value)}
+          onChange={(e) => {
+            setGlobalFilter(e.target.value);
+            table.setPageIndex(0);
+          }}
           placeholder="Search name, username, or role..."
         />
 
@@ -1007,7 +1011,7 @@ export default function VpaaUsers() {
           <div className="flex items-center bg-gray-100/90 border border-gray-200 rounded-xl p-1">
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
+              onClick={() => changeViewMode('grid')}
               aria-pressed={viewMode === 'grid'}
               className={`selection-indicator p-2 rounded-lg transition-all duration-200 cursor-pointer ${
                 viewMode === 'grid'
@@ -1020,7 +1024,7 @@ export default function VpaaUsers() {
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('list')}
+              onClick={() => changeViewMode('list')}
               aria-pressed={viewMode === 'list'}
               className={`selection-indicator p-2 rounded-lg transition-all duration-200 cursor-pointer ${
                 viewMode === 'list'
@@ -1044,11 +1048,10 @@ export default function VpaaUsers() {
       </FilterBar>
 
       {viewMode === 'grid' ? (
-        <>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
+        <CardGrid pagination={!isLoading && <TablePager table={table} totalLabel="users" pageSizeOptions={GRID_PAGE_SIZE_OPTIONS} />}>
           {isLoading ? (
-            Array.from({ length: 6 }).map((_, idx) => (
-              <div key={idx} className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4 animate-pulse">
+            Array.from({ length: GRID_PAGE_SIZE }).map((_, idx) => (
+              <div key={idx} className="grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 space-y-4 animate-pulse">
                 <div className="flex items-center gap-3">
                   <Skeleton className="w-11 h-11 rounded-full" />
                   <div className="space-y-2 flex-1">
@@ -1067,7 +1070,6 @@ export default function VpaaUsers() {
           ) : (
             table.getRowModel().rows.map(row => {
               const u = row.original;
-              const initials = getInitials(u.name);
               const deptLogo = u.department_logo || departments.find(d => d.id === u.department_id)?.logo || null;
               const program = programs.find(pr => String(pr.id) === String(u.program_id)) ?? null;
               let badgeColor = 'bg-blue-100 text-blue-800 border border-blue-200/50';
@@ -1083,7 +1085,7 @@ export default function VpaaUsers() {
                   onClick={() => {
                     openDetailModal(u);
                   }}
-                  className={`bg-white rounded-2xl border border-gray-100 p-6 flex flex-col justify-between space-y-4 font-sans relative group shadow-sm hover:shadow-md overflow-hidden cursor-pointer ${GRID_CARD_HOVER}`}
+                  className={`grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 flex flex-col justify-between space-y-4 font-sans group shadow-sm hover:shadow-md cursor-pointer ${GRID_CARD_HOVER}`}
                 >
                   {deptLogo && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 p-4 overflow-hidden">
@@ -1101,8 +1103,8 @@ export default function VpaaUsers() {
                         {u.profile_picture ? (
                           <img src={u.profile_picture} alt={u.name} className="w-11 h-11 rounded-full object-cover border border-gray-200 shadow-sm shrink-0" />
                         ) : (
-                          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#4e0a10] to-[#C9952A] flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-sm">
-                            {initials}
+                          <div className="w-11 h-11 rounded-full bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center shrink-0">
+                            <UserRound className="w-5 h-5" aria-hidden="true" />
                           </div>
                         )}
                         <div>
@@ -1191,9 +1193,7 @@ export default function VpaaUsers() {
               );
             })
           )}
-        </div>
-        {!isLoading && <TablePager table={table} totalLabel="users" variant="card" />}
-        </>
+        </CardGrid>
       ) : (
         <DataTable
           table={table}
@@ -1230,12 +1230,10 @@ export default function VpaaUsers() {
                     >
                       {profilePicture ? (
                         <img src={profilePicture} alt="Profile preview" className="h-full w-full object-cover" />
-                      ) : previewInitials ? (
-                        <span className="text-base font-bold text-[#5A1220]">{previewInitials}</span>
                       ) : (
-                        <Camera size={20} />
+                        <Camera size={20} aria-hidden="true" />
                       )}
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true">
                         <Camera size={16} />
                       </span>
                     </button>
@@ -1744,8 +1742,8 @@ export default function VpaaUsers() {
           leading={selectedUserForDetail.profile_picture ? (
             <img src={selectedUserForDetail.profile_picture} alt="" className="h-10 w-10 shrink-0 rounded-full border-2 border-white/20 object-cover" />
           ) : (
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-bold text-white" aria-hidden="true">
-              {getInitials(selectedUserForDetail.name)}
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80">
+              <UserRound className="h-5 w-5" aria-hidden="true" />
             </span>
           )}
           headerActions={<span className="rounded-full bg-[#C9952A] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">{selectedUserForDetail.role}</span>}

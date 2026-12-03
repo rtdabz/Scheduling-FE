@@ -1,5 +1,6 @@
 import { heldDesignation } from "../lib/designations";
 import { useState } from "react";
+import { useActiveSemester } from '../hooks/useActiveSemester';
 import { Printer } from "lucide-react";
 import api from "../lib/api";
 import { formatPersonName, personSortName } from "../lib/personName";
@@ -174,20 +175,31 @@ const mapInitialData = (data: InitialTeachingLoadData): TeachingLoadData => ({
 
 import LoadingSpinner from "./ui/LoadingSpinner";
 
-export default function InstructorTeachingLoadButton({ facultyId }: InstructorTeachingLoadButtonProps) {
+export default function InstructorTeachingLoadButton(props: InstructorTeachingLoadButtonProps) {
+  const { revision } = useActiveSemester();
+  return <ActiveTeachingLoadButton key={revision} {...props} />;
+}
+
+function ActiveTeachingLoadButton({ facultyId }: InstructorTeachingLoadButtonProps) {
   const { toast } = useToast();
+  const { signal } = useActiveSemester();
 
   const loadTeachingData = async () => {
-    const [response, scheduleResponse] = await Promise.all([
-      api.get<InitialTeachingLoadData>("/initial-data", { params: { schedule_limit: 2000 } }),
-      api.get<ApiScheduleRecord[]>("/schedules", {
-        params: { faculty_id: facultyId, semester_id: "active", per_page: 1000, with_signatories: 1 },
-      }),
-    ]);
+    const { data } = await api.get<InitialTeachingLoadData>("/initial-data", {
+      params: { include: "departments,faculties,sections,users" },
+    });
+    const semesterId = Number(data.active_semester?.id);
+    if (!semesterId) throw new Error("The active semester could not be verified.");
+    const scheduleResponse = await api.get<ApiScheduleRecord[]>("/schedules", {
+      params: { faculty_id: facultyId, semester_id: semesterId, per_page: 1000, with_signatories: 1 },
+    });
     if (scheduleResponse.data.length >= 1000) {
       throw new Error("The instructor schedule response may be incomplete.");
     }
-    return { ...response.data, schedules: scheduleResponse.data };
+    if (scheduleResponse.data.some((schedule) => Number(schedule.semester_id) !== semesterId)) {
+      throw new Error("The schedules returned do not match the academic semester.");
+    }
+    return { ...data, schedules: scheduleResponse.data };
   };
   const [loadingAction, setLoadingAction] = useState<"load" | null>(null);
   const isLoading = loadingAction !== null;
@@ -199,10 +211,12 @@ export default function InstructorTeachingLoadButton({ facultyId }: InstructorTe
     setLoadingAction("load");
 
     try {
-      setTeachingLoadData(mapInitialData(await loadTeachingData()));
+      const data = await loadTeachingData();
+      if (signal?.aborted) return;
+      setTeachingLoadData(mapInitialData(data));
       setIsPrinting(true);
     } catch {
-      toast.error("Print Failed", "Teaching-load data could not be loaded.");
+      if (!signal?.aborted) toast.error("Print Failed", "Teaching-load data could not be loaded.");
     } finally {
       setLoadingAction(null);
     }

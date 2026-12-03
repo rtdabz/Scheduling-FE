@@ -1,31 +1,41 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import type { CalendarSchedule, GanttDay } from '../vpaa/calendar/ganttLayout';
 import { clearDataCache } from '../../lib/dataCache';
+import { publishSavedInstructorAvailability } from '../../lib/instructorAvailabilitySync';
 import { publishLiveTopics } from '../../lib/liveUpdates';
+import { resetTimeGrid } from '../../lib/timeGrid';
 import InstructorAssignment from './InstructorAssignment';
 import CrossDepartmentAssignments from './CrossDepartmentAssignments';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
-import type { ScheduleItem } from './SchedulerPanel/types';
+import type { ApiScheduleRecord } from './SchedulerPanel/types';
+import type FacultyModal from './SchedulerPanel/Modals/FacultyModal';
 
-const { get, patch, post, useScheduler, autoAssign } = vi.hoisted(() => ({
-  get: vi.fn(), patch: vi.fn(), post: vi.fn(), useScheduler: vi.fn(), autoAssign: vi.fn(),
+const { get, patch, post, autoAssign } = vi.hoisted(() => ({
+  get: vi.fn(), patch: vi.fn(), post: vi.fn(), autoAssign: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({ default: { get, patch, post } }));
 vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn() } }) }));
 vi.mock('../../hooks/useWorkflowGuide', () => ({ useWorkflowGuide: vi.fn() }));
 vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0 }));
 vi.mock('../../lib/liveUpdates', () => ({ publishLiveTopics: vi.fn() }));
-vi.mock('./SchedulerPanel/hooks/useScheduler', () => ({ useScheduler }));
 vi.mock('./SchedulerPanel/Modals/AutoAssignModal', () => ({ default: (props: unknown) => { autoAssign(props); return null; } }));
 vi.mock('../vpaa/calendar/MasterGantt', () => ({ default: ({ days, onSelect }: {
   days: GanttDay[]; onSelect: (schedule: CalendarSchedule) => void;
 }) => <>{days.flatMap((day) => day.rows.flatMap((row) => row.blocks.map(({ schedule }) => (
   <button key={schedule.id} onClick={() => onSelect(schedule)}>Class {schedule.id}</button>
 ))))}</> }));
-vi.mock('./SchedulerPanel/Modals/FacultyModal', () => ({ default: ({ facultyAssignmentPopup }: {
-  facultyAssignmentPopup: unknown;
-}) => facultyAssignmentPopup ? <div role="dialog">Instructor editor</div> : null }));
+vi.mock('./SchedulerPanel/Modals/FacultyModal', () => ({ default: ({
+  facultyAssignmentPopup, handlePopupFacultyChange, handleAssignFaculty, popupConflictWarning,
+}: ComponentProps<typeof FacultyModal>) => facultyAssignmentPopup ? (
+  <form role="dialog" onSubmit={handleAssignFaculty}>
+    Instructor editor
+    <button type="button" onClick={() => handlePopupFacultyChange('10')}>Select sample instructor</button>
+    <button type="submit">Save instructor selection</button>
+    {popupConflictWarning && <p>{popupConflictWarning}</p>}
+  </form>
+) : null }));
 
 const departments = [
   { id: 6, department_code: 'CIT', department_name: 'Information Technology' },
@@ -51,34 +61,18 @@ const scheduleDefaults = {
   faculty: { first_name: 'IT', last_name: 'Instructor' } as { first_name: string; last_name: string } | null,
 };
 const schedule = (id: number, overrides: Partial<typeof scheduleDefaults> = {}) => ({ ...scheduleDefaults, id, ...overrides });
-const faculty = { id: 10, first_name: 'IT', last_name: 'Instructor', department_id: 6, status: 'active' };
+const faculty = {
+  id: 10, first_name: 'IT', last_name: 'Instructor', department_id: 6, status: 'active',
+  program_id: null as number | null,
+  standard_availabilities: undefined as { day_index: number; start_time: string; end_time: string }[] | undefined,
+  availabilities: undefined as { day_index: number; start_time: string; end_time: string }[] | undefined,
+};
 let payload: {
   active_semester: { id: number; semester: string; academic_year: string; is_active: boolean };
   current_department_id: number; departments: typeof departments;
   subjects: ReturnType<typeof course>[]; schedules: ReturnType<typeof schedule>[]; faculties: typeof faculty[];
-};
-const scheduler = {
-  schedules: [] as Array<Pick<ScheduleItem, 'id' | 'departmentId' | 'programId' | 'courseId' | 'sectionId' | 'semesterId' | 'splitGroupId' | 'facultyAssignmentDone' | 'instructorAssignmentVisible'> & { status: string }>,
-  subjects: [] as Array<{ id: string; category: string; departmentId: number; teachingDepartmentId: number | null; teachingProgramId: number | null; programId: number | null }>,
-  faculties: [{ id: '10', departmentId: 6 }], userDepartmentId: 6, userProgramId: null as number | null,
-  isLoading: false, facultyActionSlotId: null, canManageScheduleFaculty: () => true,
-  activeSemester: { id: 4 },
-  checkFacultyConflict: () => null, handleBulkFacultyAssign: vi.fn(),
-  handleRemoveFacultyFromClass: vi.fn(), handleFacultyAssignmentDone: vi.fn(),
-};
-const syncScheduler = () => {
-  scheduler.schedules = payload.schedules.map((row) => ({
-    id: String(row.id), departmentId: row.department_id, courseId: String(row.course_id),
-    sectionId: String(row.section_id), semesterId: row.semester_id, splitGroupId: row.split_group_id,
-    programId: row.section.program_id ?? row.program_id,
-    status: row.status, facultyAssignmentDone: row.faculty_assignment_done,
-    instructorAssignmentVisible: row.instructor_assignment_visible,
-  }));
-  scheduler.subjects = payload.subjects.map((row) => ({
-    id: String(row.id), teachingDepartmentId: row.teaching_department_id,
-    category: row.course_category, departmentId: row.department_id,
-    teachingProgramId: row.teaching_program_id, programId: row.program_id,
-  }));
+  faculty_bookings?: ApiScheduleRecord[];
+  time_grid?: { opening_time: string; closing_time: string; slot_minutes: number };
 };
 beforeEach(() => {
   clearDataCache(); localStorage.clear(); sessionStorage.clear(); vi.clearAllMocks();
@@ -90,16 +84,29 @@ beforeEach(() => {
     current_department_id: 6, departments, subjects: [course(1)], schedules: [schedule(1)], faculties: [faculty],
   };
   get.mockImplementation((url: string) => Promise.resolve({ data: url === '/instructor-assignments' ? payload : [] }));
-  patch.mockImplementation((_url: string, body: { faculty_id: number | null }) => Promise.resolve({
+  patch.mockImplementation((url: string, body: { faculty_id: number | null }) => Promise.resolve(url.startsWith('/schedules/batch-') ? { data: {} } : {
     data: { schedule: { ...payload.schedules[0], faculty_id: body.faculty_id, faculty: body.faculty_id ? faculty : null } },
   }));
-  scheduler.handleBulkFacultyAssign.mockResolvedValue(false);
-  scheduler.handleRemoveFacultyFromClass.mockResolvedValue(false);
-  scheduler.handleFacultyAssignmentDone.mockResolvedValue(false);
-  scheduler.userProgramId = null;
-  syncScheduler(); useScheduler.mockReturnValue(scheduler);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetTimeGrid();
+});
+
+it('shows a load error with retry before confirming an empty Cross-Department queue', async () => {
+  get.mockRejectedValueOnce({ response: { status: 422, data: { message: 'Your account must belong to a department.' } } });
+  render(<CrossDepartmentAssignments />);
+
+  const alert = await screen.findByRole('alert');
+  expect(within(alert).getByText('Your account must belong to a department.')).toBeTruthy();
+  expect(screen.queryByText('No approved classes yet.')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Offering departments' })).toBeNull();
+
+  payload.schedules = [];
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('No approved classes yet.')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 
 const openDepartment = async (code = 'CLIS') => {
   fireEvent.click(await screen.findByRole('button', { name: `View ${code} timetable` }));
@@ -108,6 +115,40 @@ const expandSection = (name = 'BLIS 1A') => {
   // Sections are always open; just confirm the section rendered.
   expect(screen.getByRole('region', { name: `Section ${name}` })).toBeTruthy();
 };
+
+it('clears only server availability refusals covered by the refreshed windows', async () => {
+  payload.schedules = [
+    schedule(1, { faculty_id: null, faculty: null }),
+    schedule(2, { faculty_id: null, faculty: null, day: 'Tuesday' }),
+  ];
+  patch.mockRejectedValueOnce({ isAxiosError: true, response: { status: 422, data: { violations: [
+    { rule: 'part_time_faculty_availability', schedule_id: 1, message: 'Monday needs an added window.' },
+    { rule: 'part_time_faculty_availability', schedule_id: 2, message: 'Tuesday needs an added window.' },
+  ] } } });
+  const { rerender } = render(<InstructorAssignment />);
+  await openDepartment();
+  fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Class 1' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: 'Select sample instructor' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Save instructor selection' }));
+  await dialog.findByText('Monday needs an added window. Tuesday needs an added window.');
+
+  const monday = { day_index: 0, start_time: '08:00:00', end_time: '10:00:00' };
+  act(() => publishSavedInstructorAvailability({ faculty_id: 10, standard_availabilities: [], availabilities: [monday] }));
+  expect(dialog.getByText('Tuesday needs an added window.')).toBeTruthy();
+  expect(dialog.queryByText(/Monday needs an added window/)).toBeNull();
+
+  payload = { ...payload, faculties: [{ ...faculty, standard_availabilities: [], availabilities: [monday] }] };
+  rerender(<InstructorAssignment refreshToken={1} />);
+  await dialog.findByText('Tuesday needs an added window.');
+  expect(dialog.queryByText(/Monday needs an added window/)).toBeNull();
+
+  payload = { ...payload, faculties: [{ ...faculty, standard_availabilities: [], availabilities: [monday, { ...monday, day_index: 1 }] }] };
+  rerender(<InstructorAssignment refreshToken={2} />);
+  await waitFor(() => expect(dialog.queryByText(/needs an added window/)).toBeNull());
+  expect(screen.getByRole('dialog')).toBeTruthy();
+});
 
 describe('assignment help context', () => {
   const steps = () => {
@@ -146,14 +187,14 @@ describe('assignment help context', () => {
     const guide = vi.mocked(useWorkflowGuide).mock.calls.at(-1)![0];
     expect(guide.id).toBe('cross-department-assignment');
     steps().forEach((step) => expect(document.querySelector(step.element)).toBeTruthy());
-    expect(scheduler.handleFacultyAssignmentDone).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
   });
 });
 
 describe('cross-department assignment visibility', () => {
   it.each([true, false])('shows only Sociology courses in BSCD sections with explicit delegation %s', async (explicit) => {
     localStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 6, program_id: 8 }));
-    scheduler.userProgramId = 8;
+    payload.faculties = [{ ...faculty, program_id: 8 }];
     payload.subjects = [
       course(1, { course_code: 'SCC 1', department_id: 6, program_id: 8, course_category: 'major',
         teaching_department_id: explicit ? 6 : null, teaching_program_id: explicit ? 8 : null }),
@@ -167,7 +208,6 @@ describe('cross-department assignment visibility', () => {
       schedule(4, { department_id: 6, program_id: 9, course_id: 2, section_id: 32,
         instructor_assignment_visible: false, section: { section_name: 'BSCD 1A', program_id: 9 } }),
     ];
-    syncScheduler();
     render(<CrossDepartmentAssignments />);
     await openDepartment('CIT');
     expect(screen.getByRole('region', { name: 'Section BSCD 1A' })).toBeTruthy();
@@ -176,6 +216,11 @@ describe('cross-department assignment visibility', () => {
     expect(screen.queryByText('CD 1')).toBeNull();
     expect(screen.getByText('1 of 1 classes assigned')).toBeTruthy();
     expect(autoAssign.mock.calls.at(-1)?.[0].schedules.map((row: { id: string }) => row.id)).toEqual(['2', '3']);
+    const assign = screen.getByRole<HTMLButtonElement>('button', { name: 'Assign' });
+    expect(assign.disabled).toBe(false);
+    fireEvent.click(assign);
+    expect(autoAssign.mock.calls.at(-1)?.[0].isOpen).toBe(true);
+    expect(get.mock.calls.some(([path]) => path === '/initial-data')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
     expect(screen.getByRole('button', { name: 'Class 2' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Class 1' })).toBeNull();
@@ -350,58 +395,73 @@ describe('cross-department assignment visibility', () => {
 });
 
 describe('Cross-Department bulk actions', () => {
-  it('rejects hidden timetable rows while the assignment workspace is refreshing', async () => {
-    syncScheduler();
-    // Initial data already revoked access while the independently loaded list is still old.
-    scheduler.schedules[0].instructorAssignmentVisible = false;
+  it('checks the instructor’s bookings outside the incoming timetable', async () => {
+    payload.time_grid = { opening_time: '06:00', closing_time: '21:00', slot_minutes: 30 };
+    payload.schedules = [schedule(1, { faculty_id: null, faculty: null, start_time: '06:00:00', end_time: '07:00:00' })];
+    payload.faculty_bookings = [{
+      id: 10, semester_id: 1, department_id: 6, course_id: 2, section_id: 40, room_id: null,
+      faculty_id: 10, day: 'Monday', start_time: '06:30:00', end_time: '07:00:00', status: 'draft',
+      course: { course_code: 'LOCAL 1' }, section: { section_name: 'BSIT 1A' },
+    }];
     render(<CrossDepartmentAssignments />);
     await openDepartment();
-    expect(autoAssign.mock.calls.at(-1)?.[0].schedules).toEqual([]);
+    const conflict = autoAssign.mock.calls.at(-1)?.[0].checkFacultyConflict('10', '1');
+    expect(conflict).toContain('LOCAL 1');
+    expect(conflict).toMatch(/6:30\s*AM/i);
+  });
+
+  it('rejects rows the assignment workspace excludes', async () => {
+    payload.schedules[0].instructor_assignment_visible = false;
+    payload.schedules.push(schedule(2, { faculty_id: null, faculty: null }));
+    render(<CrossDepartmentAssignments />);
+    await openDepartment();
+    expect(autoAssign.mock.calls.at(-1)?.[0].schedules.map((row: { id: string }) => row.id)).toEqual(['2']);
     expect((screen.getByRole('button', { name: 'Done Assigning' }) as HTMLButtonElement).disabled).toBe(true);
     const modal = autoAssign.mock.calls.at(-1)?.[0];
     await act(async () => {
       expect(await modal.onAssign([{ scheduleIds: ['1'], facultyId: '10' }])).toBe(false);
       expect(await modal.onRemoveAssignment(['1'])).toBe(false);
     });
-    expect(scheduler.handleBulkFacultyAssign).not.toHaveBeenCalled();
-    expect(scheduler.handleRemoveFacultyFromClass).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it('offers no bulk actions while the source timetable awaits VPAA approval', async () => {
-    payload.schedules[0].status = 'submitted'; syncScheduler();
+    payload.schedules[0].status = 'submitted';
     render(<CrossDepartmentAssignments />);
     await screen.findByText('No approved classes yet.');
     expect(screen.queryByRole('button', { name: 'Done Assigning' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
-    expect(scheduler.handleFacultyAssignmentDone).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it('offers only approved rows from a mixed timetable and rejects retained row mutations', async () => {
     payload.schedules[0].status = 'submitted';
     payload.schedules.push(schedule(2, { status: 'approved', section_id: 32, section: { section_name: 'BLIS 1B' } }));
-    syncScheduler();
     render(<CrossDepartmentAssignments />);
     await openDepartment();
     expect((screen.getByRole('button', { name: 'Assign' }) as HTMLButtonElement).disabled).toBe(false);
     const modal = autoAssign.mock.calls.at(-1)?.[0];
     expect(modal.schedules.map((row: { id: string }) => row.id)).toEqual(['2']);
     // The list is auto-saved per offering department, apart from Schedule Management's list.
-    expect(modal.draftScope).toEqual({ semesterId: 4, departmentId: 6, context: 'cross_department:7' });
+    expect(modal.draftScope).toEqual({ semesterId: 1, departmentId: 6, context: 'cross_department:7' });
     await act(async () => {
       expect(await modal.onAssign([{ scheduleIds: ['1'], facultyId: '10' }])).toBe(false);
       expect(await modal.onRemoveAssignment(['1'])).toBe(false);
       await modal.onAssign([{ scheduleIds: ['2'], facultyId: '10' }]);
     });
-    expect(scheduler.handleRemoveFacultyFromClass).not.toHaveBeenCalled();
-    expect(scheduler.handleBulkFacultyAssign).toHaveBeenCalledExactlyOnceWith([{ scheduleIds: ['2'], facultyId: '10' }]);
+    expect(patch).toHaveBeenCalledExactlyOnceWith('/schedules/batch-faculty', {
+      assignments: [{ schedule_ids: [2], faculty_id: 10 }], expected_active_semester_id: 1,
+    });
   });
 
   it('preserves Done Assigning for a fully approved assigned timetable', async () => {
-    payload.schedules[0].status = 'approved'; syncScheduler();
+    payload.schedules[0].status = 'approved';
     render(<CrossDepartmentAssignments />);
     await openDepartment();
     fireEvent.click(screen.getByRole('button', { name: 'Done Assigning' }));
-    await waitFor(() => expect(scheduler.handleFacultyAssignmentDone).toHaveBeenCalledExactlyOnceWith(true, ['1']));
+    await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith('/schedules/batch-faculty-done', {
+      done: true, ids: [1], expected_active_semester_id: 1,
+    }));
   });
 
   it.each([false, true])('excludes finalized classes from completion updates when the editable class is done: %s', async (done) => {
@@ -410,20 +470,20 @@ describe('Cross-Department bulk actions', () => {
       schedule(2, { section_id: 32, section: { section_name: 'BLIS 1B' }, faculty_assignment_done: done }),
       schedule(3, { day: 'Wednesday' }),
     ];
-    syncScheduler();
     render(<CrossDepartmentAssignments />);
     await openDepartment();
     expect(screen.getByRole('region', { name: 'Section BLIS 1A' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: done ? 'Reassignment' : 'Done Assigning' }));
-    await waitFor(() => expect(scheduler.handleFacultyAssignmentDone).toHaveBeenCalledExactlyOnceWith(!done, ['2']));
+    await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith('/schedules/batch-faculty-done', {
+      done: !done, ids: [2], expected_active_semester_id: 1,
+    }));
   });
 
   it('uses the refreshed staffing state when an instructor is archived after completion', async () => {
-    scheduler.handleFacultyAssignmentDone.mockImplementationOnce(async () => {
+    patch.mockImplementationOnce(async () => {
       payload.schedules = [schedule(1, { faculty_id: null, faculty: null, faculty_assignment_done: false })];
-      syncScheduler();
-      return true;
+      return { data: { schedules: payload.schedules } };
     });
     render(<CrossDepartmentAssignments />);
     await openDepartment();

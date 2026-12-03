@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import api from './api';
-import { defaultReportTerm, fetchReportData, fetchReportsOverview, type RoomReportSummary } from './reports';
+import { fetchReportData, fetchReportsOverview, type RoomReportSummary } from './reports';
 
 vi.mock('./api', () => ({ default: { get: vi.fn() } }));
 
@@ -65,15 +65,14 @@ describe('report terms', () => {
     vi.mocked(api.get).mockResolvedValue({ data: { departments: [] } });
     await fetchReportsOverview();
     await fetchReportsOverview(4);
+    await fetchReportsOverview('active');
     expect(api.get).toHaveBeenNthCalledWith(1, '/reports', { params: undefined });
     expect(api.get).toHaveBeenNthCalledWith(2, '/reports', { params: { semester_id: 4 } });
+    expect(api.get).toHaveBeenNthCalledWith(3, '/reports', { params: { semester_id: 'active' } });
   });
 
-  it('opens on the current term when it has approved data, otherwise the newest', () => {
-    const past = { id: 4, academic_year: '2025-2026', semester: '2nd', is_active: false };
-    const current = { id: 5, academic_year: '2026-2027', semester: '1st', is_active: true };
-    expect(defaultReportTerm([past, current])).toBe(current);
-    expect(defaultReportTerm([past])).toBe(past);
-    expect(defaultReportTerm([])).toBeNull();
+  it('rejects a detail payload for the wrong semester', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { active_semester: { id: 4 } } });
+    await expect(fetchReportData(1, null, 5)).rejects.toThrow('did not match');
   });
 });

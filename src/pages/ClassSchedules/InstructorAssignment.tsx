@@ -1,5 +1,6 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { buttonClass } from '../../components/ui/buttonStyles';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -29,19 +30,30 @@ const FACULTY_CONFLICT_ONLY: ConflictRule[] = ["faculty_conflict"];
 
 const INSTRUCTOR_CLASH_RULES = new Set(["faculty_conflict", "part_time_faculty_availability"]);
 
-const instructorConflictFrom = (err: unknown): string | null => {
-  if (!axios.isAxiosError(err) || err.response?.status !== 422) return null;
+interface InstructorAssignmentViolation {
+  rule: string;
+  message: string;
+  schedule_id?: number;
+}
+
+interface RefusedInstructorConflict {
+  scheduleId: string;
+  facultyId: string;
+  violations: InstructorAssignmentViolation[];
+}
+
+const instructorConflictsFrom = (err: unknown): InstructorAssignmentViolation[] => {
+  if (!axios.isAxiosError(err) || err.response?.status !== 422) return [];
   const violations = (err.response.data as { violations?: unknown } | undefined)?.violations;
-  if (!Array.isArray(violations)) return null;
-  const messages = violations
-    .filter((violation): violation is { rule: string; message: string } =>
+  if (!Array.isArray(violations)) return [];
+  return violations
+    .filter((violation): violation is InstructorAssignmentViolation =>
       INSTRUCTOR_CLASH_RULES.has((violation as { rule?: unknown })?.rule as string)
-      && typeof (violation as { message?: unknown })?.message === "string")
-    .map((violation) => violation.message.trim())
-    .filter(Boolean);
-  return messages.length > 0 ? [...new Set(messages)].join(" ") : null;
+      && typeof (violation as { message?: unknown })?.message === "string"
+      && Boolean(violation.message.trim()));
 };
 import Skeleton from "../../components/ui/Skeleton";
+import LoadErrorBanner from "../../components/ui/LoadErrorBanner";
 import DepartmentLogo from "../../components/ui/DepartmentLogo";
 import DataTable from "../../components/ui/DataTable";
 import { useDataTable } from "../../components/ui/useDataTable";
@@ -51,12 +63,14 @@ import { instructorMeetingGroupKey, isIncomingInstructorAssignment } from "./Sch
 import { useLiveRevision } from "../../hooks/useLiveRefresh";
 import { invalidateCacheGroups } from "../../lib/cacheGroups";
 import { publishLiveTopics } from "../../lib/liveUpdates";
+import { applySavedAssignmentAvailability, instructorAssignmentsCacheKeyFor, observeSavedInstructorAvailability } from "../../lib/instructorAvailabilitySync";
+import { getStoredUser } from "../../lib/storedUser";
 import { apiErrorMessage, apiErrorStatus } from "../../lib/apiError";
 import { availabilityWarningMessage, isOutsideAvailability } from "../../lib/availabilityWindows";
 import { proBonoOptionNote, type LoadTier } from "../../lib/facultyLoad";
 import ConfirmModal from "../../components/ui/ConfirmModal";
 import WeeklyTimetableGrid from "../../components/scheduling/WeeklyTimetableGrid";
-import { gridOpeningMinutes, slotCount, slotMinutes } from "../../lib/timeGrid";
+import { configureTimeGrid, gridOpeningMinutes, slotCount, slotMinutes, type TimeGridConfigInput } from "../../lib/timeGrid";
 import WorkflowGuideButton from "../../components/help/WorkflowGuideButton";
 import { useWorkflowGuide } from "../../hooks/useWorkflowGuide";
 import MasterGantt from "../vpaa/calendar/MasterGantt";
@@ -75,23 +89,15 @@ import AssignmentWorklist from "./AssignmentWorklist";
 import type { WorklistClass } from "./AssignmentWorklist";
 import { eligibleFacultiesForSubject, requiredTeachingProgramId, subjectForSchedule } from "./SchedulerPanel/facultyEligibility";
 import type {
+  ApiScheduleRecord,
   Faculty,
   FacultyAssignmentPopupState,
   ScheduleItem,
   Subject,
 } from "./SchedulerPanel/types";
 import { INSTRUCTOR_ASSIGNABLE_STATUSES } from "./SchedulerPanel/types";
+import { mapApiScheduleToItem } from "./SchedulerPanel/hooks/initialDataMapper";
 import { formatPersonName, personSortName, type PersonNameParts } from "../../lib/personName";
-
-interface StoredUser {
-  department_id?: number | null;
-  program_id?: number | null;
-  role?: string;
-}
-
-interface ApiErrorResponse {
-  message?: string;
-}
 
 interface ApiDepartment {
   id: number;
@@ -143,6 +149,7 @@ interface ApiFaculty extends PersonNameParts {
   deload_units?: number | null;
   overload_units?: number | null;
   assigned_units?: number | null;
+  approved_assigned_units?: number | null;
   profile_picture?: string | null;
   department?: ApiDepartment | null;
   program?: { id?: number; code?: string; name?: string } | null;
@@ -187,7 +194,7 @@ interface ApiSchedule {
   meeting_type?: "lecture" | "laboratory" | null;
   meeting_index?: number | null;
   status: string;
-  section?: { section_name?: string; program_id?: number | null } | null;
+  section?: { section_name?: string; program_id?: number | null; program?: { code?: string | null } | null } | null;
   room?: { room_code?: string; building?: string | null } | null;
   faculty?: PersonNameParts | null;
 }
@@ -201,7 +208,13 @@ const assignmentGroupKey = (schedule: ApiSchedule): string => instructorMeetingG
   isHybrid: Boolean(schedule.is_hybrid),
   preferredPattern: schedule.preferred_pattern,
 });
-interface AssignmentResponse {
+interface AssignmentDetails {
+  faculty_bookings?: ApiScheduleRecord[];
+  time_grid?: TimeGridConfigInput;
+  writable_program_ids?: number[] | null;
+}
+
+interface AssignmentResponse extends AssignmentDetails {
   active_semester: ApiSemester | null;
   current_department_id?: number | null;
   departments: ApiDepartment[];
@@ -209,6 +222,8 @@ interface AssignmentResponse {
   faculties: ApiFaculty[];
   schedules: ApiSchedule[];
 }
+
+type AssignmentFaculty = Faculty & { approvedAssignedUnits?: number };
 
 interface AssignmentWarning {
   rule: string;
@@ -258,16 +273,6 @@ const isAssignmentEditable = (schedule: ApiSchedule): boolean =>
   INSTRUCTOR_ASSIGNABLE_STATUSES.some((status) => status === schedule.status)
   && !schedule.faculty_assignment_done;
 
-const getStoredUser = (): StoredUser => {
-  const raw = localStorage.getItem("user") || sessionStorage.getItem("user");
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw) as StoredUser;
-  } catch {
-    return {};
-  }
-};
-
 const formatTime = (value: string): string => {
   const [hourValue, minuteValue] = value.split(":");
   const hour = Number(hourValue);
@@ -292,8 +297,10 @@ const DAY_INDEX: Record<string, number> = {
   Sunday: 6,
 };
 
+type FacultyAvailabilityFields = Pick<ApiFaculty, "availabilities" | "standard_availabilities">;
+
 /** Default week of the employment type plus added windows; mirrors the backend rule. */
-const isOutsideFacultyAvailability = (faculty: ApiFaculty, schedule: ApiSchedule): boolean =>
+const isOutsideFacultyAvailability = (faculty: FacultyAvailabilityFields, schedule: ApiSchedule): boolean =>
   isOutsideAvailability(
     { availabilities: faculty.availabilities, standardAvailabilities: faculty.standard_availabilities },
     {
@@ -302,6 +309,18 @@ const isOutsideFacultyAvailability = (faculty: ApiFaculty, schedule: ApiSchedule
       endMinutes: timeToMinutes(schedule.end_time),
     }
   );
+
+const recheckAvailabilityRefusals = (refusal: RefusedInstructorConflict, faculty: FacultyAvailabilityFields | undefined, schedules: ApiSchedule[]): RefusedInstructorConflict | null => {
+  if (!faculty?.standard_availabilities) return refusal;
+
+  const remaining = refusal.violations.filter(violation => {
+    if (violation.rule !== "part_time_faculty_availability") return true;
+    const meeting = schedules.find(item => item.id === violation.schedule_id);
+    return !meeting || isOutsideFacultyAvailability(faculty, meeting);
+  });
+  if (remaining.length === refusal.violations.length) return refusal;
+  return remaining.length > 0 ? { ...refusal, violations: remaining } : null;
+};
 
 const getRoomName = (schedule: ApiSchedule): string =>
   schedule.room?.room_code || "Room not set";
@@ -462,12 +481,10 @@ interface ClearSectionResponse {
 }
 
 interface InstructorAssignmentProps {
-  assignmentLocked?: boolean;
-  headerActions?: ReactNode;
+  renderWorkspaceActions?: (workspace: InstructorAssignmentActionData) => ReactNode;
   footerActions?: ReactNode;
   onWorkspaceStateChange?: (state: InstructorAssignmentWorkspaceState) => void;
   workflowGuideId?: string | null;
-  workflowGuideReady?: boolean;
   onWorkflowReady?: () => void;
   refreshToken?: number;
   scrollableTimetable?: boolean;
@@ -481,15 +498,31 @@ export interface InstructorAssignmentWorkspaceState {
   assignmentDone: boolean;
 }
 
-export default function InstructorAssignment({ assignmentLocked, headerActions, footerActions, onWorkspaceStateChange, workflowGuideId = "instructor-assignment", workflowGuideReady = true, onWorkflowReady, refreshToken = 0, scrollableTimetable = true }: InstructorAssignmentProps = {}) {
+export interface InstructorAssignmentActionData {
+  workspace: InstructorAssignmentWorkspaceState;
+  semesterId: number | null;
+  departmentId: number | null;
+  programId: number | null;
+  subjects: Subject[];
+  faculties: AssignmentFaculty[];
+  schedules: ScheduleItem[];
+  bookings: ScheduleItem[];
+  departments: ApiDepartment[];
+  writableProgramIds: number[] | null;
+  onUpdated: (schedules?: ApiSchedule[]) => void;
+}
+
+export default function InstructorAssignment({ renderWorkspaceActions, footerActions, onWorkspaceStateChange, workflowGuideId = "instructor-assignment", onWorkflowReady, refreshToken = 0, scrollableTimetable = true }: InstructorAssignmentProps = {}) {
   const { toast } = useToast();
-  const user = getStoredUser();
-  const assignmentsCacheKey = `page:instructor-assignments:v9:${user.role ?? "user"}:${user.department_id ?? "all"}:${user.program_id ?? "all"}`;
+  const user = getStoredUser() ?? {};
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const assignmentsCacheKey = instructorAssignmentsCacheKeyFor(user) + semesterCacheSuffix;
   const cachedAssignmentData = getCachedData<AssignmentResponse>(assignmentsCacheKey);
   const [departments, setDepartments] = useState<ApiDepartment[]>(cachedAssignmentData?.departments ?? []);
   const [subjects, setSubjects] = useState<ApiSubject[]>(cachedAssignmentData?.subjects ?? []);
   const [faculties, setFaculties] = useState<ApiFaculty[]>(cachedAssignmentData?.faculties ?? []);
   const [schedules, setSchedules] = useState<ApiSchedule[]>(cachedAssignmentData?.schedules ?? []);
+  const [assignmentDetails, setAssignmentDetails] = useState<AssignmentDetails | null>(null);
   const [activeSemester, setActiveSemester] = useState<ApiSemester | null>(cachedAssignmentData?.active_semester ?? null);
   const [currentDepartmentId, setCurrentDepartmentId] = useState<number | null>(user.department_id ?? null);
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
@@ -500,17 +533,14 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
   const [facultyResolvedCount, setFacultyResolvedCount] = useState(0);
   const [isConflictsOpen, setIsConflictsOpen] = useState(false);
   const [conflictsRevision, setConflictsRevision] = useState(0);
+  const [reloadRevision, setReloadRevision] = useState(0);
   const [viewMode, setViewMode] = useState<AssignmentView>(storedViewMode);
   const [ganttZoom, setGanttZoom] = useState<ZoomLevel>("fit");
   const [collapsedGanttDays, setCollapsedGanttDays] = useState<ReadonlySet<number>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "assigned">("all");
   const [facultyAssignmentPopup, setFacultyAssignmentPopup] = useState<FacultyAssignmentPopupState | null>(null);
-  const [refusedConflict, setRefusedConflict] = useState<{
-    scheduleId: string;
-    facultyId: string;
-    message: string;
-  } | null>(null);
+  const [refusedConflict, setRefusedConflict] = useState<RefusedInstructorConflict | null>(null);
   const [isLoading, setIsLoading] = useState(!hasCachedData(assignmentsCacheKey));
   const [isSaving, setIsSaving] = useState(false);
   const [savingScheduleId, setSavingScheduleId] = useState<number | null>(null);
@@ -523,13 +553,21 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
   const [isReturningSections, setIsReturningSections] = useState(false);
   const [returnSectionsTarget, setReturnSectionsTarget] = useState<{ scheduleId: number; label: string }[] | null>(null);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [warnings, setWarnings] = useState<AssignmentWarning[]>([]);
 
   useEffect(() => {
     if (!isLoading) onWorkflowReady?.();
   }, [isLoading, onWorkflowReady]);
 
-  const liveRevision = useLiveRevision(["assignments", "schedules", "faculty", "users"]);
+  useEffect(() => observeSavedInstructorAvailability(saved => {
+    setFaculties(current => applySavedAssignmentAvailability(current, saved));
+    setRefusedConflict(current => current?.facultyId === String(saved.faculty_id)
+      ? recheckAvailabilityRefusals(current, saved, schedules)
+      : current);
+  }), [schedules]);
+
+  const liveRevision = useLiveRevision(["assignments", "schedules", "faculty", "users", "approvals"]);
   const semesterRevision = useLiveRevision(["settings"], true);
   const expectedSemesterId = activeSemester?.id;
   const loadedSemesterId = useRef(expectedSemesterId);
@@ -538,14 +576,15 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     let active = true;
 
     const loadData = async () => {
-      const shouldShowSkeleton = liveRevision === 0 && !hasCachedData(assignmentsCacheKey);
-      setIsLoading(shouldShowSkeleton);
+      setIsLoading(!hasCachedData(assignmentsCacheKey));
       setError("");
       try {
+        let fetchedData: AssignmentResponse | undefined;
         const data = await loadCachedData<AssignmentResponse>(assignmentsCacheKey, async () => {
           const response = await api.get<AssignmentResponse>("/instructor-assignments");
+          fetchedData = response.data;
           return response.data;
-        }, refreshToken > 0 || liveRevision > 0 || semesterRevision > 0 || conflictsRevision > 0);
+        }, refreshToken > 0 || liveRevision > 0 || semesterRevision > 0 || conflictsRevision > 0 || reloadRevision > 0);
 
         if (!active) return;
         const nextSemesterId = data.active_semester?.id;
@@ -555,19 +594,30 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
           setClearSectionTarget(null);
           setReturnSectionsTarget(null);
           setRefusedConflict(null);
+        } else if (data === fetchedData) {
+          // Keep server refusals until a fresh response confirms coverage for each affected meeting.
+          setRefusedConflict(current => {
+            if (!current) return current;
+            const faculty = data.faculties.find(item => String(item.id) === current.facultyId);
+            return recheckAvailabilityRefusals(current, faculty, data.schedules);
+          });
         }
         setDepartments(data.departments);
         setSubjects(data.subjects);
         setFaculties(data.faculties);
         setSchedules(data.schedules);
+        configureTimeGrid(data.time_grid);
+        setAssignmentDetails({
+          faculty_bookings: data.faculty_bookings,
+          time_grid: data.time_grid,
+          writable_program_ids: data.writable_program_ids,
+        });
         setActiveSemester(data.active_semester);
         setCurrentDepartmentId(data.current_department_id ?? user.department_id ?? null);
-      } catch (loadError) {
+        setLoadError("");
+      } catch (failure) {
         if (!active) return;
-        const message = axios.isAxiosError<ApiErrorResponse>(loadError)
-          ? loadError.response?.data?.message
-          : null;
-        setError(message || "Unable to load instructor assignment data.");
+        setLoadError(apiErrorMessage(failure, "Unable to load instructor assignment data."));
       } finally {
         if (active) {
           setIsLoading(false);
@@ -579,34 +629,7 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     return () => {
       active = false;
     };
-  }, [assignmentsCacheKey, refreshToken, user.department_id, liveRevision, semesterRevision, conflictsRevision]);
-
-  useEffect(() => {
-    const semesterId = activeSemester ? Number(activeSemester.id) : null;
-    if (semesterId === null || assignmentLocked) return;
-
-    const controller = new AbortController();
-    void fetchConflicts({
-      semesterId,
-      departmentId: currentDepartmentId,
-      signal: controller.signal,
-    })
-      .then((conflicts) => setFacultyConflictCount(
-        conflicts.filter((conflict) => conflict.rule === "faculty_conflict").length,
-      ))
-      .catch(() => undefined);
-    void fetchResolvedConflicts({
-      semesterId,
-      departmentId: currentDepartmentId,
-      signal: controller.signal,
-    })
-      .then((entries) => setFacultyResolvedCount(
-        entries.filter((entry) => entry.rule === "faculty_conflict" && entry.status !== "reopened").length,
-      ))
-      .catch(() => undefined);
-
-    return () => controller.abort();
-  }, [activeSemester, assignmentLocked, currentDepartmentId, schedules]);
+  }, [assignmentsCacheKey, refreshToken, user.department_id, liveRevision, semesterRevision, conflictsRevision, reloadRevision]);
 
   const subjectMap = useMemo(
     () => new Map(subjects.map((subject) => [Number(subject.id), subject])),
@@ -754,38 +777,62 @@ export default function InstructorAssignment({ assignmentLocked, headerActions, 
     ),
     [assignmentSchedules, selectedDepartmentId],
   );
-  useEffect(() => {
+  const workspace = useMemo<InstructorAssignmentWorkspaceState>(() => {
     const closedGroups = new Set(departmentSchedules
       .filter((schedule) => !INSTRUCTOR_ASSIGNABLE_STATUSES.some((status) => status === schedule.status))
       .map(assignmentGroupKey));
     const completionRows = departmentSchedules.filter((schedule) => !closedGroups.has(assignmentGroupKey(schedule)));
-    onWorkspaceStateChange?.({
+    return {
       selectedDepartmentId,
       scheduleIds: departmentSchedules.map((schedule) => schedule.id),
       completionScheduleIds: completionRows.map((schedule) => schedule.id),
       allAssigned: completionRows.length > 0 && completionRows.every((schedule) => schedule.faculty_id !== null),
       assignmentDone: completionRows.length > 0 && completionRows.every((schedule) => Boolean(schedule.faculty_assignment_done)),
-    });
-  }, [departmentSchedules, onWorkspaceStateChange, selectedDepartmentId]);
+    };
+  }, [departmentSchedules, selectedDepartmentId]);
+  const assignmentLocked = Boolean(renderWorkspaceActions && workspace.assignmentDone);
+  useEffect(() => onWorkspaceStateChange?.(workspace), [onWorkspaceStateChange, workspace]);
+
+  const semesterId = activeSemester ? Number(activeSemester.id) : null;
+  useEffect(() => {
+    if (semesterId === null || assignmentLocked) return;
+
+    const controller = new AbortController();
+    const params = { semesterId, departmentId: currentDepartmentId, signal: controller.signal };
+    void fetchConflicts(params)
+      .then((conflicts) => setFacultyConflictCount(
+        conflicts.filter((conflict) => conflict.rule === "faculty_conflict").length,
+      ))
+      .catch(() => undefined);
+    void fetchResolvedConflicts(params)
+      .then((entries) => setFacultyResolvedCount(
+        entries.filter((entry) => entry.rule === "faculty_conflict" && entry.status !== "reopened").length,
+      ))
+      .catch(() => undefined);
+
+    return () => controller.abort();
+  }, [semesterId, assignmentLocked, currentDepartmentId, liveRevision, reloadRevision, conflictsRevision, refreshToken, semesterRevision]);
   const sections = [...new Set(departmentSchedules.map(
     (schedule) => schedule.section?.section_name || "Unspecified section",
   ))].sort();
-  const sectionSchedules = departmentSchedules.filter((schedule) =>
-    selectedSection === "all" || schedule.section?.section_name === selectedSection,
+  const sectionSchedules = useMemo(
+    () => departmentSchedules.filter((schedule) => selectedSection === "all" || schedule.section?.section_name === selectedSection),
+    [departmentSchedules, selectedSection],
   );
-  const visibleSchedules = sectionSchedules.filter((schedule) => {
-    if (statusFilter === "pending" && schedule.faculty_id !== null) return false;
-    if (statusFilter === "assigned" && schedule.faculty_id === null) return false;
+  const visibleSchedules = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (query === "") return true;
-    return [
-      schedule.subject.course_code ?? schedule.subject.subject_code,
-      schedule.subject.course_name ?? schedule.subject.subject_name,
-      schedule.section?.section_name,
-      getRoomName(schedule),
-      getFacultyName(schedule),
-    ].some((field) => (field ?? "").toLowerCase().includes(query));
-  });
+    return sectionSchedules.filter((schedule) => {
+      if (statusFilter === "pending" && schedule.faculty_id !== null) return false;
+      if (statusFilter === "assigned" && schedule.faculty_id === null) return false;
+      return query === "" || [
+        schedule.subject.course_code ?? schedule.subject.subject_code,
+        schedule.subject.course_name ?? schedule.subject.subject_name,
+        schedule.section?.section_name,
+        getRoomName(schedule),
+        getFacultyName(schedule),
+      ].some((field) => (field ?? "").toLowerCase().includes(query));
+    });
+  }, [searchQuery, sectionSchedules, statusFilter]);
   // The server checks the delegation and all meetings, including rows outside this view.
   const returnableClasses = useMemo(() => {
     const classes = new Map<string, AssignmentSchedule[]>();
@@ -882,7 +929,7 @@ const selectedSchedule = assignmentSchedules.find(
     status: subject.status ?? "active",
   })), [subjects]);
 
-  const modalFaculties = useMemo<Faculty[]>(() => faculties.map((faculty) => ({
+  const modalFaculties = useMemo<AssignmentFaculty[]>(() => faculties.map((faculty) => ({
     id: String(faculty.id),
     name: formatPersonName(faculty),
     sortName: personSortName(faculty),
@@ -897,6 +944,7 @@ const selectedSchedule = assignmentSchedules.find(
     deloadUnits: faculty.deload_units ?? undefined,
     overloadUnits: faculty.overload_units ?? undefined,
     assignedUnits: faculty.assigned_units ?? undefined,
+    approvedAssignedUnits: faculty.approved_assigned_units ?? undefined,
     requiredUnits: faculty.required_units ?? undefined,
     unitCeiling: faculty.unit_ceiling ?? undefined,
     status: faculty.status,
@@ -908,6 +956,8 @@ const selectedSchedule = assignmentSchedules.find(
     standardAvailabilities: faculty.standard_availabilities,
   })), [faculties]);
 
+  const openingMinutes = gridOpeningMinutes();
+  const minutesPerSlot = slotMinutes();
   const modalSchedules = useMemo<ScheduleItem[]>(() => assignmentSchedules.map((schedule) => {
     const subject = schedule.subject;
     const startMinutes = timeToMinutes(schedule.start_time);
@@ -929,6 +979,7 @@ const selectedSchedule = assignmentSchedules.find(
       laboratoryUnits: Number(subject.lab_hours ?? 0),
       totalUnits: Number(subject.units ?? 0),
       sectionName: schedule.section?.section_name ?? "Unspecified section",
+      programCode: schedule.section?.program?.code ?? subject.program?.code ?? null,
       roomName: getRoomName(schedule),
       day: schedule.day,
       startTime: formatTime(schedule.start_time),
@@ -942,8 +993,8 @@ const selectedSchedule = assignmentSchedules.find(
       sectionTeachingProgramId: schedule.section_teaching_program_id ?? null,
       status: schedule.status as ScheduleItem["status"],
       dayIndex: DAYS.indexOf(schedule.day),
-      startSlot: Math.max(0, Math.floor((startMinutes - gridOpeningMinutes()) / slotMinutes())),
-      durationSlots: Math.max(1, Math.ceil((endMinutes - startMinutes) / slotMinutes())),
+      startSlot: Math.max(0, Math.floor((startMinutes - openingMinutes) / minutesPerSlot)),
+      durationSlots: Math.max(1, Math.ceil((endMinutes - startMinutes) / minutesPerSlot)),
       sectionId: String(schedule.section_id ?? schedule.section?.section_name ?? ""),
       roomId: schedule.room_id === null || schedule.room_id === undefined ? "" : String(schedule.room_id),
       isHybrid: Boolean(schedule.is_hybrid),
@@ -952,7 +1003,9 @@ const selectedSchedule = assignmentSchedules.find(
       meetingType: schedule.meeting_type ?? null,
       meetingIndex: schedule.meeting_index ?? 1,
     };
-  }), [assignmentSchedules]);
+  }), [assignmentSchedules, minutesPerSlot, openingMinutes]);
+
+  const bookings = useMemo(() => (assignmentDetails?.faculty_bookings ?? []).map(mapApiScheduleToItem), [assignmentDetails]);
 
   const changeViewMode = (next: AssignmentView) => {
     setViewMode(next);
@@ -1035,6 +1088,7 @@ const selectedSchedule = assignmentSchedules.find(
         subjects,
         faculties: nextFaculties,
         schedules: nextSchedules,
+        ...assignmentDetails,
       });
 
       invalidateAssignmentDependents();
@@ -1055,10 +1109,10 @@ const selectedSchedule = assignmentSchedules.find(
       }
     } catch (err) {
       if (refreshAfterSemesterChange(err)) return;
-      const conflict = facultyId === null ? null : instructorConflictFrom(err);
-      if (conflict !== null && facultyId !== null) {
+      const violations = facultyId === null ? [] : instructorConflictsFrom(err);
+      if (violations.length > 0 && facultyId !== null) {
         resetConflictHelp();
-        setRefusedConflict({ scheduleId: String(schedule.id), facultyId: String(facultyId), message: conflict });
+        setRefusedConflict({ scheduleId: String(schedule.id), facultyId: String(facultyId), violations });
         if (facultyAssignmentPopup?.scheduleId !== String(schedule.id)) {
           setFacultyAssignmentPopup({ scheduleId: String(schedule.id), facultyId: String(facultyId) });
           return;
@@ -1114,6 +1168,19 @@ const selectedSchedule = assignmentSchedules.find(
     publishLiveTopics(["schedules"]);
   };
 
+  const updateWorkspace = (updated?: ApiSchedule[]) => {
+    if (updated) {
+      const byId = new Map(updated.map((schedule) => [schedule.id, schedule]));
+      setSchedules((current) => current.map((schedule) => {
+        const next = byId.get(schedule.id);
+        return next ? { ...schedule, ...next } : schedule;
+      }));
+      invalidateAssignmentDependents();
+      return;
+    }
+    setReloadRevision((revision) => revision + 1);
+  };
+
   const requestClearSection = () => {
     if (assignmentLocked || isCrossProgramWorkspace) return;
     const sectionIds = [...new Set(
@@ -1150,6 +1217,7 @@ const selectedSchedule = assignmentSchedules.find(
         subjects,
         faculties: nextFaculties,
         schedules: nextSchedules,
+        ...assignmentDetails,
       });
       setClearSectionTarget(null);
       toast.success(
@@ -1186,6 +1254,7 @@ const selectedSchedule = assignmentSchedules.find(
         subjects,
         faculties,
         schedules: nextSchedules,
+        ...assignmentDetails,
       });
       setReturnSectionsTarget(null);
       toast.success("Sections Returned", response.data.message);
@@ -1208,9 +1277,25 @@ const selectedSchedule = assignmentSchedules.find(
     setError("");
   };
 
-  const checkModalFacultyConflict = (facultyId: string, scheduleId: string): string | null => {
-    const faculty = faculties.find((item) => String(item.id) === facultyId);
-    const schedule = assignmentSchedules.find((item) => String(item.id) === scheduleId);
+  const facultiesById = useMemo(() => new Map(faculties.map((faculty) => [String(faculty.id), faculty])), [faculties]);
+  const assignmentSchedulesById = useMemo(
+    () => new Map(assignmentSchedules.map((schedule) => [String(schedule.id), schedule])), [assignmentSchedules],
+  );
+  const schedulesByFaculty = useMemo(() => {
+    const grouped = new Map<string, ApiSchedule[]>();
+    for (const schedule of schedules) {
+      if (schedule.faculty_id == null) continue;
+      const id = String(schedule.faculty_id);
+      const booked = grouped.get(id);
+      if (booked) booked.push(schedule);
+      else grouped.set(id, [schedule]);
+    }
+    return grouped;
+  }, [schedules]);
+
+  const checkModalFacultyConflict = useCallback((facultyId: string, scheduleId: string): string | null => {
+    const faculty = facultiesById.get(facultyId);
+    const schedule = assignmentSchedulesById.get(scheduleId);
     if (!faculty || !schedule) return null;
 
     if (isOutsideFacultyAvailability(faculty, schedule)) {
@@ -1219,9 +1304,8 @@ const selectedSchedule = assignmentSchedules.find(
 
     const start = timeToMinutes(schedule.start_time);
     const end = timeToMinutes(schedule.end_time);
-    const conflict = schedules.find((item) => (
+    const conflict = schedulesByFaculty.get(facultyId)?.find((item) => (
       String(item.id) !== scheduleId
-      && String(item.faculty_id ?? "") === facultyId
       && Number(item.semester_id) === Number(schedule.semester_id)
       && item.day === schedule.day
       && start < timeToMinutes(item.end_time)
@@ -1236,7 +1320,7 @@ const selectedSchedule = assignmentSchedules.find(
     const course = code ? (title ? `${code} (${title})` : code) : title ?? "another course";
     const section = conflict.section?.section_name;
     return `Instructor already teaches ${course}${section ? ` for ${section}` : ""} on ${conflict.day}, ${formatTime(conflict.start_time)} – ${formatTime(conflict.end_time)}.`;
-  };
+  }, [assignmentSchedulesById, facultiesById, schedulesByFaculty, subjectMap]);
 
   const worklistClasses = useMemo<WorklistClass[]>(() => {
     const grouped = new Map<string, AssignmentSchedule[]>();
@@ -1297,21 +1381,21 @@ const selectedSchedule = assignmentSchedules.find(
           : `Only ${subject?.programCode ?? "the assigned"} program instructors can teach this course.`,
       };
     }).sort((left, right) => left.courseCode.localeCompare(right.courseCode));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assignmentLocked, departmentSchedules, modalFaculties, modalSubjects, visibleSchedules]);
+  }, [assignmentLocked, checkModalFacultyConflict, departmentSchedules, modalFaculties, modalSubjects, visibleSchedules]);
 
   const popupConflictWarning = facultyAssignmentPopup?.facultyId
     ? checkModalFacultyConflict(facultyAssignmentPopup.facultyId, facultyAssignmentPopup.scheduleId)
       ?? (refusedConflict?.scheduleId === facultyAssignmentPopup.scheduleId
         && refusedConflict.facultyId === facultyAssignmentPopup.facultyId
-        ? refusedConflict.message
+        ? [...new Set(refusedConflict.violations.map(violation => violation.message.trim()))].join(" ")
         : "")
     : "";
   useWorkflowGuide({
-    id: workflowGuideId ?? 'instructor-assignment', isReady: !isLoading && workflowGuideReady && workflowGuideId !== null,
+    id: workflowGuideId ?? 'instructor-assignment', isReady: !isLoading && workflowGuideId !== null,
     mission: workflowGuideId === 'cross-department-assignment' ? 'Cover Delegated Courses' : 'Staff the Classes',
-    variant: facultyAssignmentPopup ? 'assignment-dialog' : error ? 'unavailable' : `${selectedDepartment ? 'department' : 'overview'}-${viewMode}-${assignmentLocked ? 'locked' : 'open'}`,
+    variant: loadError || error ? 'unavailable' : facultyAssignmentPopup ? 'assignment-dialog' : `${selectedDepartment ? 'department' : 'overview'}-${viewMode}-${assignmentLocked ? 'locked' : 'open'}`,
     steps: () => {
+      if (loadError) return [{ id: 'unavailable', element: '#instructor-assignment-page', title: 'Instructor assignments are unavailable', description: 'Use Retry to load the assignment workspace again.' }];
       if (facultyAssignmentPopup) return [{ id: 'assignment-dialog', element: '[aria-labelledby="faculty-modal-title"]', title: 'Review the instructor assignment', description: 'Review eligible instructors, meetings and conflict messages. The form’s normal save action persists the assignment; finishing help does not choose or save an instructor.' }];
       if (error) return [{ id: 'unavailable', element: '#instructor-assignment-page', title: 'Review the assignment message', description: 'The page reports a loading or assignment error. Check that message and reload to retry unavailable data. Help does not retry or save an instructor assignment.' }];
       if (!selectedDepartment && offeringDepartments.length === 0) return [{ id: 'empty', element: '#instructor-assignment-overview', title: 'No approved classes are available', description: 'Courses assigned to your department appear here automatically once the offering department’s timetable is approved by the VPAA. There is no instructor assignment to perform yet.' }];
@@ -1376,6 +1460,10 @@ const selectedSchedule = assignmentSchedules.find(
         </section>
       </div>
     );
+  }
+
+  if (loadError) {
+    return <div id="instructor-assignment-page"><LoadErrorBanner message={loadError} onRetry={() => setReloadRevision(revision => revision + 1)} /></div>;
   }
 
   return (
@@ -1546,7 +1634,13 @@ const selectedSchedule = assignmentSchedules.find(
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {headerActions}
+              {assignmentDetails && renderWorkspaceActions?.({
+                workspace, semesterId, departmentId: currentDepartmentId,
+                programId: user.role === 'program_head' && user.program_id != null ? Number(user.program_id) : null,
+                subjects: modalSubjects, faculties: modalFaculties, schedules: modalSchedules,
+                bookings, departments, writableProgramIds: assignmentDetails.writable_program_ids ?? null,
+                onUpdated: updateWorkspace,
+              })}
               {workflowGuideId === 'instructor-assignment' && <WorkflowGuideButton guideId="instructor-assignment" />}
               <div className="flex h-9 items-center gap-2.5 rounded-xl bg-[#4e0a10] px-3 text-xs font-bold text-[#E8D5C4]">
                 <span>{departmentClassTotals.assigned} of {departmentClassTotals.total} classes assigned</span>

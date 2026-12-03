@@ -8,7 +8,7 @@ export const LIVE_TOPICS = [
   'courses', 'curriculum', 'departments', 'users', 'settings', 'notifications',
 ] as const;
 
-export type LiveTopic = (typeof LIVE_TOPICS)[number];
+export type LiveTopic = (typeof LIVE_TOPICS)[number] | 'academic-period';
 
 export const LIVE_UPDATE_EVENT = 'wicars:live-update';
 
@@ -33,6 +33,7 @@ const TOPIC_CACHE_GROUPS: Record<LiveTopic, CacheGroupName[]> = {
   users: ['users', 'archive', 'courses', 'schedules', 'assignments'],
   settings: ['settings', 'archive'],
   notifications: [],
+  'academic-period': [],
 };
 
 const DEBOUNCE_MS = 300;
@@ -62,7 +63,7 @@ export const scheduleResync = (random: () => number = Math.random): void => {
   cancelResync();
   resyncTimer = window.setTimeout(() => {
     resyncTimer = undefined;
-    publishLiveTopics(LIVE_TOPICS);
+    queueLiveTopics(LIVE_TOPICS);
   }, RESYNC_DELAY_MIN_MS + Math.round(random() * RESYNC_DELAY_JITTER_MS));
 };
 
@@ -84,7 +85,7 @@ const invalidateTopics = (topics: readonly LiveTopic[]): void => {
   invalidateCacheGroups(...groups);
 };
 
-export const publishLiveTopics = (topics: readonly LiveTopic[]): void => {
+const queueLiveTopics = (topics: readonly LiveTopic[]): void => {
   if (topics.length === 0) return;
 
   topics.forEach((topic) => pending.add(topic));
@@ -94,17 +95,28 @@ export const publishLiveTopics = (topics: readonly LiveTopic[]): void => {
   debounceTimer = window.setTimeout(dispatchPending, DEBOUNCE_MS);
 };
 
+const isShareableTopic = (topic: unknown): topic is LiveTopic => isLiveTopic(topic) && topic !== 'notifications';
+
+export const publishLiveTopics = (topics: readonly LiveTopic[]): void => {
+  queueLiveTopics(topics);
+  const shareable = topics.filter(isShareableTopic);
+  if (shareable.length > 0) localChannel?.postMessage(shareable);
+};
+
 const onVisibilityChange = (): void => {
   if (document.visibilityState === 'visible' && pending.size > 0) dispatchPending();
 };
 
 let client: Pusher | null = null;
+let localChannel: BroadcastChannel | null = null;
 let startedForUser: number | null = null;
 let starting: Promise<void> | null = null;
 
 export const stopLiveUpdates = (): void => {
   client?.disconnect();
   client = null;
+  localChannel?.close();
+  localChannel = null;
   startedForUser = null;
   starting = null;
   pending.clear();
@@ -120,6 +132,16 @@ export const startLiveUpdates = (userId: number): Promise<void> => {
   if (startedForUser === userId && (client || starting)) return starting ?? Promise.resolve();
   stopLiveUpdates();
   startedForUser = userId;
+  registerLiveDisconnect(stopLiveUpdates);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      localChannel = new BroadcastChannel(`wicars:live:${userId}`);
+      localChannel.onmessage = ({ data }) => {
+        if (Array.isArray(data)) queueLiveTopics(data.filter(isShareableTopic));
+      };
+    } catch { /* Some browser contexts block local channels. */ }
+  }
 
   starting = (async () => {
     try {
@@ -143,8 +165,6 @@ export const startLiveUpdates = (userId: number): Promise<void> => {
         },
       });
       client = pusher;
-      registerLiveDisconnect(stopLiveUpdates);
-      document.addEventListener('visibilitychange', onVisibilityChange);
 
       let hasConnectedBefore = false;
       pusher.connection.bind('state_change', ({ current }: { current: string }) => {
@@ -161,7 +181,7 @@ export const startLiveUpdates = (userId: number): Promise<void> => {
 
       pusher.subscribe('private-wicars.live').bind('data.changed', (payload: { topics?: unknown }) => {
         const topics = Array.isArray(payload?.topics) ? payload.topics.filter(isLiveTopic) : [];
-        publishLiveTopics(topics);
+        queueLiveTopics(topics);
       });
 
       const userChannel = pusher.subscribe(`private-App.Models.User.${userId}`);
@@ -172,7 +192,7 @@ export const startLiveUpdates = (userId: number): Promise<void> => {
         }
       });
       userChannel.bind('notifications.changed', () => {
-        publishLiveTopics(['notifications']);
+        queueLiveTopics(['notifications']);
       });
     } catch {
     } finally {

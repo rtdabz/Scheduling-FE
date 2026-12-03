@@ -44,6 +44,7 @@ export interface ConfirmOptions {
   variant?: ConfirmModalVariant
   appearance?: 'default' | 'workflow'
   onConfirm?: () => unknown
+  signal?: AbortSignal
 }
 
 export interface ConfirmRequest extends ConfirmOptions {
@@ -146,9 +147,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const confirm = useCallback(
     (options: ConfirmOptions) =>
       new Promise<boolean>((resolve) => {
+        if (options.signal?.aborted) {
+          resolve(false)
+          return
+        }
         pendingConfirm.current?.(false)
-        pendingConfirm.current = resolve
+        const abort = () => {
+          if (pendingConfirm.current !== complete || confirmingRef.current) return
+          pendingConfirm.current = null
+          pendingAction.current = undefined
+          setConfirmRequest(null)
+          complete(false)
+        }
+        const complete = (answer: boolean) => {
+          options.signal?.removeEventListener('abort', abort)
+          resolve(answer)
+        }
+        pendingConfirm.current = complete
         pendingAction.current = options.onConfirm
+        options.signal?.addEventListener('abort', abort, { once: true })
         setConfirmRequest({ ...options, id: crypto.randomUUID() })
       }),
     []

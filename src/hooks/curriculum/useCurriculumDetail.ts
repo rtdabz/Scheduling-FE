@@ -87,15 +87,15 @@ export function useCurriculumDetail(id: string | undefined) {
     [id, cacheKey, toast]
   );
 
-  const fetchCourses = useCallback(async (departmentId?: number | null) => {
+  const fetchCourses = useCallback(async (departmentId?: number | null, programId?: number | null) => {
     try {
       const params = new URLSearchParams({ all: 'true' });
       if (departmentId) {
         params.set('department_id', String(departmentId));
       }
       const res = await api.get(`/courses?${params.toString()}`);
-      const data = Array.isArray(res.data) ? res.data : res.data?.data ?? [];
-      setAllCourses(data);
+      const data: CourseOption[] = Array.isArray(res.data) ? res.data : res.data?.data ?? [];
+      setAllCourses(data.filter((course) => (course.program_id ?? null) === (programId ?? null)));
     } catch {
       setAllCourses([]);
     }
@@ -125,7 +125,7 @@ export function useCurriculumDetail(id: string | undefined) {
   useEffect(() => {
     if (!curriculum) return;
     const task = window.setTimeout(() => {
-      void fetchCourses(curriculum.department_id);
+      void fetchCourses(curriculum.department_id, curriculum.program_id);
       void fetchPrograms(curriculum.department_id);
     }, 0);
     return () => window.clearTimeout(task);
@@ -397,20 +397,21 @@ export function useCurriculumDetail(id: string | undefined) {
       const { courseId, courseCode, courseName, courseCategory, lecUnits, labUnits } = data;
       const programId = data.programId ?? null;
       const totalUnits = lecUnits + labUnits;
-      const normalizedCode = courseCode.replace(/\s+/g, ' ').trim().toUpperCase();
+      const normalizeCode = (code: string) => code.replace(/\s+/g, ' ').trim().toUpperCase();
+      const normalizedCode = normalizeCode(courseCode);
       const currentSemester = semesters.find((t) => t.courses.some((c) => c.id === courseId));
-      const existingCourse = allCourses.find(
-        (course) => course.course_code.replace(/\s+/g, ' ').trim().toUpperCase() === normalizedCode && course.id !== courseId
-      );
-      const existingCourseIsAlreadyAdded = existingCourse
-        ? semesters.some((semester) => semester.courses.some((course) => course.id === existingCourse.id))
-        : false;
-
-      if (existingCourseIsAlreadyAdded) {
+      const currentCourse = currentSemester?.courses.find((course) => course.id === courseId);
+      const codeIsAlreadyAdded = semesters.some((semester) => semester.courses.some(
+        (course) => course.id !== courseId && normalizeCode(course.code) === normalizedCode,
+      ));
+      if (codeIsAlreadyAdded) {
         toast.error('Error', `${normalizedCode} is already added to this curriculum.`);
         return;
       }
 
+      const existingCourse = currentCourse && normalizeCode(currentCourse.code) === normalizedCode
+        ? undefined
+        : allCourses.find((course) => course.id !== courseId && normalizeCode(course.course_code) === normalizedCode);
       if (existingCourse && currentSemester) {
         setSemesters((prev) => {
           const next = prev.map((semester) => {
@@ -429,6 +430,7 @@ export function useCurriculumDetail(id: string | undefined) {
                     lab_units: existingCourse.lab_hours,
                     total_units: existingCourse.units,
                     department_id: existingCourse.department_id ?? null,
+                    program_id: existingCourse.program_id ?? null,
                   }
                 : course
             );
@@ -512,6 +514,7 @@ export function useCurriculumDetail(id: string | undefined) {
                 lecture_hours: lecUnits,
                 lab_hours: labUnits,
                 units: totalUnits,
+                program_id: programId,
               }
             : c
         )

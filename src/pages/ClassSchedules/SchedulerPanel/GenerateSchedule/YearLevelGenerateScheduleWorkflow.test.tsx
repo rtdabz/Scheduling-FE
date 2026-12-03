@@ -106,7 +106,7 @@ const courses: Course[] = [
  * course list scoped to the one the year level follows. Both are answered the
  * same way in every test, so they live here rather than in each mock.
  */
-const curriculumEndpoints = (url: string) => {
+const curriculumEndpoints = (url: string, laboratory = false) => {
   if (url === "/curriculum") {
     return Promise.resolve({
       data: [
@@ -139,12 +139,12 @@ const curriculumEndpoints = (url: string) => {
           course_name: "Introduction to Computing",
           units: 3,
           lecture_hours: 3,
-          lab_hours: 0,
+          lab_hours: laboratory ? 1 : 0,
           course_category: "major",
           semester: "1st",
           department_id: 2,
           year_level: "1",
-          room_type_required: "lecture",
+          room_type_required: laboratory ? "laboratory" : "lecture",
           status: "active",
         },
       ],
@@ -192,9 +192,9 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
     />);
     // Setup Courses has no Default Settings panel any more.
-    expect(await screen.findByRole("combobox", { name: "Delivery mode for IT 101" })).toBeTruthy();
+    const delivery = within(await screen.findByRole("radiogroup", { name: "Delivery mode for IT 101" }));
     expect(screen.queryByRole("button", { name: "Default Settings" })).toBeNull();
-    await waitFor(() => expect((screen.getByRole("combobox", { name: "Delivery mode for IT 101" }) as HTMLSelectElement).disabled).toBe(false));
+    await waitFor(() => expect(delivery.getByRole<HTMLInputElement>("radio", { name: "On-Site" }).disabled).toBe(false));
     const savedDraft = localStorage.getItem(draftKey);
     fireEvent.click(screen.getByRole("button", { name: "Open help for this generator stage" }));
     expect(await screen.findByRole("heading", { name: /Help for this generator stage/ }, { timeout: 5000 })).toBeTruthy();
@@ -1226,7 +1226,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     );
   });
 
-  it("sends the Configure panel's preferred room with the run and no duration", async () => {
+  it.each(["lecture", "field"] as const)("sends the Configure panel's %s room with the run and no duration", async (roomType) => {
     get.mockImplementation((url: string) => {
       if (url === "/scheduling-settings") {
         return Promise.resolve({
@@ -1236,8 +1236,8 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
             preferred_room_options: [
               {
                 id: 7,
-                room_code: "LEC 7",
-                room_type: "lecture",
+                room_code: roomType === "field" ? "FIELD" : "LEC 7",
+                room_type: roomType,
                 building: "Main",
               },
             ],
@@ -1248,7 +1248,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       if (url === "/schedule-recommendations/generation-runs/run-3") {
         return Promise.resolve({ data: { run_id: "run-3", status: "queued" } });
       }
-      const curriculumResponse = curriculumEndpoints(url);
+      const curriculumResponse = curriculumEndpoints(url, roomType === "field");
       if (curriculumResponse) return curriculumResponse;
       return Promise.resolve({ data: {} });
     });
@@ -1263,7 +1263,9 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       <YearLevelGenerateScheduleWorkflow
         onClose={vi.fn()}
         sections={sections}
-        courses={courses}
+        courses={roomType === "field"
+          ? courses.map((course) => ({ ...course, labHours: 1, roomTypeRequired: "laboratory" }))
+          : courses}
         activeSemester={activeSemester}
         departmentId={2}
         existingSchedules={[]}
@@ -1301,6 +1303,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
             expect.objectContaining({
               section_id: 10,
               preferred_rooms_by_course_id: { 20: 7 },
+              ...(roomType === "field" ? { delivery_modes_by_course_id: { 20: "field" } } : {}),
             }),
           ],
         }),
@@ -1311,7 +1314,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(sent.section_configs[0]).not.toHaveProperty("component_minutes_by_course_id");
   });
 
-  it("renders the four-step workflow with the rules board on the first step", async () => {
+  it("renders the four-step workflow and restores the selected mode when returning to Setup Courses", async () => {
     const onClose = vi.fn();
     const { container } = renderWorkflow(
       <YearLevelGenerateScheduleWorkflow
@@ -1372,6 +1375,15 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       expect(screen.getByRole("columnheader", { name: new RegExp(`${heading}$`) })).toBeTruthy();
     }
     expect(screen.getByRole("button", { name: /Configure/ })).toBeTruthy();
+
+    const delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 101" }));
+    const online = delivery.getByRole<HTMLInputElement>("radio", { name: "Online" });
+    await waitFor(() => expect(online.disabled).toBe(false));
+    fireEvent.click(online);
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Back/ }));
+    const restoredDelivery = within(await screen.findByRole("radiogroup", { name: "Delivery mode for IT 101" }));
+    expect(restoredDelivery.getByRole<HTMLInputElement>("radio", { name: "Online" }).checked).toBe(true);
 
     fireEvent.click(
       screen.getByRole("button", { name: "Close schedule generator" }),
@@ -1663,7 +1675,9 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     fireEvent.click(continueToSetup);
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "Integrated for IT 103" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Delivery mode for IT 103" }), { target: { value: "onsite" } });
+    const delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 103" }));
+    fireEvent.click(delivery.getByRole("radio", { name: "Hybrid" }));
+    fireEvent.click(delivery.getByRole("radio", { name: "On-Site" }));
     fireEvent.click(screen.getByRole("button", { name: /^Configure$/ }));
     fireEvent.change(screen.getByLabelText("Lecture Required Day"), { target: { value: "Monday" } });
     fireEvent.change(screen.getByLabelText("Laboratory Required Day"), { target: { value: "Thursday" } });

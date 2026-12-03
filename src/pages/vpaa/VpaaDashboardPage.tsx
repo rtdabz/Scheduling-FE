@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -48,6 +49,7 @@ import {
   rollupDepartments,
   type DepartmentRollup,
   type OverviewSubmission,
+  type SectionLike,
 } from '../../lib/vpaaOverview';
 
 interface Schedule {
@@ -61,7 +63,7 @@ interface Schedule {
   subject?:{ id:number; subject_code:string; subject_name:string; subject_category?:string|null; units?:number }|null;
 }
 interface Room { id:number; room_code:string; room_type:string; building?:string|null; status?:string|null }
-interface Section { id:number; section_name:string; department_id:number }
+interface Section extends SectionLike { section_name:string }
 interface Faculty { id:number; first_name:string; last_name:string; employment_type?:'full-time'|'part-time'; max_units:number; deload_units?:number|null; assigned_units?:number; department_id:number; status:string }
 interface Department { id:number; department_name:string; department_code:string; logo?:string|null }
 interface Subject { id:number; subject_code:string; subject_name:string }
@@ -118,7 +120,8 @@ export default function VpaaDashboardPage() {
   const navigate = useNavigate();
 
   const user = useMemo(() => getStoredUser(), []);
-  const cacheKey = `dashboard:${user?.role ?? 'vpaa'}:${user?.id ?? 'current'}`;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const cacheKey = `dashboard:${user?.role ?? 'vpaa'}:${user?.id ?? 'current'}` + semesterCacheSuffix;
   const insightsCacheKey = `${cacheKey}:insights`;
   const activityCacheKey = `${cacheKey}:activity`;
   const cached = getCachedData<DashboardData>(cacheKey);

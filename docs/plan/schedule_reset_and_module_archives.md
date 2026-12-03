@@ -65,10 +65,10 @@ The archive API, list, filters, detail/restore dialog, dependency checks, and VP
 | Instructors | faculty records | `/instructors?archived=1` |
 | Designations | designations | `/designations?archived=1` |
 | Settings → Academic Semesters | semesters | tab inside the Academic Semesters card |
-| Curriculum | courses (curriculum recovery unchanged) | `/curriculum/archived-courses` (legacy Archive links) |
+| Curriculum | courses (curriculum recovery uses its own workflow) | **Archived Courses** on Curriculums, or `/curriculum/archived-courses` |
 
 - `GET /api/archives` accepts `types[]`; listing, counts, and `total_archived` stay within it, and a `type` outside it is ignored. The frontend always sends the module's types, so URL edits or clearing filters cannot widen the scope. Archive filters use an `ar_` URL prefix.
-- The module Archived tab renders only for the VPAA; other roles on shared routes see only the module's records and make no archive request. Curriculum uses its existing Active/Deactivated/Archived controls without an additional Curricula/Archived row; legacy course recovery links open the separate VPAA-only course archive.
+- The module Archived tab renders only for the VPAA. Other roles on shared routes see the module's live records. The Active, Deactivated, and Archived controls on Curriculums filter curriculum records. **Archived Courses** opens the VPAA course archive, which links back to Curriculums. Legacy course recovery links also open the course archive.
 - The Archive sidebar entry was removed. `/archive?type=…` redirects to the owning module with filters carried over; an untyped `/archive` opens Users' Archived tab.
 
 ## 2a. Schedules have no archive

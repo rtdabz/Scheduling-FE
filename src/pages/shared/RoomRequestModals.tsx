@@ -1,3 +1,4 @@
+import { usePeriodConfirmation } from '../../hooks/usePeriodConfirmation';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
@@ -899,7 +900,8 @@ const grantEndMessage = (request: RoomRequest, affected: RoomOccupancySchedule[]
 };
 
 function useGiveBack(onChanged?: (result: RoomRequestMutationResult) => void) {
-  const { toast, confirm } = useToast();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const giveBack = async (request: RoomRequest, affected: RoomOccupancySchedule[] | null = null) => {
@@ -1202,7 +1204,8 @@ export function RequestPreviewModal({
   onChanged?: (result: RoomRequestMutationResult) => void;
   readOnly?: boolean;
 }) {
-  const { toast, confirm } = useToast();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
   const ids = useId();
   const [remarks, setRemarks] = useState('');
   const [remarksMissing, setRemarksMissing] = useState(false);

@@ -2,6 +2,7 @@ import { ChevronRight, Home } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import type { NavItem, NavSection } from '../../navigation/types';
 import { roleLabel, roleWorkspaceBase } from '../../lib/roles';
+import { ARCHIVE_MODULES } from '../../pages/vpaa/archive/archiveTypes';
 
 interface PageHeaderProps {
   navItems: NavSection[];
@@ -41,7 +42,8 @@ export default function PageHeader({ navItems, homePath }: PageHeaderProps) {
   const match = navItems.map((section) => findMatch(section.items, pathname)).find(Boolean) ?? null;
   const labels = match?.labels ?? humanizePath(pathname);
   const isDetailRoute = Boolean(match?.path && pathname !== match.path && pathname.startsWith(`${match.path}/`));
-  const detailLabel = pathname.endsWith('/schedules/generate') ? 'Schedule Generator' : 'Details';
+  const defaultDetailLabel = pathname.endsWith('/schedules/generate') ? 'Schedule Generator' : 'Details';
+  const detailLabel = pathname === ARCHIVE_MODULES.curriculum.path ? 'Archived Courses' : defaultDetailLabel;
   const trail = isDetailRoute ? [...labels, detailLabel] : labels;
 
   const rawTitle = trail[trail.length - 1] ?? 'Workspace';

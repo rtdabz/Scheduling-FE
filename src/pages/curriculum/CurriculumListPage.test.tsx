@@ -158,6 +158,7 @@ describe('Secretary curriculum status buttons', () => {
     expect(screen.getByText('Deactivated One')).toBeTruthy();
     expect(screen.queryByText('Active One')).toBeNull();
     expect(screen.queryByText('Archived One')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Archived Courses' })).toBeNull();
 
     fireEvent.click(statusButton('Active'));
     expect(screen.getByText('Active One')).toBeTruthy();
@@ -174,7 +175,7 @@ describe('Secretary curriculum status buttons', () => {
     expect(screen.getByText('Deactivated One')).toBeTruthy();
   });
 
-  it('leaves the VPAA view with all three status buttons', async () => {
+  it('gives the VPAA a course archive link alongside the curriculum status buttons', async () => {
     role.current = 'vpaa';
     renderPage();
     await waitFor(() => expect(screen.getByText('Active One')).toBeTruthy());
@@ -182,5 +183,8 @@ describe('Secretary curriculum status buttons', () => {
     expect(statusButton('Active')).toBeTruthy();
     expect(statusButton('Deactivated')).toBeTruthy();
     expect(within(statusButton('Archived')).getByText('1')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Archived Courses' }).getAttribute('href')).toBe('/curriculum/archived-courses');
+    fireEvent.click(statusButton('Archived'));
+    expect(screen.getByText('Archived One')).toBeTruthy();
   });
 });

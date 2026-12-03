@@ -35,6 +35,7 @@ describe('section help context', () => {
   it('reviews required fields and save without entering or creating a section', async () => {
     render(<Sections />);
     await waitFor(() => expect(guide().isReady).toBe(true));
+    expect(get).toHaveBeenCalledWith('/sections', { params: { semester_id: 1 } });
     fireEvent.click(screen.getByRole('button', { name: 'Add Section' }));
     const formSteps = steps();
     expect(formSteps.some((step) => step.element === '#section-program-select')).toBe(true);
@@ -63,6 +64,7 @@ describe('section help context', () => {
     render(<Sections />);
 
     await screen.findByText('Sections are available after an academic semester is activated.');
+    expect(get.mock.calls.some(([url]) => url === '/sections')).toBe(false);
     expect(screen.queryByRole('button', { name: 'Add Section' })).toBeNull();
   });
 });

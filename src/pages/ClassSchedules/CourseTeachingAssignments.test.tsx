@@ -43,7 +43,7 @@ const courses = [
 beforeEach(() => {
   clearDataCache(); sessionStorage.clear(); vi.clearAllMocks();
   get.mockResolvedValue({ data: {
-    courses, departments, programs, current_department_id: 6, has_active_curriculum: true,
+    courses, departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
     active_semester: { id: 1, semester: '2nd', academic_year: '2025-2026' },
   } });
   post.mockResolvedValue({ data: { course_ids: [101] } });
@@ -59,6 +59,17 @@ const openPage = async () => {
 };
 
 describe('Course Teaching dialogs', () => {
+  it('offers retry when the course list fails and opens it after a successful response', async () => {
+    get.mockRejectedValueOnce(new Error('offline'));
+    render(<CourseTeachingAssignments />);
+
+    const alert = await screen.findByRole('alert');
+    expect(screen.queryByRole('heading', { name: 'Course Assignment is Locked' })).toBeNull();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('checkbox', { name: 'Select GEC 2' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the workspace on the page and places Returned Sections beside Assigned', async () => {
     await openPage();
     expect(screen.getByRole('table', { name: '1st Year courses' })).toBeTruthy();
@@ -112,7 +123,7 @@ describe('Course Teaching dialogs', () => {
         { ...returned, section_id: 303, section_name: 'BSIT 1-C', section_teaching_department_id: 1 },
         { ...returned, section_id: 304, section_name: 'BSIT 1-D', instructor_name: 'Dr. Santos' },
       ] }],
-      departments, programs, current_department_id: 6, has_active_curriculum: true,
+      departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
       active_semester: { id: 1, semester: '2nd', academic_year: '2025-2026' },
     };
     get.mockResolvedValue({ data });
@@ -147,7 +158,7 @@ describe('Course Teaching dialogs', () => {
           returned: true, section_teaching_department_id: null, instructor_name: null, reassignable: true,
         }],
       }],
-      departments, programs, current_department_id: 6, has_active_curriculum: true,
+      departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
     } });
     render(<CourseTeachingAssignments />);
     fireEvent.click(await screen.findByRole('button', { name: 'Returned Sections 1 Returned' }));
@@ -169,7 +180,7 @@ describe('Course Teaching dialogs', () => {
         instructor_name: null, returned_from_department_id: 2, returned_from_department_code: 'COED',
         section_teaching_department_id: null, reassignable: true, ...program,
       }] }],
-      departments, programs, current_department_id: 6, has_active_curriculum: true,
+      departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
     } });
     render(<CourseTeachingAssignments />);
     fireEvent.click(await screen.findByRole('button', { name: 'Returned Sections 1 Returned' }));
@@ -189,7 +200,7 @@ describe('Course Teaching program selection', () => {
         { id: 62, department_id: 6, code: 'BSCS', name: 'Computer Science' },
         { id: 63, department_id: 6, code: 'BSIS', name: 'Information Systems' },
       ],
-      current_department_id: 6, has_active_curriculum: true,
+      current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
       assignment_restrictions: { department_id: 6, own_program_ids: [61], own_department_excluded: false, requires_program: true },
     } });
     render(<CourseTeachingAssignments />);
@@ -268,7 +279,7 @@ describe('Course Teaching program selection', () => {
 
   it('leaves out the own department when it has only one program', async () => {
     get.mockResolvedValue({ data: {
-      courses, departments, programs, current_department_id: 6, has_active_curriculum: true, active_semester: null,
+      courses, departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true, active_semester: null,
       assignment_restrictions: { department_id: 6, own_program_ids: [61], own_department_excluded: true, requires_program: false },
     } });
     await openPage();
@@ -281,7 +292,7 @@ describe('Course Teaching program selection', () => {
     await openPage();
     get.mockResolvedValue({ data: {
       courses: courses.map((course) => ({ ...course, teaching_department_id: null, teaching_program_id: null })),
-      departments, programs, current_department_id: 6, has_active_curriculum: true,
+      departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
       active_semester: { id: 2, semester: '1st', academic_year: '2026-2027' },
     } });
     post.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { message: 'The active semester changed.' } } });
@@ -303,7 +314,7 @@ describe('Course Teaching program selection', () => {
     await openPage();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select GEC 2' }));
     get.mockResolvedValue({ data: {
-      courses, departments, programs, current_department_id: 6, has_active_curriculum: true,
+      courses, departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true,
       active_semester: { id: 2, semester: '1st', academic_year: '2026-2027' },
     } });
 
@@ -322,7 +333,7 @@ describe('Course Teaching program selection', () => {
         { id: 62, department_id: 6, code: 'BSCS', name: 'Computer Science' },
         { id: 63, department_id: 6, code: 'BSIS', name: 'Information Systems' },
       ],
-      current_department_id: 6, has_active_curriculum: true, active_semester: null,
+      current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true, active_semester: null,
       assignment_restrictions: { department_id: 6, own_program_ids: [61], own_department_excluded: false, requires_program: true },
     } });
     await openPage();
@@ -346,7 +357,7 @@ describe('Course Teaching program selection', () => {
     get.mockResolvedValue({ data: {
       courses, departments,
       programs: [...programs, { id: 62, department_id: 6, code: 'BSCS', name: 'Computer Science' }],
-      current_department_id: 6, has_active_curriculum: true, active_semester: null,
+      current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true, active_semester: null,
       assignment_restrictions: { department_id: 6, own_program_ids: [61], own_department_excluded: false, requires_program: true },
     } });
     await openPage();

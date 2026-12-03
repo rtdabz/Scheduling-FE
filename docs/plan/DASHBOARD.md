@@ -11,6 +11,7 @@
 - [[coding_standards]]
 - [[print_download_review]] — Print/download inventory, filename conventions, verification, and prioritized export improvements.
 - [[performance]]
+- [VPAA module audit](reports/vpaa_phase_0_baseline_2026-12-03.md) — Prioritized findings, phase-by-phase resolutions, regression fixtures, and release verification.
 - [Action visibility review](reports/action_visibility_review_2026-11-14.md) - Missing creation controls, role-specific availability actions, and verification across the system; reviewed 2026-11-14.
 - [Dashboard role review](reports/dashboard_role_review.md) — VPAA, Dean, and Secretary content priorities, redundancy findings, verification limits, and per-finding implementation status.
 

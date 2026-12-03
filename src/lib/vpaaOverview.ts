@@ -1,7 +1,10 @@
+import type { SubmissionStatus as ResolvedSectionStatus } from './submissionStatus';
+
 export type SubmissionStatus =
   | 'pending_dean'
   | 'pending_vpaa'
   | 'approved'
+  | 'cancelled'
   | 'withdrawn'
   | 'partially_withdrawn'
   | 'rejected_by_dean'
@@ -57,6 +60,15 @@ const STAGE_OF_STATUS: Partial<Record<SubmissionStatus, SectionStage>> = {
   rejected_by_vpaa: 'returned',
 };
 
+const STAGE_OF_RESOLVED_SECTION: Record<ResolvedSectionStatus, SectionStage> = {
+  draft: 'draft',
+  submitted: 'pending_dean',
+  dean_approved: 'pending_vpaa',
+  vpaa_approved: 'approved',
+  recalled: 'draft',
+  rejected: 'returned',
+};
+
 export const percent = (part: number, total: number) =>
   total > 0 ? Math.round((part / total) * 100) : 0;
 
@@ -95,6 +107,8 @@ export const stageOfSection = (submission?: OverviewSubmission | null): SectionS
 export interface SectionLike {
   id: number;
   department_id: number;
+  submission_status?: ResolvedSectionStatus;
+  submission_revision_number?: number | null;
 }
 
 export interface DepartmentLike {
@@ -130,9 +144,10 @@ export const rollupDepartments = (
 
     own.forEach(section => {
       const submission = bySection.get(Number(section.id));
-      const stage = stageOfSection(submission);
-
-      if (submission) revisionNumber = Math.max(revisionNumber, submission.revision_number ?? 0);
+      const resolved = section.submission_status;
+      const stage = resolved ? STAGE_OF_RESOLVED_SECTION[resolved] : stageOfSection(submission);
+      const revision = resolved ? section.submission_revision_number : submission?.revision_number;
+      revisionNumber = Math.max(revisionNumber, revision ?? 0);
 
       switch (stage) {
         case 'approved':
@@ -140,11 +155,13 @@ export const rollupDepartments = (
           break;
         case 'pending_vpaa': {
           pendingVpaaCount++;
-          const handoff = submission?.dean_reviewed_at ?? submission?.submitted_at ?? null;
+          const pendingPackage = submission && (revision == null || revision === submission.revision_number)
+            && (submission.status === 'pending_vpaa' || submission.status === 'partially_withdrawn') ? submission : null;
+          const handoff = pendingPackage?.dean_reviewed_at ?? pendingPackage?.submitted_at ?? null;
           if (handoff && (!submittedAt || handoff < submittedAt)) submittedAt = handoff;
-          if (submission?.approval_override) {
+          if (pendingPackage?.approval_override) {
             hasOverride = true;
-            overrideReason = submission.approval_override_reason ?? overrideReason;
+            overrideReason = pendingPackage.approval_override_reason ?? overrideReason;
           }
           break;
         }

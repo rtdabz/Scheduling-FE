@@ -8,7 +8,8 @@ export interface PagerProps {
   pageSize: number;
   total: number;
   onPageChange: (pageIndex: number) => void;
-  onPageSizeChange: (pageSize: number) => void;
+  /** Omit when the page size is fixed. */
+  onPageSizeChange?: (pageSize: number) => void;
   totalLabel?: string;
   pageSizeOptions?: number[];
   /** `card` gives the pager its own bordered surface, for use under a grid of cards. */
@@ -45,17 +46,19 @@ export default function Pager({
         Showing <span className="font-semibold text-gray-800">{start}-{end}</span> of <span className="font-semibold text-gray-800">{total}</span> {totalLabel}
       </span>
       <div className="flex items-center gap-3">
-        <label className="flex items-center gap-2">
-          <span className="max-sm:sr-only">Rows per page</span>
-          <select
-            aria-label="Rows per page"
-            value={pageSize}
-            onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            className="h-8 cursor-pointer rounded-lg border border-gray-200 bg-white pl-2 pr-1 text-xs font-semibold text-gray-700 outline-none transition-colors hover:border-gray-300 focus:border-[#5A1220] focus:ring-1 focus:ring-[#5A1220]"
-          >
-            {sizeOptions.map((size) => <option key={size} value={size}>{size}</option>)}
-          </select>
-        </label>
+        {onPageSizeChange && sizeOptions.length > 1 && (
+          <label className="flex items-center gap-2">
+            <span className="max-sm:sr-only">Rows per page</span>
+            <select
+              aria-label="Rows per page"
+              value={pageSize}
+              onChange={(event) => onPageSizeChange(Number(event.target.value))}
+              className="h-8 cursor-pointer rounded-lg border border-gray-200 bg-white pl-2 pr-1 text-xs font-semibold text-gray-700 outline-none transition-colors hover:border-gray-300 focus:border-[#5A1220] focus:ring-1 focus:ring-[#5A1220]"
+            >
+              {sizeOptions.map((size) => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+        )}
         <div className="flex items-center gap-1">
           <PagerButton label="First page" className="max-sm:hidden" onClick={() => onPageChange(0)} disabled={!canPrevious}><ChevronsLeft size={15} /></PagerButton>
           <PagerButton label="Previous page" onClick={() => onPageChange(pageIndex - 1)} disabled={!canPrevious}><ChevronLeft size={15} /></PagerButton>

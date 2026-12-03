@@ -1,3 +1,4 @@
+import { useActiveSemester, useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { buttonClass } from '../../components/ui/buttonStyles';
 import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import NumberInput from '../../components/ui/NumberInput';
@@ -38,6 +39,8 @@ import { useNameOptions } from '../../hooks/useNameOptions';
 import { fetchInstitutionSettings, type InstitutionSettings } from '../../lib/institutionSettings';
 import { summarizeWeek } from '../../lib/availabilityWindows';
 import { GRID_CARD_HOVER } from '../../lib/cardStyles';
+import CardGrid from '../../components/ui/CardGrid';
+import Pager from '../../components/ui/Pager';
 import InstructorTimetableButton from '../../components/InstructorTimetableButton';
 import FacultyRoleBadge, { type FacultyAdministrativeRole } from '../../components/faculty/FacultyRoleBadge';
 import { designationLabel, fetchDesignations, totalDeload, type Designation } from '../../lib/designations';
@@ -224,13 +227,20 @@ export default function Faculty() {
   const userDepartmentId = Number(user?.department_id) || null;
   const userRole = user?.role?.toLowerCase() ?? '';
   const userProgramId = Number(user?.program_id) || null;
-  const facultyCacheKey = `page:faculty:${userRole || 'user'}:${user?.department_id ?? 'all'}:${userProgramId ?? 'all'}`;
+  const { isLoading: checkingSemester, revision: periodRevision, signal } = useActiveSemester();
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const facultyCacheKey = `page:faculty:${userRole || 'user'}:${user?.department_id ?? 'all'}:${userProgramId ?? 'all'}` + semesterCacheSuffix;
   const cachedFacultyData = getCachedData<FacultyPageData>(facultyCacheKey);
-  const [faculties, setFaculties] = useState<FacultyMember[]>(cachedFacultyData?.faculties ?? []);
+  const [loadedFaculties, setFaculties] = useState<FacultyMember[]>(cachedFacultyData?.faculties ?? []);
   const [departments, setDepartments] = useState<Department[]>(cachedFacultyData?.departments ?? []);
   const [programs, setPrograms] = useState<Program[]>(cachedFacultyData?.programs ?? []);
-  const [isLoading, setIsLoading] = useState(!hasCachedData(facultyCacheKey));
+  const [loading, setIsLoading] = useState(!hasCachedData(facultyCacheKey));
+  const [loadedPeriod, setLoadedPeriod] = useState(periodRevision);
   const [loadError, setLoadError] = useState(false);
+  const currentLoad = !checkingSemester && loadedPeriod === periodRevision;
+  const isLoading = checkingSemester || loading || (loadedPeriod !== periodRevision && !loadError);
+  const faculties = useMemo(() => currentLoad ? loadedFaculties : [], [currentLoad, loadedFaculties]);
+  const requestId = useRef(0);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
@@ -263,7 +273,14 @@ export default function Faculty() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [detailsFaculty, setDetailsFaculty] = useState<FacultyMember | null>(null);
+  const currentDetailsFaculty = faculties.find(faculty => faculty.id === detailsFaculty?.id);
   const [loadEditorFaculty, setLoadEditorFaculty] = useState<FacultyMember | null>(null);
+  const [lastPeriod, setLastPeriod] = useState(periodRevision);
+  if (lastPeriod !== periodRevision) {
+    setLastPeriod(periodRevision);
+    setLoadEditorFaculty(null);
+    setLoadError(false);
+  }
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -353,6 +370,9 @@ export default function Faculty() {
   })();
 
   const fetchData = async (forceRefresh = false, silent = false) => {
+    if (checkingSemester) return;
+    const id = ++requestId.current;
+    const isCurrent = () => id === requestId.current && !signal?.aborted;
     if (!silent) setIsLoading(forceRefresh || !hasCachedData(facultyCacheKey));
     try {
       const data = await loadCachedData<FacultyPageData>(facultyCacheKey, async () => {
@@ -371,23 +391,28 @@ export default function Faculty() {
           programs: rawPrograms,
         };
       }, forceRefresh);
+      if (!isCurrent()) return;
       setFaculties(data.faculties);
       setDepartments(data.departments);
       setPrograms(data.programs ?? []);
+      setLoadedPeriod(periodRevision);
       setLoadError(false);
     } catch (err) {
+      if (!isCurrent()) return;
       setLoadError(true);
       toast.error('Error', apiErrorMessage(err, 'Failed to load faculties and departments.'));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) setIsLoading(false);
     }
   };
 
   useEffect(() => {
+    const version = requestId;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchData();
+    return () => { version.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [checkingSemester, periodRevision]);
 
   useLiveRefresh(['faculty', 'users'], () => { void fetchData(true, true); });
 
@@ -823,10 +848,22 @@ export default function Faculty() {
       {showGuide && <WorkflowGuideButton guideId="instructors" />}
       <div id="instructors-workspace">
       {viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 font-sans">
+        <CardGrid
+          pagination={!isLoading && totalItems > 0 && (
+            <Pager
+              pageIndex={activePage - 1}
+              pageSize={pageSize}
+              total={totalItems}
+              totalLabel={isInstructorsPath ? 'instructors' : 'faculty'}
+              pageSizeOptions={[6, 12, 24, 48]}
+              onPageChange={(index) => setCurrentPage(index + 1)}
+              onPageSizeChange={(size) => { setPageSize(size); setCurrentPage(1); }}
+            />
+          )}
+        >
           {isLoading ? (
             Array.from({ length: 6 }).map((_, index) => (
-              <div key={index} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 animate-pulse space-y-4">
+              <div key={index} className="grid-card-accent bg-white rounded-2xl shadow-sm border border-gray-200 p-6 animate-pulse space-y-4">
                 <div className="flex justify-between items-start">
                   <div className="space-y-2">
                     <Skeleton className="h-5 w-32" />
@@ -857,7 +894,7 @@ export default function Faculty() {
               const deptLogo = f.department?.logo || departments.find(d => d.id === f.department_id)?.logo || null;
 
               return (
-                <div key={f.id} className={`bg-white rounded-2xl border border-gray-100 p-6 shadow-sm hover:shadow-md flex flex-col justify-between font-sans relative group overflow-hidden transition-shadow ${GRID_CARD_HOVER} ${f.id === highlightedId ? 'ring-2 ring-[#C9952A] ring-offset-2' : ''}`}>
+                <div key={f.id} className={`grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 shadow-sm hover:shadow-md flex flex-col justify-between font-sans group transition-shadow ${GRID_CARD_HOVER} ${f.id === highlightedId ? 'ring-2 ring-[#C9952A] ring-offset-2' : ''}`}>
                   {deptLogo && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 p-4 overflow-hidden">
                       <img
@@ -1021,7 +1058,7 @@ export default function Faculty() {
               );
             })
           )}
-        </div>
+        </CardGrid>
       ) : (
         <FacultyListTable
           faculties={paginatedFaculties}
@@ -1037,7 +1074,7 @@ export default function Faculty() {
       )}
       </div>
 
-      {totalItems > 0 && (
+      {viewMode === 'list' && totalItems > 0 && (
         <div className="px-6 py-4 border border-gray-100 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-4 bg-white shadow-sm mt-6">
           <div className="flex items-center gap-4">
             <div className="text-xs font-semibold text-gray-500">
@@ -1102,7 +1139,8 @@ export default function Faculty() {
 
       {isDetailsModalOpen && detailsFaculty && (
         <FacultyDetailsModal
-          faculty={detailsFaculty}
+          faculty={currentDetailsFaculty ?? detailsFaculty}
+          teachingLoadUnavailable={!currentDetailsFaculty}
           onClose={() => setIsDetailsModalOpen(false)}
           onEditLoad={canEditLoad && !canManageFaculty ? () => setLoadEditorFaculty(detailsFaculty) : undefined}
           canEditAvailability={canEditAvailability}

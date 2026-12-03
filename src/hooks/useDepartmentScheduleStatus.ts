@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from './useActiveSemester';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../lib/api';
 import { getCachedData, hasCachedData, setCachedData } from '../lib/dataCache';
@@ -76,7 +77,8 @@ export function useDepartmentScheduleStatus(
   departmentId: number | null | undefined
 ): UseDepartmentScheduleStatusReturn {
   const actor = getStoredUser();
-  const statusCacheKey = departmentId ? `department-schedule-status:v2:${departmentId}:${actor?.role ?? 'user'}:${actor?.id ?? 'current'}:${actor?.program_id ?? 'all'}` : '';
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const statusCacheKey = departmentId ? `department-schedule-status:v2:${departmentId}:${actor?.role ?? 'user'}:${actor?.id ?? 'current'}:${actor?.program_id ?? 'all'}${semesterCacheSuffix}` : '';
   const cachedStatus = statusCacheKey ? getCachedData<DepartmentScheduleStatusData>(statusCacheKey) : undefined;
   const [sections, setSections] = useState<SectionStatusItem[]>(cachedStatus?.sections ?? []);
   const [departmentName, setDepartmentName] = useState(cachedStatus?.department_name ?? '');

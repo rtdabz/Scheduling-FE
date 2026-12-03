@@ -3,6 +3,8 @@
 Date: 2026-11-08  
 Status: Implemented 2026-11-08 (uncommitted). Backend and frontend fixes are in place with permanent regressions and a real MariaDB lock check; two-session browser verification is still outstanding. See [Implementation status](#implementation-status).
 
+The 2026-12-03 VPAA Phase 1 follow-up extends this workflow. See [Review package and notification delivery](#review-package-and-notification-delivery).
+
 ## Objective
 
 After recall, a Dean or VPAA action must never change a recalled section through its old submission. Resubmitted sections must complete review through their new submission. Open previews and confirmation dialogs must reflect current queue data and stop actions whose scope has changed.
@@ -197,7 +199,7 @@ Run related modal checks if shared props change. Separate pre-existing lint/buil
 - Update only the relevant concurrency and stale-action behavior in `docs/plan/schedule_history_workflow.md`; preserve unrelated recall/faculty policies.
 - Record test commands, real-database lock evidence, browser outcomes, and any remaining limits in this plan.
 - Preserve existing uncommitted signatory/history and frontend work when implementing. Those files already contain changes from other work.
-- Deliver the backend fix first. The frontend update can follow because it retains the existing API contract.
+- Release the frontend and backend together so named decisions send the required review token. Run the database queue worker for decision notices.
 - No data backfill or bulk repair is included. Any previously inconsistent revision found during verification should be reported with its IDs for explicit correction.
 - If rollback is needed, keep the backend integrity fix where possible. Reverting only the frontend preserves the server guard. A full backend rollback reopens the demonstrated race.
 
@@ -259,6 +261,18 @@ To rerun the real-database check: `php tests/Concurrency/department_workflow_loc
 
 ### Remaining limitations
 
-- Two-session browser verification (preview or confirmation open, then recall, resubmission, delayed refresh, and retry) has not been performed. It needs running servers and authenticated Dean/VPAA/secretary accounts, which were not created in application data. Keyboard focus after a cancelled dialog is unverified in a browser.
+- Browser evidence for a partial recall during VPAA confirmation is recorded below. The automated lifecycle tests cover further recall, resubmission, refresh, and retry cases for Dean and VPAA. Keyboard focus after cancelling an approval dialog still has no specific browser check in this plan.
 - The full frontend suite exhausts the Node heap in an unrelated PDF test worker, so only the focused files and the 21 files using the changed components were run.
 - No previously inconsistent revisions were found or repaired; application data was not inspected.
+
+## Review package and notification delivery
+
+Dean and VPAA approval pages load meetings from `GET /api/schedule-submissions/{id}/review-package?stage=dean|vpaa`. The endpoint checks the reviewer’s role, department scope, active semester, and the stage of every included meeting. The queue can still show a limited summary. A selected pending or approved submission loads its own full meeting set for the details and PDF. The `approved` stage is read-only.
+
+A named approval or return request supplies the `review_token` from the reviewed package. Under the existing semester and department locks, the server compares the token against the current submission, included section IDs, and meeting and split rows. A partial recall or changed meeting after preview returns `409 submission_stage_changed` and requires a new review. The explicit legacy section selection remains available for meetings without a submission record.
+
+The workflow transaction writes the decision, audit history, and delivery job together on the same database connection. The database queue worker delivers Dean and VPAA decision notices through `DeliverSystemNotifications`. Its retry and failed-job behavior applies to these notices. Run a worker for the `database` connection in environments that otherwise use a different default queue. The frontend and backend need to be deployed together because named decisions now require the review token.
+
+An authenticated Chrome fixture confirmed that actions stay unavailable while the complete package loads, even when the queue contains no meeting rows. A partial recall invalidated the open confirmation, and reopening the remaining package allowed approval of one meeting. The backend fault-injection test confirmed that approval persists and the queued job can retry when notification storage fails. The isolated MariaDB check passed all 35 checks for recall, resubmission, and competing decisions.
+
+The focused runs passed 222 backend tests and 107 frontend tests. TypeScript and the production frontend build passed.

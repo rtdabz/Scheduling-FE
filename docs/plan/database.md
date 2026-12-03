@@ -106,8 +106,9 @@ Batch course creation validates the department inherited from its curriculum.
 - Stores course identity, hours, units, major/minor classification, room requirement, status, and legacy default year/semester values.
 - Ownership is `department_id` and may be null for shared minors.
 - The three `teaching_*` columns project the active semester's optional teaching override; the semester-specific assignment table is authoritative. Teaching assignment is separate from ownership.
-- `program_id` scopes an owned major course; `teaching_program_id` may further scope delegated teaching.
-- Course codes are unique per owning department through the composite `course_code + department_id` constraint, not globally unique.
+- `program_id` records the owning program for either course category. `teaching_program_id` records a delegated teaching program.
+- Course codes are unique within each owning program and within the department-wide catalog. Different programs in the same department can own distinct courses with the same code.
+- Curriculum imports and new placements use the catalog owned by the curriculum's program. Department-wide curricula use the department-wide catalog. An existing legacy placement keeps its recorded course.
 - Curriculum placement is authoritative for year level and semester in a particular curriculum; do not assume course defaults describe every placement.
 - Uses soft deletes for user-facing archive operations.
 

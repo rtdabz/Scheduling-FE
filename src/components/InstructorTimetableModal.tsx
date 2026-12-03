@@ -6,7 +6,9 @@ import api from "../lib/api";
 import { buildExportFilename } from "../lib/exportFile";
 import { openPdfPreview } from "../lib/pdfPreview";
 import { useToast } from "../context/ToastContext";
-import { useActiveSemester } from "../hooks/useActiveSemester";
+import { useActiveSemester, type ActiveSemester } from "../hooks/useActiveSemester";
+import { useLiveRevision } from "../hooks/useLiveRefresh";
+import { fullSemesterLabel } from "../lib/semesterLabel";
 import { gridOpeningMinutes, slotCount, slotMinutes } from "../lib/timeGrid";
 import Skeleton from "./ui/Skeleton";
 import { scheduleLocationLabel } from "../lib/scheduleLocation";
@@ -77,6 +79,16 @@ interface InstructorTimetableModalProps {
 }
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const EMPTY_RECORDS: ApiScheduleRecord[] = [];
+const EMPTY_DEPARTMENTS: CalendarDepartment[] = [];
+
+interface TimetableSnapshot {
+  facultyId: number;
+  revision: number;
+  semester: ActiveSemester;
+  records: ApiScheduleRecord[];
+  departments: CalendarDepartment[];
+}
 
 const toCalendarSchedule = (s: ApiScheduleRecord): CalendarSchedule => ({
   id: s.id,
@@ -111,13 +123,18 @@ export default function InstructorTimetableModal({
   onClose,
 }: InstructorTimetableModalProps) {
   const { toast } = useToast();
-  const { semester: activeSemester } = useActiveSemester();
-  const [loading, setLoading] = useState(true);
-  const [loadedFacultyId, setLoadedFacultyId] = useState<number | null>(null);
+  const { signal } = useActiveSemester();
+  const revision = useLiveRevision(['settings', 'academic-period'], true);
+  const [snapshot, setSnapshot] = useState<TimetableSnapshot | null>(null);
+  const [failedScope, setFailedScope] = useState<string | null>(null);
+  const scope = `${facultyId}:${revision}`;
+  const current = snapshot?.facultyId === facultyId && snapshot.revision === revision ? snapshot : null;
+  const loadFailed = failedScope === scope;
+  const loading = current === null && !loadFailed;
   const [isPrinting, setIsPrinting] = useState(false);
   const printingRef = useRef(false);
-  const [records, setRecords] = useState<ApiScheduleRecord[]>([]);
-  const [departments, setDepartments] = useState<CalendarDepartment[]>([]);
+  const records = current?.records ?? EMPTY_RECORDS;
+  const departments = current?.departments ?? EMPTY_DEPARTMENTS;
   const [selectedSchedule, setSelectedSchedule] = useState<CalendarSchedule | null>(null);
 
   useEffect(() => {
@@ -126,29 +143,33 @@ export default function InstructorTimetableModal({
     let isMounted = true;
 
     const fetchFacultySchedules = async () => {
-      setLoading(true);
-      setLoadedFacultyId(null);
-      setRecords([]);
+      setSnapshot(null);
+      setFailedScope(null);
+      setSelectedSchedule(null);
 
       try {
+        const { data: semester } = await api.get<ActiveSemester>("/semesters/active");
+        if (!isMounted) return;
+        if (!semester?.id) throw new Error("Missing active semester");
         const [res, departmentRes] = await Promise.all([
           api.get<ApiScheduleRecord[]>("/schedules", {
-            params: { faculty_id: facultyId, semester_id: "active", per_page: 1000, view: "gantt" },
+            params: { faculty_id: facultyId, semester_id: semester.id, per_page: 1000, view: "gantt" },
           }),
           api.get<CalendarDepartment[]>("/departments").catch(() => ({ data: [] })),
         ]);
         if (!isMounted) return;
 
-        setLoadedFacultyId(facultyId);
-        setDepartments(Array.isArray(departmentRes.data) ? departmentRes.data : []);
-        setRecords(filterVpaaApprovedSchedules(res.data ?? []).filter(
-          (s) => s.faculty_id !== null && Number(s.faculty_id) === Number(facultyId)
-        ));
+        setSnapshot({
+          facultyId, revision, semester,
+          departments: Array.isArray(departmentRes.data) ? departmentRes.data : [],
+          records: filterVpaaApprovedSchedules(res.data ?? []).filter(
+            (s) => Number(s.faculty_id) === Number(facultyId) && Number(s.semester_id) === Number(semester.id)
+          ),
+        });
       } catch {
         if (!isMounted) return;
+        setFailedScope(scope);
         toast.error("Error", "Failed to load instructor timetable.");
-      } finally {
-        if (isMounted) setLoading(false);
       }
     };
 
@@ -157,7 +178,7 @@ export default function InstructorTimetableModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, facultyId, toast]);
+  }, [isOpen, facultyId, revision, scope, toast]);
 
   const ganttSchedules = useMemo(() => withCalendarDepartments(records.map(toCalendarSchedule), departments), [records, departments]);
   const ganttDays = useMemo(() => buildGanttDays(ganttSchedules, "none", ALL_DAYS), [ganttSchedules]);
@@ -172,7 +193,7 @@ export default function InstructorTimetableModal({
   const ganttOverlaps = useMemo(() => findOverlaps(ganttSchedules), [ganttSchedules]);
 
   const handlePrintTimetable = async () => {
-    if (!facultyName || loading || loadedFacultyId !== facultyId || printingRef.current || records.length === 0) return;
+    if (!facultyName || !current || printingRef.current || records.length === 0) return;
     printingRef.current = true;
     setIsPrinting(true);
     const preview = openPdfPreview();
@@ -195,9 +216,13 @@ export default function InstructorTimetableModal({
         departmentName: departmentName || "",
         departmentLogo: departmentLogo ?? null,
         schedules: pdfSchedules,
-        activeSemester,
+        activeSemester: current.semester,
       });
 
+      if (signal?.aborted) {
+        preview.close();
+        return;
+      }
       await preview.show(blob, buildExportFilename('pdf', 'instructor-timetable', facultyName));
     } catch {
       preview.close();
@@ -216,7 +241,7 @@ export default function InstructorTimetableModal({
         isOpen
         onClose={onClose}
         title={`${facultyName} - View Schedule`}
-        description={departmentName || "Instructor Schedule"}
+        description={[departmentName || "Instructor Schedule", current && fullSemesterLabel(current.semester)].filter(Boolean).join(" · ")}
         icon={<Calendar size={18} />}
         size="xl"
         className="h-[92dvh] !max-w-6xl"
@@ -229,7 +254,7 @@ export default function InstructorTimetableModal({
           <button
             type="button"
             onClick={handlePrintTimetable}
-            disabled={loading || loadedFacultyId !== facultyId || isPrinting || records.length === 0}
+            disabled={!current || isPrinting || records.length === 0}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-bold text-[#4e0a10] transition-colors hover:bg-amber-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C9952A] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
@@ -246,6 +271,8 @@ export default function InstructorTimetableModal({
               <Skeleton className="h-5 w-48" />
               <Skeleton className="h-64 w-full rounded-xl" />
             </div>
+          ) : loadFailed ? (
+            <p role="alert" className="p-4 text-sm text-red-800">The current semester timetable could not be loaded.</p>
           ) : (
             <MasterGantt
               days={ganttDays}
@@ -266,7 +293,7 @@ export default function InstructorTimetableModal({
           )}
       </Modal>
       <ScheduleDetailModal
-        schedule={selectedSchedule}
+        schedule={current ? selectedSchedule : null}
         allSchedules={ganttSchedules}
         overlaps={ganttOverlaps}
         onClose={() => setSelectedSchedule(null)}

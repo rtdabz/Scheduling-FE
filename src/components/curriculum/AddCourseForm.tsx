@@ -10,6 +10,7 @@ export interface CourseOption {
   lecture_hours: number;
   lab_hours: number;
   department_id?: number | null;
+  program_id?: number | null;
 }
 
 interface AddCourseFormProps {

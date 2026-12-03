@@ -5,6 +5,7 @@ import { clearDataCache } from "../../lib/dataCache";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  getStoredUser: vi.fn(),
   mapInitialData: vi.fn(),
 }));
 
@@ -13,7 +14,7 @@ vi.mock("../../lib/api", () => ({
 }));
 
 vi.mock("../../lib/storedUser", () => ({
-  getStoredUser: () => ({ role: "secretary", department_id: 7 }),
+  getStoredUser: mocks.getStoredUser,
 }));
 
 vi.mock("./SchedulerPanel/hooks/initialDataMapper", () => ({
@@ -88,6 +89,7 @@ describe("SectionTimetables", () => {
     clearDataCache();
     mocks.get.mockReset();
     mocks.mapInitialData.mockReset();
+    mocks.getStoredUser.mockReturnValue({ role: "secretary", department_id: 7 });
     mocks.get.mockResolvedValue({ data: {} });
     mocks.mapInitialData.mockReturnValue({
       rooms: [],
@@ -112,7 +114,7 @@ describe("SectionTimetables", () => {
     expect(gantt.getAttribute("data-sections")).toBe("1,2");
     expect(gantt.getAttribute("data-count")).toBe("2");
     expect(mocks.get).toHaveBeenCalledWith("/initial-data", expect.objectContaining({
-      params: { schedule_limit: 2000, view: "gantt" },
+      params: { include: "sections,courses,schedules,departments", schedule_limit: 2000, view: "gantt", schedule_scope: "program" },
     }));
 
     fireEvent.change(screen.getByLabelText("Section"), { target: { value: "1" } });
@@ -136,6 +138,32 @@ describe("SectionTimetables", () => {
     await waitFor(() => expect(screen.getByTestId("gantt-probe").getAttribute("data-sections")).toBe("1,2"));
     expect(screen.getByTestId("gantt-probe").getAttribute("data-count")).toBe("2");
     expect(screen.queryByRole("option", { name: /BSN-1A/ })).toBeNull();
+  });
+
+  it("shows only the current Program Head's sections after switching within the same college", async () => {
+    const data = mocks.mapInitialData();
+    mocks.mapInitialData.mockReturnValue({
+      ...data,
+      sections: [
+        { ...section("1", "BAS-1A", 1), programId: 8 },
+        { ...section("2", "BSCD-1A", 1), programId: 9 },
+      ],
+      schedules: [
+        { ...schedule("10", "1", "on-site"), programId: 8 },
+        { ...schedule("20", "2", "on-site"), programId: 9 },
+      ],
+    });
+    const { rerender } = render(<SectionTimetables />);
+    expect((await screen.findByTestId("gantt-probe")).getAttribute("data-sections")).toBe("1,2");
+
+    for (const [programId, ownSectionId, siblingName] of [[8, "1", "BSCD-1A"], [9, "2", "BAS-1A"]] as const) {
+      mocks.getStoredUser.mockReturnValue({ role: "program_head", department_id: 7, program_id: programId });
+      rerender(<SectionTimetables />);
+      expect(screen.queryByRole("option", { name: new RegExp(siblingName) })).toBeNull();
+      const gantt = await screen.findByTestId("gantt-probe");
+      expect(gantt.getAttribute("data-sections")).toBe(ownSectionId);
+      expect(gantt.getAttribute("data-count")).toBe("1");
+    }
   });
 
   it("excludes unapproved schedules from blocks and placement counts", async () => {

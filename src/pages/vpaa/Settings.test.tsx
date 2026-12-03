@@ -33,7 +33,7 @@ vi.mock('../../lib/dataCache', () => ({
   setCachedData: vi.fn(),
 }));
 
-vi.mock('../../lib/liveUpdates', () => ({ publishLiveTopics: vi.fn() }));
+vi.mock('../../lib/liveUpdates', () => ({ LIVE_UPDATE_EVENT: 'wicars:live-update', publishLiveTopics: vi.fn() }));
 
 interface TestSemester {
   id: number;

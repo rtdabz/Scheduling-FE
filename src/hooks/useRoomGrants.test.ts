@@ -24,7 +24,7 @@ describe('useRoomGrants', () => {
     expect(result.current.ready).toBe(true);
     expect(result.current.grants).toEqual([]);
 
-    get.mockResolvedValueOnce({ data: { occupied: [grant, { ...grant, kind: 'class' }], schedules: [] } });
+    get.mockResolvedValueOnce({ data: { semester: { id: 7 }, occupied: [grant, { ...grant, kind: 'class' }], schedules: [] } });
     act(() => result.current.retry());
 
     await waitFor(() => expect(result.current.grants).toHaveLength(1));
@@ -33,7 +33,7 @@ describe('useRoomGrants', () => {
   });
 
   it('keeps earlier grants but marks them stale when a refresh fails', async () => {
-    get.mockResolvedValueOnce({ data: { occupied: [grant], schedules: [] } });
+    get.mockResolvedValueOnce({ data: { semester: { id: 7 }, occupied: [grant], schedules: [] } });
     const { result } = renderHook(() => useRoomGrants(502, 7));
     await waitFor(() => expect(result.current.grants).toHaveLength(1));
 
@@ -45,8 +45,32 @@ describe('useRoomGrants', () => {
     expect(result.current.grants).toHaveLength(1);
   });
 
+  it('waits for a semester ID and rejects grants returned for a different term', async () => {
+    const { result, rerender } = renderHook(({ semesterId }) => useRoomGrants(504, semesterId),
+      { initialProps: { semesterId: null as number | null } });
+    expect(get).not.toHaveBeenCalled();
+
+    get.mockResolvedValueOnce({ data: { semester: { id: 7 }, occupied: [grant], schedules: [] } });
+    rerender({ semesterId: 8 });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.grants).toEqual([]);
+  });
+
+  it('ignores an outgoing response that finishes after the new semester loads', async () => {
+    let finishOldRequest!: (response: unknown) => void;
+    get.mockReturnValueOnce(new Promise(resolve => { finishOldRequest = resolve; }));
+    get.mockResolvedValueOnce({ data: { semester: { id: 8 }, occupied: [], schedules: [] } });
+    const { result, rerender } = renderHook(({ semesterId }) => useRoomGrants(505, semesterId),
+      { initialProps: { semesterId: 7 } });
+    rerender({ semesterId: 8 });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => { finishOldRequest({ data: { semester: { id: 7 }, occupied: [grant] } }); });
+    expect(result.current.grants).toEqual([]);
+    expect(result.current.error).toBe(false);
+  });
+
   it('does not reuse one semester’s grants for another', async () => {
-    get.mockResolvedValueOnce({ data: { occupied: [grant], schedules: [] } });
+    get.mockResolvedValueOnce({ data: { semester: { id: 7 }, occupied: [grant], schedules: [] } });
     const { result, rerender } = renderHook(({ semesterId }) => useRoomGrants(503, semesterId), { initialProps: { semesterId: 7 } });
     await waitFor(() => expect(result.current.grants).toHaveLength(1));
 

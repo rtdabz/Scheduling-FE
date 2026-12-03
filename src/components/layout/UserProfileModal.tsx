@@ -9,6 +9,7 @@ import { CREDENTIALS_MAX_LENGTH, titleOptions } from '../../lib/personName';
 import { useToast } from '../../context/ToastContext';
 import { ModalButton } from '../ui/ModalForm';
 import VpaaAccountSecurity from './VpaaAccountSecurity';
+import { useActiveSemester } from '../../hooks/useActiveSemester';
 
 interface Unit { name?: string | null; code?: string | null; department_name?: string | null; department_code?: string | null }
 
@@ -40,7 +41,7 @@ interface Meeting { day: string; start_time: string; end_time: string; room: str
 interface TeachingClass { section_id: number; course_id: number; course_code: string; course_name: string; units: number; section_name: string; meetings: Meeting[] }
 interface Teaching {
   employment_type: string | null;
-  semester: { academic_year: string; semester: string } | null;
+  semester: { id: number; academic_year: string; semester: string } | null;
   assigned_units: number;
   basic_load: number;
   max_units: number;
@@ -206,8 +207,11 @@ function TeachingLoad({ teaching }: { teaching: Teaching }) {
 
 export default function UserProfileModal({ onClose, user, roleLabel, onSaved }: UserProfileModalProps) {
   const { toast } = useToast();
+  const { semester, revision } = useActiveSemester();
   const fileInput = useRef<HTMLInputElement>(null);
+  const profileInitialized = useRef(false);
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  const [teachingResult, setTeachingResult] = useState<{ revision: number; data: Teaching | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<ProfileTab>('profile');
   const [form, setForm] = useState<NameForm>(() => nameFormFrom(user));
@@ -225,14 +229,22 @@ export default function UserProfileModal({ onClose, user, roleLabel, onSaved }: 
     api.get<ProfileResponse>('/profile')
       .then(({ data }) => {
         if (!active) return;
-        setProfile(data);
-        setForm(nameFormFrom(data.user));
-        setPicture(data.user.profile_picture ?? null);
+        setTeachingResult({ revision, data: data.teaching });
+        if (!profileInitialized.current) {
+          profileInitialized.current = true;
+          setProfile(data);
+          setForm(nameFormFrom(data.user));
+          setPicture(data.user.profile_picture ?? null);
+        }
       })
-      .catch((err) => active && toast.error('Profile Unavailable', apiErrorMessage(err, 'Could not load your profile.')))
+      .catch((err) => {
+        if (!active) return;
+        setTeachingResult({ revision, data: null });
+        if (!profileInitialized.current) toast.error('Profile Unavailable', apiErrorMessage(err, 'Could not load your profile.'));
+      })
       .finally(() => active && setLoading(false));
     return () => { active = false; };
-  }, [toast]);
+  }, [toast, revision]);
 
   const choosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -274,13 +286,16 @@ export default function UserProfileModal({ onClose, user, roleLabel, onSaved }: 
     }
   };
 
-  const teaching = profile?.teaching ?? null;
+  const receivedTeaching = teachingResult?.revision === revision ? teachingResult.data : null;
+  const teaching = semester === undefined || (receivedTeaching?.semester?.id ?? null) === (semester?.id ?? null)
+    ? receivedTeaching : null;
+  const hasTeaching = Boolean(profile?.teaching || receivedTeaching || tab === 'teaching');
   const setField = (key: keyof NameForm) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
 
   const isVpaa = current?.role === 'vpaa';
   const tabs: Array<[ProfileTab, string, LucideIcon]> = [
     ['profile', 'Profile', UserRound],
-    ...(teaching ? [['teaching', 'Teaching Load', BookOpen] as [ProfileTab, string, LucideIcon]] : []),
+    ...(hasTeaching ? [['teaching', 'Teaching Load', BookOpen] as [ProfileTab, string, LucideIcon]] : []),
     ...(isVpaa ? [['security', 'Security', ShieldCheck] as [ProfileTab, string, LucideIcon]] : []),
   ];
   const handleEmailVerified = (email: string) => {
@@ -309,7 +324,7 @@ export default function UserProfileModal({ onClose, user, roleLabel, onSaved }: 
         <p className="truncate text-lg font-bold leading-6 text-[#1A1410]">{current?.name || 'Administrator'}</p>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="rounded-full bg-[#4e0a10] px-2.5 py-0.5 text-[11px] font-bold text-white">{roleLabel}</span>
-          {teaching && <span className="rounded-full bg-[#C9952A]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#8a6419]">Instructor</span>}
+          {hasTeaching && <span className="rounded-full bg-[#C9952A]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#8a6419]">Instructor</span>}
           {department && <span className="inline-flex min-w-0 items-center gap-1 text-xs text-[#7A6E67]"><Building2 size={12} className="shrink-0" /> {department}</span>}
         </div>
         {picture && <button type="button" onClick={() => setPicture(null)} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:underline"><Trash2 size={12} /> Remove photo</button>}
@@ -326,8 +341,9 @@ export default function UserProfileModal({ onClose, user, roleLabel, onSaved }: 
 
     {loading && !profile
       ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading profile…</div>
-      : tab === 'teaching' && teaching
-        ? <TeachingLoad teaching={teaching} />
+      : tab === 'teaching'
+        ? teaching ? <TeachingLoad teaching={teaching} />
+          : <p role="status" className="px-5 py-6 text-sm text-slate-600">{teachingResult?.revision === revision ? 'Teaching load is unavailable for this semester.' : 'Loading teaching load…'}</p>
         : tab === 'security' && isVpaa
         ? <VpaaAccountSecurity email={current?.email} onEmailVerified={handleEmailVerified} />
         : <form id="profile-form" onSubmit={save} className="space-y-4 p-4 sm:p-5">

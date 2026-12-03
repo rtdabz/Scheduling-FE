@@ -1,3 +1,4 @@
+import { usePeriodConfirmation } from "../../../../hooks/usePeriodConfirmation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -67,7 +68,6 @@ import {
   isBalancedSplitSchedulingEligible,
   hasLectureAndLaboratoryComponents,
   isConfiguredFieldCourse,
-  isFieldSchedulingEligible,
 } from "../schedulingConfigurationEligibility";
 import { useGenerationRun, type GenerationResult } from "../hooks/useGenerationRun";
 import { useServerDraft } from "../hooks/useServerDraft";
@@ -265,7 +265,8 @@ function GenerateScheduleWizard({
   onSavingChange,
   onReloadFromLocal,
 }: WizardProps) {
-  const { toast, confirm } = useToast();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
   const [step, setStep] = useState<Step>(1);
   const [stepDirection, setStepDirection] = useState<"forward" | "back">(
     "forward",
@@ -828,14 +829,6 @@ function GenerateScheduleWizard({
       sectionId,
       {
         ...config,
-        modesByCourseId: Object.fromEntries(Object.entries(config.modesByCourseId ?? {}).map(([courseId, mode]) => [
-          courseId,
-          mode === "field" && !isFieldSchedulingEligible(scopedCourses.find((course) => course.id === courseId)) ? "on-site" : mode,
-        ])),
-        preferredRoomsByCourseId: Object.fromEntries(Object.entries(config.preferredRoomsByCourseId ?? {}).filter(([courseId, roomId]) =>
-          isFieldSchedulingEligible(scopedCourses.find((course) => course.id === courseId))
-          || settings?.preferred_room_options?.find((room) => String(room.id) === roomId)?.room_type !== "field",
-        )),
         gecSplitCourseIds: config.gecSplitCourseIds.filter((courseId) =>
           isBalancedSplitSchedulingEligible(scopedCourses.find((item) => item.id === courseId), splitSettings),
         ),
@@ -1667,6 +1660,9 @@ function GenerateScheduleWizard({
       hybrid: integrated,
       integratedOnSite,
       delivery,
+      field: targetSections.length > 0 && targetSections.every(
+        (section) => configs[section.id]?.modesByCourseId?.[course.id] === "field",
+      ),
       split,
       preferredRoom: preferredRoomId ? roomCodeByOptionId.get(preferredRoomId) ?? null : null,
       componentDays: componentDaysSummary(

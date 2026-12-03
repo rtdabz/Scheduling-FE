@@ -7,7 +7,10 @@ import api from "../../../../lib/api";
 export type DraftSaveState = "idle" | "saving" | "saved" | "error";
 
 const DEBOUNCE_MS = 700;
+const PREPARED_DRAFT_MAX_AGE_MS = 30_000;
 const RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
+
+type DraftResponse<T> = { data: { payload: T | null; revision: number } };
 
 /**
  * Auto-saves a workflow's progress to the server and loads it back when the workflow opens.
@@ -21,7 +24,7 @@ const RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
  *
  * `params` identify the draft (e.g. semester_id, department_id) and are sent with every call.
  */
-export function useServerDraft<T>(endpoint: string, params: Record<string, number | string> | null, isOpen: boolean) {
+export function useServerDraft<T>(endpoint: string, params: Record<string, number | string> | null, isOpen: boolean, prepare = false) {
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [draft, setDraft] = useState<T | null>(null);
@@ -29,6 +32,7 @@ export function useServerDraft<T>(endpoint: string, params: Record<string, numbe
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   const paramsKey = params ? JSON.stringify(params) : null;
+  const preparedRead = useRef<{ key: string; startedAt: number; request: Promise<DraftResponse<T>> } | null>(null);
   const paramsRef = useRef(params);
   useEffect(() => { paramsRef.current = params; }, [params]);
   const sendRef = useRef<() => Promise<void>>(async () => undefined);
@@ -148,6 +152,28 @@ export function useServerDraft<T>(endpoint: string, params: Record<string, numbe
     setSaveState("idle");
   }, [endpoint]);
 
+  const read = useCallback((key: string) =>
+    Promise.resolve().then(() => api.get<{ payload: T | null; revision: number }>(endpoint, { params: JSON.parse(key) })),
+  [endpoint]);
+
+  useEffect(() => {
+    if (!prepare || !paramsKey) return;
+    let cancelled = false;
+    // Defer the request until the selected scope survives the effect setup cycle.
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const prepared = { key: paramsKey, startedAt: Date.now(), request: read(paramsKey) };
+      preparedRead.current = prepared;
+      void prepared.request.catch(() => {
+        if (preparedRead.current === prepared) preparedRead.current = null;
+      });
+    });
+    return () => {
+      cancelled = true;
+      preparedRead.current = null;
+    };
+  }, [paramsKey, prepare, read]);
+
   // Load the stored progress each time the workflow opens.
   useEffect(() => {
     if (!isOpen || !paramsKey) {
@@ -159,7 +185,13 @@ export function useServerDraft<T>(endpoint: string, params: Record<string, numbe
     setLoadFailed(false);
     // Any failure, even a synchronous one, counts as "could not load": the workflow still opens.
     Promise.resolve()
-      .then(() => api.get<{ payload: T | null; revision: number }>(endpoint, { params: JSON.parse(paramsKey) }))
+      .then(() => {
+        if (cancelled) return;
+        const prepared = preparedRead.current;
+        preparedRead.current = null;
+        return prepared?.key === paramsKey && Date.now() - prepared.startedAt <= PREPARED_DRAFT_MAX_AGE_MS
+          ? prepared.request : read(paramsKey);
+      })
       .then((response) => {
         if (!response) throw new Error("No response");
         if (cancelled) return;
@@ -179,7 +211,7 @@ export function useServerDraft<T>(endpoint: string, params: Record<string, numbe
         setLoaded(true);
       });
     return () => { cancelled = true; };
-  }, [endpoint, isOpen, paramsKey, loadAttempt]);
+  }, [isOpen, paramsKey, loadAttempt, read]);
 
   // Best-effort save when the tab is hidden, refreshed or closed.
   useEffect(() => {

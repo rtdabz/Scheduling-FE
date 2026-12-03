@@ -28,13 +28,14 @@ export interface FacultyDetailsRecord extends PersonNameParts {
 
 interface FacultyDetailsModalProps {
   faculty: FacultyDetailsRecord;
+  teachingLoadUnavailable?: boolean;
   onClose: () => void;
   onEditLoad?: () => void;
   canEditAvailability: boolean;
   onNotify: (kind: 'success' | 'error', title: string, message: string) => void;
 }
 
-export default function FacultyDetailsModal({ faculty, onClose, onEditLoad, canEditAvailability, onNotify }: FacultyDetailsModalProps) {
+export default function FacultyDetailsModal({ faculty, teachingLoadUnavailable = false, onClose, onEditLoad, canEditAvailability, onNotify }: FacultyDetailsModalProps) {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const name = formatPersonName(faculty);
@@ -85,12 +86,12 @@ export default function FacultyDetailsModal({ faculty, onClose, onEditLoad, canE
         )}
         footer={<>
           <ModalButton onClick={() => setIsHistoryOpen(true)}><History size={16} /> Teaching History</ModalButton>
-          {onEditLoad && <ModalButton onClick={onEditLoad}><Pencil size={16} /> Edit load</ModalButton>}
-          <InstructorTeachingLoadButton facultyId={faculty.id} />
+          {onEditLoad && !teachingLoadUnavailable && <ModalButton onClick={onEditLoad}><Pencil size={16} /> Edit load</ModalButton>}
+          {!teachingLoadUnavailable && <InstructorTeachingLoadButton facultyId={faculty.id} />}
         </>}
       >
           <div className="grid gap-4 md:grid-cols-5">
-            <div className="space-y-4 md:col-span-3">
+            {teachingLoadUnavailable ? <p role="status" className="md:col-span-3 text-sm text-slate-600">Current teaching load is unavailable.</p> : <div className="space-y-4 md:col-span-3">
               <section className="rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -180,10 +181,11 @@ export default function FacultyDetailsModal({ faculty, onClose, onEditLoad, canE
                   </div>
                 )}
               </section>
-            </div>
+            </div>}
 
             <div className="md:col-span-2">
               <FacultyAvailabilityPanel
+                key={faculty.id}
                 facultyId={faculty.id}
                 facultyName={name}
                 employmentType={faculty.employment_type}

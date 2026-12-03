@@ -113,6 +113,9 @@ Rules:
 - **Tables.** Use `DataTable`. A table inside a card must be allowed to scroll sideways; never rely on the
   card clipping it. Hide secondary columns with the column `meta.hideBelow` option before adding a fixed
   minimum width.
+- **Card grids.** Use `CardGrid` for record collections with a Grid view. It puts the cards and
+  pagination in one bordered panel. Apply `grid-card-accent` to record cards and their loading
+  placeholders for the shared maroon-to-gold top edge.
 - **Flex rows.** A flexible child that holds a table, a scroller or truncated text needs `min-w-0`.
   Toolbars use `FilterBar`, which wraps its groups.
 - **Fixed sizes.** Prefer `max-w-*`, `min-w-0`, `w-full`, `flex` and `grid` with `minmax(0, 1fr)`. Fixed

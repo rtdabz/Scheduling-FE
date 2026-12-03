@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, CalendarDays, RefreshCw } from "lucide-react";
 import { useLiveRevision } from "../../hooks/useLiveRefresh";
@@ -28,6 +29,7 @@ import { yearLevelLabel } from "../../lib/semesterLabel";
 import TruncatedDataNotice from "../../components/ui/TruncatedDataNotice";
 
 type DeliveryModeFilter = "all" | ScheduleItem["mode"];
+type TimetableResponse = Omit<InitialDataResponse, "rooms" | "faculties" | "users">;
 
 /** Section selector value that shows every section's classes at once. */
 const ALL_SECTIONS = "all";
@@ -64,7 +66,18 @@ const formatActiveSemester = (data: SchedulerCacheData): string => {
 
 export default function SectionTimetables() {
   const user = getStoredUser();
-  const cacheKey = `scheduler:section-timetables:${user?.department_id ?? "all"}`;
+  const departmentId = user?.department_id == null ? null : Number(user.department_id);
+  const programId = user?.role === "program_head" ? Number(user.program_id ?? 0) : null;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const cacheKey = `scheduler:section-timetables:${user?.role ?? "user"}:${departmentId ?? "all"}:${programId ?? "all"}` + semesterCacheSuffix;
+  return <SectionTimetableView key={cacheKey} cacheKey={cacheKey} departmentId={departmentId} programId={programId} />;
+}
+
+function SectionTimetableView({ cacheKey, departmentId, programId }: {
+  cacheKey: string;
+  departmentId: number | null;
+  programId: number | null;
+}) {
   const [cached] = useState(() => getCachedData<SchedulerCacheData>(cacheKey));
   const [data, setData] = useState<SchedulerCacheData>(cached ?? emptyData);
   const [selectedSectionId, setSelectedSectionId] = useState<string>(ALL_SECTIONS);
@@ -82,25 +95,23 @@ export default function SectionTimetables() {
       setError("");
 
       try {
-        const response = await api.get<InitialDataResponse>("/initial-data", {
-          params: { schedule_limit: 2000, view: "gantt" },
+        const response = await api.get<TimetableResponse>("/initial-data", {
+          params: { include: "sections,courses,schedules,departments", schedule_limit: 2000, view: "gantt", schedule_scope: "program" },
           signal: controller.signal,
         });
-        const mapped = mapInitialData(response.data, {
+        const mapped = mapInitialData({ ...response.data, rooms: [], faculties: [], users: [] }, {
           isVpaa: false,
-          userDepartmentId: user?.department_id ?? null,
+          userDepartmentId: departmentId,
         });
-        // Only this department's sections and classes; other departments' rows are left out.
-        const departmentId = user?.department_id ?? null;
-        const ownSections = departmentId == null
-          ? mapped.sections
-          : mapped.sections.filter((section) => Number(section.departmentId) === Number(departmentId));
+        const ownSections = mapped.sections.filter((section) => (
+          (departmentId === null || Number(section.departmentId) === departmentId)
+          && (programId === null || (section.programId != null && Number(section.programId) === programId))
+        ));
         const ownSectionIds = new Set(ownSections.map((section) => section.id));
-        const ownSchedules = departmentId == null
-          ? mapped.schedules
-          : mapped.schedules.filter((schedule) => (
-            Number(schedule.departmentId) === Number(departmentId) || ownSectionIds.has(schedule.sectionId)
-          ));
+        const ownSchedules = mapped.schedules.filter((schedule) => (
+          ownSectionIds.has(schedule.sectionId)
+          || (programId === null && (departmentId === null || Number(schedule.departmentId) === departmentId))
+        ));
         const sortedSections = [...ownSections].sort((left, right) => (
           left.yearLevel - right.yearLevel || left.name.localeCompare(right.name)
         ));
@@ -123,7 +134,7 @@ export default function SectionTimetables() {
 
     void load();
     return () => controller.abort();
-  }, [cacheKey, reloadKey, user?.department_id, liveRevision]);
+  }, [cacheKey, departmentId, programId, reloadKey, liveRevision]);
 
   const selectedSection = useMemo(
     () => data.sections.find((section) => section.id === selectedSectionId) ?? null,
@@ -256,7 +267,7 @@ export default function SectionTimetables() {
 
       {!error && data.schedulesTruncated && (
         <TruncatedDataNotice className="mb-3">
-          The department has more class meetings than can be loaded at once, so some timetables below may be missing classes.
+          There are more class meetings than can be loaded at once, so some timetables below may be missing classes.
         </TruncatedDataNotice>
       )}
 

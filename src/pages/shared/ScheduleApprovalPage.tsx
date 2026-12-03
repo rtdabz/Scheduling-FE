@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Eye, Undo2 } from 'lucide-react';
@@ -46,8 +47,8 @@ import {
   REVISION_STATUS_LABELS,
   type RevisionStatus,
 } from '../../lib/submissionStatus';
-import { mapApiScheduleToItem, mapInitialData, type InitialDataResponse, type SchedulerCacheData } from '../ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
-import type { ApiScheduleRecord, ScheduleItem, ScheduleSignatories } from '../ClassSchedules/SchedulerPanel/types';
+import { mapApiScheduleToItem, mapApiSections, mapInitialData, type InitialDataResponse, type SchedulerCacheData } from '../ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
+import type { ApiScheduleRecord, ApiSectionRecord, ScheduleItem, ScheduleSignatories } from '../ClassSchedules/SchedulerPanel/types';
 import type { SchedulePdfInput } from '../ClassSchedules/SchedulerPanel/schedulePdf';
 import FilterBar from '../../components/ui/FilterBar';
 import type { RecalledSectionDetail } from '../../components/scheduling/ScheduleApprovalDetailsModal';
@@ -64,6 +65,7 @@ type RequestType = 'approval' | 'withdrawal' | 'revision' | 'room_transfer';
 interface ScheduleApproval {
   id: number;
   submissionId: number;
+  semesterId: number;
   entryKey: string;
   department: string;
   program: string;
@@ -98,6 +100,7 @@ interface RawSection {
   department_id: number | string;
   semester_id: number | string;
   program_id?: number | string | null;
+  submission_status?: string;
   program?: { id: number | string; code?: string | null; name?: string | null; major?: string | null } | null;
 }
 
@@ -153,6 +156,28 @@ interface SubmissionSnapshotResponse {
     schedules: ApiScheduleRecord[];
   };
 }
+
+interface ReviewPackage {
+  submission_id: number;
+  semester_id: number;
+  section_ids: number[];
+  sections: ApiSectionRecord[];
+  schedules: ApiScheduleRecord[];
+  review_token: string | null;
+  signatories: ScheduleSignatories | null;
+}
+
+const RESOLVED_MEETING_STATUS: Record<string, string> = {
+  submitted: 'submitted',
+  dean_approved: 'approved_by_dean',
+  vpaa_approved: 'faculty_assignment',
+};
+
+const PACKAGE_STAGE: Partial<Record<QueueSubmissionStatus, ApprovalStage | 'approved'>> = {
+  pending_dean: 'dean',
+  pending_vpaa: 'vpaa',
+  approved: 'approved',
+};
 
 const SCHEDULE_LIMIT = 2000;
 
@@ -286,23 +311,27 @@ const selectionKeyOf = (entry: ScheduleApproval): string => (
   entry.transfer ? `room-transfer:${entry.transfer.id}` : `${entry.submissionId}:${entry.requestType}`
 );
 
-const sectionScopeOf = (entry: ScheduleApproval): string => (
-  [...entry.workflowSectionIds].sort((left, right) => Number(left) - Number(right)).join(',')
+const sectionScopeOf = (sectionIds: Iterable<number | string>): string => (
+  [...sectionIds].sort((left, right) => Number(left) - Number(right)).join(',')
 );
 
 /** What one approval or return confirmation authorizes: this slice, at this stage, with exactly these sections. */
 interface ReviewIntent {
   key: string;
   submissionId: number;
+  semesterId: number;
   status: ApprovalDisplayStatus;
   sectionScope: string;
+  reviewToken: string;
 }
 
-const intentFor = (entry: ScheduleApproval): ReviewIntent => ({
+const intentFor = (entry: ScheduleApproval, reviewToken: string): ReviewIntent => ({
   key: selectionKeyOf(entry),
   submissionId: entry.submissionId,
+  semesterId: entry.semesterId,
   status: entry.status,
-  sectionScope: sectionScopeOf(entry),
+  sectionScope: sectionScopeOf(entry.workflowSectionIds),
+  reviewToken,
 });
 
 const errorCodeOf = (error: unknown): string | undefined => (
@@ -326,7 +355,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const user = useMemo(() => getStoredUser(), []);
   const scopeDepartmentId = stage === 'dean' ? user?.department_id ?? null : null;
 
-  const cacheKey = `page:approval-queue:${stage}:${scopeDepartmentId ?? 'all'}`;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const cacheKey = `page:approval-queue:${stage}:${scopeDepartmentId ?? 'all'}` + semesterCacheSuffix;
   const [cached] = useState(() => getCachedData<ApprovalQueueCache>(cacheKey));
   const [entries, setEntries] = useState<ScheduleApproval[]>(cached?.entries ?? []);
   const [rawSchedules, setRawSchedules] = useState<RawSchedule[]>(cached?.rawSchedules ?? []);
@@ -354,6 +384,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [changesFirst, setChangesFirst] = useState(false);
   const detailsButtonRef = useRef<HTMLButtonElement>(null);
   const [viewSnapshot, setViewSnapshot] = useState<{ submissionId: number; schedules: ScheduleItem[] | null } | null>(null);
+  const [packageResult, setPackageResult] = useState<{ key: string; data: ReviewPackage } | { key: string; error: string } | null>(null);
   const [approval, setApproval] = useState<{ intent: ReviewIntent; roomTba: boolean } | null>(null);
   const [tbaReason, setTbaReason] = useState('');
   const [approvalError, setApprovalError] = useState('');
@@ -425,6 +456,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         const sections = (data.sections ?? []).filter((s) => inSemester(s.semester_id) && inScope(s.department_id));
         const schedules = (data.schedules ?? []).filter((s) => inSemester(s.semester_id) && inScope(s.department_id));
         const departmentNames = new Map((data.departments ?? []).map((d) => [String(d.id), d.department_name]));
+        const resolvedStatuses = new Map(sections.map((section) => [String(section.id), RESOLVED_MEETING_STATUS[section.submission_status ?? '']]));
 
         const sectionsByDepartment = new Map<string, RawSection[]>();
         sections.forEach((section) => {
@@ -441,9 +473,10 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
           .filter((submission) => inSemester(submission.semester_id) && inScope(submission.department_id))
           .flatMap((submission) => {
             const departmentSchedules = schedulesByDepartment.get(String(submission.department_id)) ?? [];
-            return splitSubmission(submission, (sectionIds) => departmentSchedules
-              .filter((schedule) => sectionIds.includes(String(schedule.section_id)))
-              .map((schedule) => schedule.status));
+            return splitSubmission(submission, (sectionIds) => [
+              ...sectionIds.flatMap((id) => resolvedStatuses.get(id) ?? []),
+              ...departmentSchedules.filter((schedule) => sectionIds.includes(String(schedule.section_id))).map((schedule) => schedule.status),
+            ]);
           })
           .map(({ key, submission, sectionIds }): ScheduleApproval => {
             const departmentId = String(submission.department_id);
@@ -453,10 +486,13 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
               sectionIds.includes(String(schedule.section_id)) && allowed.has(schedule.status)
             ));
             const wholeSubmission = sectionIds.length >= submission.sections.length;
+            const submittedCountsApply = wholeSubmission && (CLOSED_SUBMISSION_STATUSES.has(submission.status)
+              || submission.section_count === submission.sections.length);
             const liveSubjects = new Set(packageSchedules.map((schedule) => String(schedule.course_id ?? schedule.subject_id))).size;
             return {
               id: Number(submission.department_id),
               submissionId: submission.id,
+              semesterId: Number(submission.semester_id),
               entryKey: key,
               department: packageSchedules[0]?.department?.department_name
                 ?? departmentNames.get(departmentId)
@@ -464,8 +500,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
                 ?? '',
               program: formatProgramSummary(submission.sections, sectionIds),
               section: formatSectionSummary(sectionsByDepartment.get(departmentId) ?? [], sectionIds),
-              subjectsScheduled: wholeSubmission ? submission.subject_count ?? liveSubjects : liveSubjects,
-              sectionCount: wholeSubmission ? submission.section_count ?? sectionIds.length : sectionIds.length,
+              subjectsScheduled: submittedCountsApply ? submission.subject_count ?? liveSubjects : liveSubjects,
+              sectionCount: submittedCountsApply ? submission.section_count ?? sectionIds.length : sectionIds.length,
               submittedBy: submission.submitter?.name ?? 'Submitter unavailable',
               submittedAt: submission.submitted_at ?? '',
               deanReviewedAt: submission.dean_reviewed_at,
@@ -527,6 +563,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     return {
       id: transfer.department_id ?? Number(departments.find(department => department.department_name === transfer.department)?.id ?? 0),
       submissionId: 0,
+      semesterId: transfer.semester_id,
       entryKey: `room-transfer:${transfer.id}`,
       department: transfer.department,
       program: formatProgramSummary(sectionRecords, sectionRecords.map(section => String(section.id))),
@@ -599,6 +636,43 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     setDetailsOpen(false);
   }
 
+  const viewPending = viewEntry !== null && !viewEntry.transfer && viewEntry.requestType === 'approval' && isPendingFor(stage, viewEntry.status);
+  const packageStage = viewEntry && !viewEntry.transfer ? PACKAGE_STAGE[viewEntry.submissionStatus] ?? null : null;
+  const packageId = packageStage === null ? null : viewEntry?.submissionId ?? null;
+  const packageSemester = viewEntry?.semesterId ?? null;
+  const packageScope = viewEntry ? sectionScopeOf(viewEntry.workflowSectionIds) : '';
+  const packageKey = packageId === null ? null : JSON.stringify([requestKey, packageId, packageStage, packageSemester, packageScope]);
+
+  useEffect(() => {
+    if (packageKey === null || packageId === null) return;
+    const controller = new AbortController();
+    void api.get<{ data: ReviewPackage }>(`/schedule-submissions/${packageId}/review-package`, {
+      params: { stage: packageStage }, signal: controller.signal,
+    }).then(({ data: { data } }) => {
+      if (controller.signal.aborted) return;
+      const meetingSections = new Set(data.schedules.map((meeting) => Number(meeting.section_id)));
+      if (data.submission_id !== packageId || data.semester_id !== packageSemester
+        || sectionScopeOf(data.section_ids) !== packageScope
+        || sectionScopeOf(meetingSections) !== packageScope
+        || sectionScopeOf(data.sections.map((section) => section.id)) !== packageScope
+        || (viewPending && !data.review_token)) {
+        setPackageResult({ key: packageKey, error: SCHEDULE_CHANGED_MESSAGE });
+        return;
+      }
+      setPackageResult({ key: packageKey, data });
+    }).catch((error) => {
+      if (!controller.signal.aborted) {
+        setPackageResult({ key: packageKey, error: apiErrorMessage(error, 'The complete schedule could not be loaded.') });
+      }
+    });
+    return () => controller.abort();
+  }, [packageId, packageKey, packageScope, packageSemester, packageStage, viewPending]);
+
+  const activePackage = packageResult?.key === packageKey ? packageResult : null;
+  const loadedPackage = activePackage && 'data' in activePackage ? activePackage.data : null;
+  const packageError = activePackage && 'error' in activePackage ? activePackage.error : null;
+  const packageLoading = packageKey !== null && activePackage === null;
+
   const snapshotSubmissionId = viewEntry && !viewEntry.transfer && CLOSED_SUBMISSION_STATUSES.has(viewEntry.submissionStatus)
     ? viewEntry.submissionId
     : null;
@@ -625,22 +699,43 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const viewIsClosed = viewEntry !== null && !viewEntry.transfer && CLOSED_SUBMISSION_STATUSES.has(viewEntry.submissionStatus);
   const viewSnapshotLoaded = viewSnapshot !== null && viewSnapshot.submissionId === viewEntry?.submissionId;
   const viewSnapshotLoading = viewIsClosed && !viewSnapshotLoaded;
-  const viewSnapshotSchedules = viewIsClosed && viewSnapshotLoaded ? viewSnapshot.schedules : null;
+  const viewSnapshotSchedules = useMemo(() => {
+    if (!viewIsClosed || !viewSnapshotLoaded || !viewSnapshot.schedules || !viewEntry.workflowSectionIds.length) return null;
+    const sectionIds = new Set(viewEntry.workflowSectionIds);
+    const schedules = viewSnapshot.schedules.filter((schedule) => sectionIds.has(schedule.sectionId));
+    return new Set(schedules.map((schedule) => schedule.sectionId)).size === sectionIds.size ? schedules : null;
+  }, [viewEntry, viewIsClosed, viewSnapshot, viewSnapshotLoaded]);
+  const viewSnapshotFellBack = viewIsClosed && viewSnapshotLoaded && viewSnapshotSchedules === null;
 
-  const printInput = useMemo<SchedulePdfInput | null>(() => {
+  const detailsInput = useMemo<SchedulePdfInput | null>(() => {
     if (!viewEntry || viewEntry.transfer || !printSource || viewSnapshotLoading) return null;
+    if (packageKey !== null) {
+      if (!loadedPackage) return null;
+      const sections = mapApiSections(loadedPackage.sections, null, true).sort((left, right) => left.name.localeCompare(right.name));
+      return {
+        sections,
+        allSchedules: loadedPackage.schedules.map(mapApiScheduleToItem),
+        selectedSectionId: sections[0]?.id ?? '',
+        departments: printSource.departments,
+        users: printSource.users,
+        activeSemester: printSource.activeSemester,
+        signatories: loadedPackage.signatories,
+      };
+    }
     const allowed = new Set(scheduleStatusesForSubmission(viewEntry.submissionStatus));
     const scheduleIds = new Set(rawSchedules
       .filter((schedule) => inPackage(viewEntry, schedule) && allowed.has(schedule.status))
       .map((schedule) => String(schedule.id)));
     const sectionIds = new Set(viewEntry.workflowSectionIds);
+    const snapshotNames = new Map(viewSnapshotSchedules?.map((schedule) => [schedule.sectionId, schedule.sectionName]));
     const sections = printSource.sections
       .filter((section) => sectionIds.has(section.id))
+      .map((section) => ({ ...section, name: snapshotNames.get(section.id) || section.name }))
       .sort((left, right) => left.name.localeCompare(right.name));
     return {
       sections,
       allSchedules: viewSnapshotSchedules
-        ? viewSnapshotSchedules.filter((schedule) => sectionIds.has(schedule.sectionId))
+        ? viewSnapshotSchedules
         : printSource.schedules.filter((schedule) => scheduleIds.has(String(schedule.id))),
       selectedSectionId: sections[0]?.id ?? '',
       departments: printSource.departments,
@@ -648,7 +743,10 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       activeSemester: printSource.activeSemester,
       signatories: viewEntry.signatories ?? null,
     };
-  }, [inPackage, printSource, rawSchedules, viewEntry, viewSnapshotLoading, viewSnapshotSchedules]);
+  }, [inPackage, loadedPackage, packageKey, printSource, rawSchedules, viewEntry, viewSnapshotLoading, viewSnapshotSchedules]);
+  const historicalExportUnavailable = viewIsClosed && viewSnapshotLoaded
+    && (viewSnapshotFellBack || detailsInput?.sections.length !== viewEntry.workflowSectionIds.length);
+  const printInput = historicalExportUnavailable ? null : detailsInput;
 
   const viewRecalled = useMemo(() => (viewEntry?.recalledSections ?? []).map((section) => recalledSectionDetail(
     section,
@@ -659,7 +757,6 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     ? `${semesterLabel(activeSemester.semester)}, ${academicYearLabel(activeSemester.academic_year)}`
     : '—';
 
-  const viewPending = viewEntry !== null && !viewEntry.transfer && viewEntry.requestType === 'approval' && isPendingFor(stage, viewEntry.status);
   // The check runs whenever a pending package is open, so approval stays blocked even while details are hidden.
   const viewCheck = usePreApprovalCheck({
     departmentId: viewEntry && !viewEntry.transfer ? viewEntry.id : null,
@@ -672,14 +769,13 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     if (viewCheck.status === 'ready') return { status: 'ready', flags: conflictFlagsBySchedule(viewCheck.result.open) };
     return { status: viewCheck.status === 'failed' ? 'failed' : 'loading' };
   }, [viewCheck, viewPending]);
-  // A closed record whose submitted snapshot could not be read prints the current working copy instead.
-  const viewSnapshotFellBack = viewIsClosed && viewSnapshotLoaded && viewSnapshotSchedules === null;
   const viewOpenConflicts = viewCheck.status === 'ready' ? viewCheck.result.open.length : 0;
   const approveBlockedReason = viewOpenConflicts > 0
     ? `This schedule has ${viewOpenConflicts} open conflict${viewOpenConflicts === 1 ? '' : 's'}. Return it for revision.`
     : null;
 
   const openView = useCallback((entry: ScheduleApproval, withDetails = false) => {
+    setPackageResult(null);
     setViewKey(selectionKeyOf(entry));
     setDetailsOpen(withDetails && !entry.transfer);
     // Opened from the Modified badge: the reviewer asked to see what changed, so start with it expanded.
@@ -699,10 +795,6 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     detailsWasOpen.current = detailsOpen;
   }, [detailsOpen, viewEntry]);
 
-  const needsRoomTba = useCallback((entry: ScheduleApproval, schedules: RawSchedule[]) => stage === 'dean' && schedules.some((schedule) => (
-    inPackage(entry, schedule) && schedule.status === 'submitted' && schedule.mode === 'on-site' && !schedule.room
-  )), [inPackage, stage]);
-
   /** The entry an intent still describes, or null when its slice, stage, or section set has changed. */
   const intentTarget = useCallback((intent: ReviewIntent, queue: ScheduleApproval[]): ScheduleApproval | null => {
     const entry = queue.find((candidate) => selectionKeyOf(candidate) === intent.key);
@@ -711,16 +803,17 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       && isPendingFor(stage, entry.status)
       && entry.status === intent.status
       && entry.submissionId === intent.submissionId
-      && sectionScopeOf(entry) === intent.sectionScope
+      && entry.semesterId === intent.semesterId
+      && sectionScopeOf(entry.workflowSectionIds) === intent.sectionScope
       ? entry
       : null;
   }, [stage]);
 
   // Handlers read the latest queue through this ref, so a callback that outlives its render (a dialog
   // or preview control still mounted from an earlier queue) is checked against current data.
-  const latest = useRef({ queueEntries, queueFresh, rawSchedules });
+  const latest = useRef({ queueEntries, queueFresh, packageKey, loadedPackage });
   useLayoutEffect(() => {
-    latest.current = { queueEntries, queueFresh, rawSchedules };
+    latest.current = { queueEntries, queueFresh, packageKey, loadedPackage };
   });
 
   // An open confirmation authorizes one slice, stage, and section set. When a current reload shows
@@ -744,21 +837,24 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   }, [approval, intentTarget, isApproving, isRejecting, queueEntries, queueFresh, rejectIntent, toast]);
 
   /** Open a confirmation for the slice currently identified by key, if it can be acted on now. */
-  const openReview = (key: string, kind: 'approve' | 'reject'): boolean => {
-    const { queueEntries: queue, queueFresh: fresh, rawSchedules: schedules } = latest.current;
+  const openReview = (key: string, reviewedPackageKey: string | null, kind: 'approve' | 'reject'): boolean => {
+    const { queueEntries: queue, queueFresh: fresh, packageKey: currentKey, loadedPackage: currentPackage } = latest.current;
     const entry = queue.find((candidate) => selectionKeyOf(candidate) === key);
-    if (!fresh || mutationRunning.current || !entry || entry.requestType !== 'approval' || !isPendingFor(stage, entry.status)) {
+    if (!fresh || currentKey !== reviewedPackageKey || !currentPackage?.review_token
+      || mutationRunning.current || !entry || entry.requestType !== 'approval' || !isPendingFor(stage, entry.status)) {
       toast.warning('Schedule Changed', fresh ? SCHEDULE_CHANGED_MESSAGE : QUEUE_REFRESHING_MESSAGE);
       return false;
     }
+    const intent = intentFor(entry, currentPackage.review_token);
     if (kind === 'approve') {
       setTbaReason('');
       setApprovalError('');
-      setApproval({ intent: intentFor(entry), roomTba: needsRoomTba(entry, schedules) });
+      const roomTba = stage === 'dean' && currentPackage.schedules.some(schedule => schedule.mode === 'on-site' && schedule.room_id == null);
+      setApproval({ intent, roomTba });
     } else {
       setRejectReason('');
       setRejectError('');
-      setRejectIntent(intentFor(entry));
+      setRejectIntent(intent);
     }
     return true;
   };
@@ -786,7 +882,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     const { intent } = approval;
     const entry = validatedTarget(intent, setApprovalError);
     if (!entry) return;
-    const roomTba = approval.roomTba || needsRoomTba(entry, latest.current.rawSchedules);
+    const roomTba = approval.roomTba;
     const reason = tbaReason.trim();
     if (roomTba && reason.length < 3) {
       setApprovalError('Give a reason for approving with Room TBA.');
@@ -798,6 +894,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     try {
       await api.post(`/departments/${entry.id}/${STAGE_ENDPOINT[stage].approve}`, {
         schedule_submission_id: intent.submissionId,
+        expected_active_semester_id: intent.semesterId,
+        review_token: intent.reviewToken,
         ...(roomTba ? { override_room_tba: true, override_reason: reason } : {}),
       });
       setApproval((current) => (current?.intent === intent ? null : current));
@@ -805,7 +903,10 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       toast.success('Approved', `${entryLabel(entry)} schedule has been approved.`);
       publishLiveTopics(['approvals']);
     } catch (error) {
-      if (stage === 'dean' && !roomTba && errorCodeOf(error) === 'room_tba_override_required') {
+      if (errorCodeOf(error) === 'submission_stage_changed') {
+        setApproval(null);
+        toast.warning('Schedule Changed', SCHEDULE_CHANGED_MESSAGE);
+      } else if (stage === 'dean' && !roomTba && errorCodeOf(error) === 'room_tba_override_required') {
         setApproval((current) => (current?.intent === intent ? { intent, roomTba: true } : current));
         setApprovalError('This schedule now has Room TBA classes. Give a reason to approve it conditionally.');
       } else {
@@ -836,6 +937,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     try {
       await api.post(`/departments/${entry.id}/${STAGE_ENDPOINT[stage].reject}`, {
         schedule_submission_id: intent.submissionId,
+        expected_active_semester_id: intent.semesterId,
+        review_token: intent.reviewToken,
         rejection_reason: reason,
       });
       setRejectIntent((current) => (current === intent ? null : current));
@@ -843,8 +946,12 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       toast.success('Returned for Revision', `${entryLabel(entry)} schedule has been returned for revision.`);
       publishLiveTopics(['approvals']);
     } catch (error) {
-      // The dialog and the typed reason stay; the reload below cancels them only if the package changed.
-      setRejectError(apiErrorMessage(error, 'Failed to return the schedule. Try again.'));
+      if (errorCodeOf(error) === 'submission_stage_changed') {
+        setRejectIntent(null);
+        toast.warning('Schedule Changed', SCHEDULE_CHANGED_MESSAGE);
+      } else {
+        setRejectError(apiErrorMessage(error, 'Failed to return the schedule. Try again.'));
+      }
     } finally {
       mutationRunning.current = false;
       setIsRejecting(false);
@@ -853,7 +960,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   };
 
   const approvalEntry = approval ? queueEntries.find((entry) => selectionKeyOf(entry) === approval.intent.key) ?? null : null;
-  const approvalNeedsTba = approval !== null && (approval.roomTba || (approvalEntry !== null && needsRoomTba(approvalEntry, rawSchedules)));
+  const approvalNeedsTba = approval?.roomTba ?? false;
   const rejectEntry = rejectIntent ? queueEntries.find((entry) => selectionKeyOf(entry) === rejectIntent.key) ?? null : null;
   const reviewWaiting = !queueFresh;
 
@@ -1054,7 +1161,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
 
       {isTruncated && !loadError && (
         <TruncatedDataNotice className="mb-4">
-          More than {SCHEDULE_LIMIT.toLocaleString()} class meetings are in review, so some are not loaded. Previews and printouts may be missing classes — review departments one at a time before approving.
+          The queue loaded the latest {SCHEDULE_LIMIT.toLocaleString()} meetings. Open a pending or approved submission to load its complete schedule.
         </TruncatedDataNotice>
       )}
 
@@ -1082,8 +1189,12 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
             open
             title={`${entryLabel(viewEntry)} Schedule${viewSnapshotSchedules ? ' (as submitted)' : ''}`}
             printInput={printInput}
-            isLoading={viewSnapshotLoading}
-            canAct={viewPending && queueFresh && !isApproving && !isRejecting}
+            isLoading={viewSnapshotLoading || packageLoading}
+            canAct={viewPending && Boolean(loadedPackage?.review_token) && printInput !== null && queueFresh && !isApproving && !isRejecting}
+            checks={packageError ? <LoadErrorBanner message={packageError} onRetry={refresh} /> : undefined}
+            emptyMessage={historicalExportUnavailable
+              ? 'The historical PDF is unavailable because the submitted version could not be loaded in full. Open View details to inspect the available records.'
+              : packageError ? 'Schedule preview unavailable.' : undefined}
             inert={detailsOpen}
             closeOnEscape
             headerActions={(
@@ -1099,8 +1210,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
               </button>
             )}
             approveBlockedReason={approveBlockedReason}
-            onApprove={() => { if (openReview(selectionKeyOf(viewEntry), 'approve')) closeView(); }}
-            onReject={() => { if (openReview(selectionKeyOf(viewEntry), 'reject')) closeView(); }}
+            onApprove={() => { if (openReview(selectionKeyOf(viewEntry), packageKey, 'approve')) closeView(); }}
+            onReject={() => { if (openReview(selectionKeyOf(viewEntry), packageKey, 'reject')) closeView(); }}
             onClose={closeView}
           />
           <ScheduleApprovalDetailsModal
@@ -1117,21 +1228,22 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
               : null}
             scope={{ ...detailsScope(viewEntry), recalled: viewRecalled }}
             checks={viewPending ? <PreApprovalCheckResults state={viewCheck} variant="summary" className="" /> : null}
-            notices={(viewSnapshotFellBack || isTruncated) && (
+            notices={(viewSnapshotFellBack || (isTruncated && packageKey === null) || packageError) && (
               <>
                 {viewSnapshotFellBack && (
                   <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">
                     Submitted version unavailable — showing current working copy.
                   </p>
                 )}
-                {isTruncated && (
+                {packageError && <LoadErrorBanner message={packageError} onRetry={refresh} />}
+                {isTruncated && packageKey === null && (
                   <TruncatedDataNotice>Not every class meeting could be loaded, so this list may be incomplete.</TruncatedDataNotice>
                 )}
               </>
             )}
             meetings={{
-              schedules: printInput ? printInput.allSchedules : null,
-              sections: (printInput?.sections ?? []).map((section) => ({ id: section.id, name: section.name })),
+              schedules: detailsInput ? detailsInput.allSchedules : null,
+              sections: (detailsInput?.sections ?? []).map((section) => ({ id: section.id, name: section.name })),
               conflicts: detailsConflicts,
               sourceLabel: viewSnapshotSchedules ? 'As submitted' : viewSnapshotFellBack ? 'Current working copy' : 'Current schedule',
             }}

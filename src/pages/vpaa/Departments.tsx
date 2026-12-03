@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { formatPhilippineDate } from '../../lib/philippineTime';
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
@@ -5,6 +6,8 @@ import { useToast } from '../../context/ToastContext';
 import Skeleton from '../../components/ui/Skeleton';
 import SharedDepartmentLogo from '../../components/ui/DepartmentLogo';
 import DataTable from '../../components/ui/DataTable';
+import CardGrid from '../../components/ui/CardGrid';
+import { TablePager } from '../../components/ui/Pager';
 import TableActionButton from '../../components/ui/TableActionButton';
 import SearchInput from '../../components/ui/SearchInput';
 import Modal from '../../components/ui/Modal';
@@ -38,7 +41,7 @@ import {
   getPaginationRowModel,
 } from '@tanstack/react-table';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
-import { getCachedData, hasCachedData, isCacheFresh, setCachedData } from '../../lib/dataCache';
+import { getCachedData, hasCachedData, setCachedData } from '../../lib/dataCache';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { apiErrorMessage, apiFieldErrors } from '../../lib/apiError';
 import api from '../../lib/api';
@@ -260,13 +263,17 @@ export default function Departments() {
   const user = userJson ? JSON.parse(userJson) : null;
   const userRole = user?.role?.toLowerCase() ?? '';
   const isVpaa = userRole === 'vpaa';
+  const isSecretary = userRole === 'secretary';
   const isScopedRole = userRole === 'dean' || isDepartmentOfficeRole(userRole) || userRole === 'program_head';
+  const showStandaloneViewToggle = isDepartmentOfficeRole(userRole) && !isSecretary;
   const canManageDepartments = isVpaa || !isScopedRole;
   const userDeptId = user?.department_id ?? user?.department?.id ?? null;
   const userDeptCode = user?.department?.department_code ?? null;
   const userDeptName = user?.department?.department_name ?? null;
 
-  const departmentsCacheKey = 'page:departments:v4';
+  const departmentsCacheKey = 'page:departments:v5' + useActiveSemesterCacheSuffix();
+  const [sectionCountsReady, setSectionCountsReady] = useState(false);
+  const departmentsLoadId = useRef(0);
   const cachedDepartmentsData = getCachedData<DepartmentsPageData>(departmentsCacheKey);
   const [departments, setDepartments] = useState<Department[]>(cachedDepartmentsData?.departments ?? []);
   const [isLoading, setIsLoading] = useState(!hasCachedData(departmentsCacheKey));
@@ -427,11 +434,13 @@ export default function Departments() {
     void fetchRooms();
   }, [fetchRooms]);
 
-  useLiveRefresh(['departments', 'faculty', 'users', 'rooms'], () => {
-    void fetchDepartments(true, true);
-    void fetchFaculties();
-    void fetchRooms();
-  });
+  useLiveRefresh(['departments', 'faculty', 'users', 'rooms', 'settings'], (topics) => {
+    void fetchDepartments(topics.length === 0 || topics.includes('settings'));
+    if (topics.some(topic => topic !== 'settings')) {
+      void fetchFaculties();
+      void fetchRooms();
+    }
+  }, true);
 
   const departmentRooms = useMemo(() => rooms
     .filter((room) => selectedDeptForDetail
@@ -582,25 +591,22 @@ export default function Departments() {
     if (!isSavingProgram && canSubmitProgram) void saveProgram();
   };
 
-  const fetchDepartments = async (forceRefresh = false, silent = false) => {
-    const cachedData = getCachedData<DepartmentsPageData>(departmentsCacheKey);
-
-    if (cachedData && cachedData.departments.length > 0) {
-      setDepartments(cachedData.departments);
-      setIsLoading(false);
-      if (!forceRefresh && isCacheFresh(departmentsCacheKey)) return;
-    }
-
-    if (!silent && !cachedData?.departments.length) setIsLoading(true);
+  const fetchDepartments = async (verify = true) => {
+    const loadId = ++departmentsLoadId.current;
+    if (verify) setSectionCountsReady(false);
     try {
       const response = await api.get<ApiDepartment[]>('/departments');
+      if (loadId !== departmentsLoadId.current) return;
       const mappedDepartments = response.data.map(mapDepartment);
       setDepartments(mappedDepartments);
+      setSectionCountsReady(true);
       setCachedData<DepartmentsPageData>(departmentsCacheKey, { departments: mappedDepartments });
     } catch {
+      if (loadId !== departmentsLoadId.current) return;
+      setSectionCountsReady(false);
       toast.error('Load Failed', 'Could not load departments from the database.');
     } finally {
-      setIsLoading(false);
+      if (loadId === departmentsLoadId.current) setIsLoading(false);
     }
   };
 
@@ -792,8 +798,8 @@ export default function Departments() {
       },
       {
         accessorKey: 'sectionsCount',
-        header: () => <div className="text-center">Sections Count</div>,
-        cell: info => <div className="text-center text-sm font-semibold text-gray-700">{info.getValue() as number}</div>
+        header: () => <div className="text-center">Current Sections</div>,
+        cell: info => <div className="text-center text-sm font-semibold text-gray-700">{sectionCountsReady ? info.getValue() as number : '—'}</div>
       },
       {
         accessorKey: 'createdAt',
@@ -886,7 +892,7 @@ export default function Departments() {
         )
       }
     ],
-    [departments]
+    [departments, sectionCountsReady]
   );
 
   const table = useReactTable<Department>({
@@ -908,33 +914,26 @@ export default function Departments() {
   });
 
   const viewToggle = (
-    <div className={`flex items-center bg-gray-100/90 border border-gray-200 rounded-xl p-1 ${isDepartmentOfficeRole(userRole) ? 'w-fit ml-auto mb-4' : ''}`}>
-      <button
-        type="button"
-        onClick={() => setViewMode('grid')}
-        aria-pressed={viewMode === 'grid'}
-        className={`selection-indicator p-2 rounded-lg transition-all duration-200 cursor-pointer ${
-          viewMode === 'grid'
-            ? 'shadow-sm font-bold'
-            : 'text-gray-500 hover:text-gray-800'
-        }`}
-        title="Grid View"
-      >
-        <LayoutGrid size={15} />
-      </button>
-      <button
-        type="button"
-        onClick={() => setViewMode('list')}
-        aria-pressed={viewMode === 'list'}
-        className={`selection-indicator p-2 rounded-lg transition-all duration-200 cursor-pointer ${
-          viewMode === 'list'
-            ? 'shadow-sm font-bold'
-            : 'text-gray-500 hover:text-gray-800'
-        }`}
-        title="List View"
-      >
-        <List size={15} />
-      </button>
+    <div
+      role="group"
+      aria-label="Department view"
+      className={`flex items-center rounded-xl border border-gray-200 bg-gray-100/90 p-1 ${showStandaloneViewToggle ? 'mb-4 ml-auto w-fit' : ''}`}
+    >
+      {([
+        { mode: 'grid', label: 'Grid View', icon: LayoutGrid },
+        { mode: 'list', label: 'List View', icon: List },
+      ] as const).map(({ mode, label, icon: Icon }) => (
+        <button
+          key={mode}
+          type="button"
+          onClick={() => setViewMode(mode)}
+          aria-pressed={viewMode === mode}
+          className={`selection-indicator cursor-pointer rounded-lg p-2 transition-all duration-200 ${viewMode === mode ? 'font-bold shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}
+          title={label}
+        >
+          <Icon size={15} aria-hidden="true" />
+        </button>
+      ))}
     </div>
   );
 
@@ -1084,13 +1083,15 @@ export default function Departments() {
 
   return (
     <div id="departments-page">
-      {isDepartmentOfficeRole(userRole) ? viewToggle : (
-        <FilterBar className="mb-6">
-          <SearchInput
-            value={globalFilter}
-            onChange={(e) => setGlobalFilter(e.target.value)}
-            placeholder="Search department name..."
-          />
+      {showStandaloneViewToggle ? viewToggle : (
+        <FilterBar id="departments-filters" className="mb-6">
+          {!isSecretary && (
+            <SearchInput
+              value={globalFilter}
+              onChange={(e) => setGlobalFilter(e.target.value)}
+              placeholder="Search department name..."
+            />
+          )}
 
           <div className="flex items-center gap-3 justify-end ml-auto">
             {viewToggle}
@@ -1118,180 +1119,113 @@ export default function Departments() {
       )}
 
       {viewMode === 'grid' ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 font-sans">
-            {isLoading ? (
-              Array.from({ length: 6 }).map((_, index) => (
-                <div key={index} className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4 shadow-sm animate-pulse">
-                  <div className="flex justify-between items-start">
-                    <Skeleton className="h-11 w-11 rounded-full" />
-                    <Skeleton className="h-8 w-16 rounded-lg" />
-                  </div>
-                  <Skeleton className="h-5 w-44" />
-                  <Skeleton className="h-4 w-32" />
-                  <div className="pt-4 border-t border-gray-100 flex justify-between">
-                    <Skeleton className="h-4 w-20" />
-                    <Skeleton className="h-4 w-20" />
-                  </div>
+        <CardGrid pagination={!isLoading && <TablePager table={table} totalLabel="departments" />}>
+          {isLoading ? (
+            Array.from({ length: 6 }).map((_, index) => (
+              <div key={index} className="grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 space-y-4 shadow-sm animate-pulse">
+                <div className="flex justify-between items-start">
+                  <Skeleton className="h-11 w-11 rounded-full" />
+                  <Skeleton className="h-8 w-16 rounded-lg" />
                 </div>
-              ))
-            ) : table.getRowModel().rows.length === 0 ? (
-              <div className="col-span-full py-16 text-center text-gray-400 border border-dashed border-gray-200 rounded-2xl bg-white">
-                <p className="text-base font-semibold font-sans">No departments found.</p>
-                <p className="text-xs font-sans">Try adjusting search parameters or add a new record.</p>
-              </div>
-            ) : (
-              table.getRowModel().rows.map(row => {
-                const dept = row.original;
-                return (
-                  <div
-                    key={dept.id}
-                    onClick={() => openDepartmentDetail(dept)}
-                    className={`bg-white rounded-2xl border border-gray-100 p-6 shadow-sm hover:shadow-md flex flex-col justify-between space-y-4 font-sans relative group overflow-hidden cursor-pointer ${GRID_CARD_HOVER}`}
-                  >
-                    {dept.logo && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 p-4 overflow-hidden">
-                        <img
-                          src={dept.logo}
-                          alt="Department Watermark"
-                          className="w-36 h-36 max-w-[75%] max-h-[75%] object-contain opacity-[0.32] select-none transition-transform duration-300 group-hover:scale-105"
-                        />
-                      </div>
-                    )}
-
-                    <div className="relative z-10">
-                      <div className="flex justify-between items-start mb-3">
-                        <DepartmentLogo name={dept.name} logo={dept.logo} className="w-11 h-11" iconSize={20} />
-                        {canManageDepartments && (
-                          <div className="flex items-center gap-1.5">
-                            <TableActionButton
-                              label="Add Program"
-                              variant="success"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openAddProgram(dept);
-                              }}
-                            >
-                              <span className="relative inline-flex items-center justify-center">
-                                <LibraryBig size={15} />
-                                <Plus size={8} strokeWidth={3} className="absolute -right-1.5 -bottom-1.5 rounded-full bg-green-50" />
-                              </span>
-                            </TableActionButton>
-                            <TableActionButton
-                              label="Edit Department"
-                              variant="edit"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleEditClick(dept);
-                              }}
-                            >
-                              <Pencil size={15} />
-                            </TableActionButton>
-                            <TableActionButton
-                              label="Archive Department"
-                              variant="archive"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void triggerDeleteConfirmation(dept.id);
-                              }}
-                            >
-                              <Archive size={15} />
-                            </TableActionButton>
-                          </div>
-                        )}
-                      </div>
-
-                      <h3 className="text-base font-bold text-gray-900 leading-snug whitespace-nowrap truncate" title={dept.name}>
-                        {dept.name}
-                      </h3>
-                      <p className="text-xs font-medium text-gray-500 mt-1">
-                        Dean: <span className="font-semibold text-gray-700">{dept.dean || 'Not assigned'}</span>
-                      </p>
-                    </div>
-
-                    <div className="relative z-10 pt-4 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600 font-semibold">
-                      <div className="flex items-center gap-4">
-                        <div className="flex items-center gap-1.5" title="Instructors">
-                          <UsersIcon size={14} className="text-gray-400" />
-                          <span>{dept.facultyCount} Instructors</span>
-                        </div>
-                        <div className="flex items-center gap-1.5" title="Sections">
-                          <Layers size={14} className="text-gray-400" />
-                          <span>{dept.sectionsCount} Sections</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {table.getFilteredRowModel().rows.length > 0 && (
-            <div className="px-6 py-4 bg-white rounded-2xl border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4">
-              <div className="flex items-center gap-4">
-                <div className="text-xs font-semibold text-gray-500">
-                  Showing {table.getState().pagination.pageIndex * table.getState().pagination.pageSize + 1}–
-                  {Math.min(
-                    (table.getState().pagination.pageIndex + 1) * table.getState().pagination.pageSize,
-                    table.getFilteredRowModel().rows.length
-                  )} of {table.getFilteredRowModel().rows.length} departments
-                </div>
-                
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-500 font-semibold">Show</span>
-                  <select
-                    value={table.getState().pagination.pageSize}
-                    onChange={e => {
-                      table.setPageSize(Number(e.target.value));
-                    }}
-                    className="text-xs border border-gray-200 rounded-lg p-1 bg-white outline-none focus:ring-1 focus:ring-[#C9952A]"
-                  >
-                    {[10, 25, 50].map(pageSize => (
-                      <option key={pageSize} value={pageSize}>
-                        {pageSize}
-                      </option>
-                    ))}
-                  </select>
+                <Skeleton className="h-5 w-44" />
+                <Skeleton className="h-4 w-32" />
+                <div className="pt-4 border-t border-gray-100 flex justify-between">
+                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-4 w-20" />
                 </div>
               </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => table.setPageIndex(0)}
-                  disabled={!table.getCanPreviousPage()}
-                  className="px-2 py-1 text-[11px] border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-transparent transition-all cursor-pointer font-bold text-gray-600"
-                >
-                  First
-                </button>
-                <button
-                  onClick={() => table.previousPage()}
-                  disabled={!table.getCanPreviousPage()}
-                  className="px-2 py-1 text-[11px] border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-transparent transition-all cursor-pointer font-bold text-gray-600"
-                >
-                  Prev
-                </button>
-                <span className="text-xs font-bold text-gray-500 px-1">
-                  Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount() || 1}
-                </span>
-                <button
-                  onClick={() => table.nextPage()}
-                  disabled={!table.getCanNextPage()}
-                  className="px-2 py-1 text-[11px] border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-transparent transition-all cursor-pointer font-bold text-gray-600"
-                >
-                  Next
-                </button>
-                <button
-                  onClick={() => table.setPageIndex(table.getPageCount() - 1)}
-                  disabled={!table.getCanNextPage()}
-                  className="px-2 py-1 text-[11px] border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-transparent transition-all cursor-pointer font-bold text-gray-600"
-                >
-                  Last
-                </button>
-              </div>
+            ))
+          ) : table.getRowModel().rows.length === 0 ? (
+            <div className="col-span-full py-16 text-center text-gray-400 border border-dashed border-gray-200 rounded-2xl bg-white">
+              <p className="text-base font-semibold font-sans">No departments found.</p>
+              <p className="text-xs font-sans">Try adjusting search parameters or add a new record.</p>
             </div>
+          ) : (
+            table.getRowModel().rows.map(row => {
+              const dept = row.original;
+              return (
+                <div
+                  key={dept.id}
+                  onClick={() => openDepartmentDetail(dept)}
+                  className={`grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 shadow-sm hover:shadow-md flex flex-col justify-between space-y-4 font-sans group cursor-pointer ${GRID_CARD_HOVER}`}
+                >
+                  {dept.logo && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 p-4 overflow-hidden">
+                      <img
+                        src={dept.logo}
+                        alt="Department Watermark"
+                        className="w-36 h-36 max-w-[75%] max-h-[75%] object-contain opacity-[0.32] select-none transition-transform duration-300 group-hover:scale-105"
+                      />
+                    </div>
+                  )}
+
+                  <div className="relative z-10">
+                    <div className="flex justify-between items-start mb-3">
+                      <DepartmentLogo name={dept.name} logo={dept.logo} className="w-11 h-11" iconSize={20} />
+                      {canManageDepartments && (
+                        <div className="flex items-center gap-1.5">
+                          <TableActionButton
+                            label="Add Program"
+                            variant="success"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAddProgram(dept);
+                            }}
+                          >
+                            <span className="relative inline-flex items-center justify-center">
+                              <LibraryBig size={15} />
+                              <Plus size={8} strokeWidth={3} className="absolute -right-1.5 -bottom-1.5 rounded-full bg-green-50" />
+                            </span>
+                          </TableActionButton>
+                          <TableActionButton
+                            label="Edit Department"
+                            variant="edit"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEditClick(dept);
+                            }}
+                          >
+                            <Pencil size={15} />
+                          </TableActionButton>
+                          <TableActionButton
+                            label="Archive Department"
+                            variant="archive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void triggerDeleteConfirmation(dept.id);
+                            }}
+                          >
+                            <Archive size={15} />
+                          </TableActionButton>
+                        </div>
+                      )}
+                    </div>
+
+                    <h3 className="text-base font-bold text-gray-900 leading-snug whitespace-nowrap truncate" title={dept.name}>
+                      {dept.name}
+                    </h3>
+                    <p className="text-xs font-medium text-gray-500 mt-1">
+                      Dean: <span className="font-semibold text-gray-700">{dept.dean || 'Not assigned'}</span>
+                    </p>
+                  </div>
+
+                  <div className="relative z-10 pt-4 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600 font-semibold">
+                    <div className="flex items-center gap-4">
+                      <div className="flex items-center gap-1.5" title="Instructors">
+                        <UsersIcon size={14} className="text-gray-400" />
+                        <span>{dept.facultyCount} Instructors</span>
+                      </div>
+                      <div className="flex items-center gap-1.5" title="Sections in the current semester">
+                        <Layers size={14} className="text-gray-400" />
+                        <span>{sectionCountsReady ? dept.sectionsCount : '—'} Sections</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
           )}
-        </div>
+        </CardGrid>
       ) : (
         <DataTable
           table={table}
@@ -1489,7 +1423,7 @@ export default function Departments() {
             {[
               { label: 'Instructors', value: selectedDeptForDetail.facultyCount ?? 0, icon: <GraduationCap size={16} /> },
               { label: 'Programs', value: selectedDeptForDetail.programs.length, icon: <LibraryBig size={16} /> },
-              { label: 'Sections', value: selectedDeptForDetail.sectionsCount ?? 0, icon: <LayoutGrid size={16} /> },
+              { label: 'Current Sections', value: sectionCountsReady ? departments.find(dept => dept.id === selectedDeptForDetail.id)?.sectionsCount ?? '—' : '—', icon: <LayoutGrid size={16} /> },
               { label: 'Facilities', value: isLoadingRooms || roomsError ? '—' : departmentRooms.length, icon: <Building2 size={16} /> },
             ].map((metric) => (
               <div key={metric.label} className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3">

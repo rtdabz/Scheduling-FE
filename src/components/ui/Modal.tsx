@@ -47,9 +47,9 @@ export interface ModalProps {
   describedBy?: string;
 }
 
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"]):not(:disabled)';
+const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 const focusableElements = (dialog: HTMLElement) => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
-  .filter((element) => !element.closest('[inert], [hidden], [aria-hidden="true"]'));
+  .filter((element) => !element.matches(':disabled') && !element.closest('[inert], [hidden], [aria-hidden="true"]'));
 const topDialog = () => Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
   .filter((element) => !element.closest('[inert], [aria-hidden="true"]')).at(-1);
 

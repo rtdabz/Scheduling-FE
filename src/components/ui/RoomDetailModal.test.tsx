@@ -1,11 +1,9 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import RoomDetailModal from './RoomDetailModal';
 import api from '../../lib/api';
-import { getCachedData } from '../../lib/dataCache';
 
 vi.mock('../../lib/api', () => ({ default: { get: vi.fn() } }));
-vi.mock('../../lib/dataCache', () => ({ getCachedData: vi.fn() }));
 vi.mock('./RoomDetailContent', () => ({ default: ({ room, schedules, isLoading }: {
   room: { room_code: string } | null; schedules: { id: number }[]; isLoading: boolean;
 }) => <div>{isLoading ? 'Loading room' : `${room?.room_code}: ${schedules.map((s) => s.id).join(',')}`}</div> }));
@@ -18,46 +16,50 @@ const meeting = (id: number, status = 'approved') => ({
 });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-beforeEach(() => { vi.mocked(getCachedData).mockReturnValue(undefined); });
 
 describe('room timetable data readiness', () => {
   it('waits for complete room data instead of printing truncated cached schedules', async () => {
-    vi.mocked(getCachedData).mockReturnValue({ rooms: [room(1)], schedules: [meeting(10)] });
     let complete!: (value: unknown) => void;
     vi.mocked(api.get).mockImplementation((url) => url === '/rooms/1'
       ? Promise.resolve({ data: room(1) })
       : new Promise((resolve) => { complete = resolve; }));
-    render(<RoomDetailModal isOpen roomId={1} onClose={vi.fn()} initialRoom={room(1)} initialSchedulesComplete={false} />);
+    render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={vi.fn()} initialRoom={room(1)} initialSchedules={[meeting(10)]} initialSchedulesComplete={false} />);
     expect(screen.getByText('Loading room')).toBeTruthy();
     await act(async () => { complete({ data: [meeting(10), meeting(11), meeting(12, 'draft')] }); });
     expect(await screen.findByText('R1: 10,11')).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith('/schedules', {
-      params: { view: 'published', room_id: 1, semester_id: 'active', per_page: 1000 },
+      params: { view: 'published', room_id: 1, semester_id: 1, per_page: 1000 },
     });
   });
 
   it.each(['list', 'grid'] as const)('filters supplied schedules before the %s view can display or print them', async (view) => {
     const statuses = ['approved', 'faculty_assignment', 'reassignment', 'finalized', 'draft', 'completed',
       'submitted', 'approved_by_dean', 'conditionally_approved', 'revision', 'rejected', 'rejected_by_dean', 'unknown'];
-    render(<RoomDetailModal isOpen roomId={1} onClose={vi.fn()} initialRoom={room(1)}
+    render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={vi.fn()} initialRoom={room(1)}
       initialViewMode={view} initialSchedules={statuses.map((status, index) => meeting(index + 1, status))} />);
     expect(await screen.findByText('R1: 1,2,3,4')).toBeTruthy();
     expect(api.get).not.toHaveBeenCalled();
   });
 
-  it('filters cached schedules while refreshing with a published-only request', async () => {
-    vi.mocked(getCachedData).mockReturnValue({ rooms: [room(1)], schedules: [meeting(1), meeting(2, 'draft')] });
-    vi.mocked(api.get).mockImplementation(() => new Promise(() => undefined));
-    render(<RoomDetailModal isOpen roomId={1} onClose={vi.fn()} />);
-    expect(await screen.findByText('R1: 1')).toBeTruthy();
-    expect(api.get).toHaveBeenCalledWith('/schedules', {
-      params: { view: 'published', room_id: 1, semester_id: 'active', per_page: 1000 },
-    });
+  it('discards a delayed timetable when the semester changes for the same room', async () => {
+    let complete!: (value: unknown) => void;
+    vi.mocked(api.get).mockImplementation((_, config) => config?.params.semester_id === 1
+      ? new Promise(resolve => { complete = resolve; })
+      : Promise.resolve({ data: [{ ...meeting(20), semester_id: 2 }, meeting(10)] }));
+    const close = vi.fn();
+    const { rerender } = render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={close}
+      initialRoom={room(1)} initialSchedulesComplete={false} />);
+    rerender(<RoomDetailModal isOpen semesterId={2} roomId={1} onClose={close}
+      initialRoom={room(1)} initialSchedulesComplete={false} />);
+    await screen.findByText('R1: 20');
+    await act(async () => { complete({ data: [meeting(10)] }); });
+    expect(screen.getByText('R1: 20')).toBeTruthy();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('does not refetch forever when optional initial schedules are omitted', async () => {
     vi.mocked(api.get).mockImplementation(async (url) => ({ data: url === '/rooms/1' ? room(1) : [] }));
-    render(<RoomDetailModal isOpen roomId={1} onClose={vi.fn()} />);
+    render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={vi.fn()} />);
     await screen.findByText('R1:');
     expect(api.get).toHaveBeenCalledTimes(2);
   });
@@ -70,8 +72,8 @@ describe('room timetable data readiness', () => {
         : [meeting(config?.params.room_id * 10)] });
     });
     const close = vi.fn();
-    const { rerender } = render(<RoomDetailModal isOpen roomId={1} onClose={close} />);
-    rerender(<RoomDetailModal isOpen roomId={2} onClose={close} />);
+    const { rerender } = render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={close} />);
+    rerender(<RoomDetailModal isOpen semesterId={1} roomId={2} onClose={close} />);
     await screen.findByText('R2: 20');
     await act(async () => { oldRoom({ data: room(1) }); });
     expect(screen.getByText('R2: 20')).toBeTruthy();
@@ -85,8 +87,8 @@ describe('room timetable data readiness', () => {
       return Promise.resolve({ data: url === '/rooms/2' ? room(2) : [] });
     });
     const close = vi.fn();
-    const { rerender } = render(<RoomDetailModal isOpen roomId={1} onClose={close} />);
-    rerender(<RoomDetailModal isOpen roomId={2} onClose={close} />);
+    const { rerender } = render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={close} />);
+    rerender(<RoomDetailModal isOpen semesterId={1} roomId={2} onClose={close} />);
     await screen.findByText('R2:');
     await act(async () => { fail(new Error('Old request failed')); });
     await waitFor(() => expect(close).not.toHaveBeenCalled());

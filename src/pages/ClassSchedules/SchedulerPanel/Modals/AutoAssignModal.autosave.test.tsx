@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AutoAssignModal from "./AutoAssignModal";
 import type { Faculty, ScheduleItem, Subject } from "../types";
@@ -44,6 +44,29 @@ describe("AutoAssignModal auto-save", () => {
     apiDelete.mockReset().mockResolvedValue({ data: {} });
   });
   afterEach(cleanup);
+
+  it('opens immediately and reuses the draft request started while the dialog was closed', async () => {
+    let restore!: (response: { data: { revision: number; payload: null } }) => void;
+    apiGet.mockReturnValue(new Promise((resolve) => { restore = resolve; }));
+    const wizard = (isOpen: boolean) => (
+      <AutoAssignModal isOpen={isOpen} onClose={vi.fn()} schedules={[meeting("1", "secA", "BSIT 1A", 0)]}
+        subjects={[subject]} faculties={[faculty]} departmentId={6} facultyActionSlotId={null}
+        canManageScheduleFaculty={() => true} checkFacultyConflict={() => null} onAssign={vi.fn()}
+        draftScope={scope} prepareDraft />
+    );
+    const view = render(wizard(false));
+    await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    view.rerender(wizard(true));
+    expect(screen.getByRole('dialog', { name: 'Assign Instructors' })).toBeTruthy();
+    expect(screen.getByText(/Restoring/)).toBeTruthy();
+    expect(apiPut).not.toHaveBeenCalled();
+
+    await act(async () => restore({ data: { revision: 0, payload: null } }));
+    expect(await screen.findByText('BSIT 1A')).toBeTruthy();
+    expect(apiGet).toHaveBeenCalledTimes(1);
+  });
 
   it("restores only unfinished work and drops classes assigned since the draft was saved", async () => {
     apiGet.mockResolvedValue({ data: { revision: 10, payload: {

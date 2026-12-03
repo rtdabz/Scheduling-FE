@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { formatPhilippineDate } from '../../lib/philippineTime';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -163,7 +164,8 @@ export default function DeanDashboardPage() {
 
   const user = useMemo(() => getStoredUser(), []);
   const departmentId = user?.department_id;
-  const cacheKey = `dashboard:${user?.role ?? 'dean'}:${user?.id ?? departmentId ?? 'current'}`;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const cacheKey = `dashboard:${user?.role ?? 'dean'}:${user?.id ?? departmentId ?? 'current'}` + semesterCacheSuffix;
   const cached = getCachedData<Overview>(cacheKey);
 
   const [loading, setLoading] = useState(!hasCachedData(cacheKey));

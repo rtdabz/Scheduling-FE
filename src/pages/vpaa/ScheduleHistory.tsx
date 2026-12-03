@@ -1,3 +1,5 @@
+import { usePeriodConfirmation } from "../../hooks/usePeriodConfirmation";
+import { useActiveSemester } from "../../hooks/useActiveSemester";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
@@ -31,7 +33,7 @@ import type {
 import PrintSchedule from "../ClassSchedules/SchedulerPanel/PrintSchedule";
 import type { SchedulePdfInput } from "../ClassSchedules/SchedulerPanel/schedulePdf";
 import ScheduleApprovalPreviewModal from "../../components/scheduling/ScheduleApprovalPreviewModal";
-import { semesterLabel } from "../../lib/semesterLabel";
+import { fullSemesterLabel, semesterLabel } from "../../lib/semesterLabel";
 import TableActionButton from "../../components/ui/TableActionButton";
 import ScheduleReuseIssuesModal, { type ReuseIssue } from "../../components/scheduling/ScheduleReuseIssuesModal";
 import { useToast } from "../../context/ToastContext";
@@ -75,7 +77,6 @@ type Entry = {
   schedule_label: string;
   schedule_count: number;
   section_count: number;
-  action: string;
   rejection_reason?: string | null;
   department?: ApiDepartmentRecord | null;
   /** Officials recorded when this decision was made. */
@@ -85,7 +86,7 @@ type Entry = {
   created_at: string;
 };
 /**
- * The list is a summary; every class snapshot (hundreds per semester archive) is loaded from
+ * The list is a summary. Class snapshots are loaded from
  * GET /schedule-history/{id} only when an entry is viewed or printed.
  */
 type EntryDetail = Entry & {
@@ -105,16 +106,7 @@ type Response = {
   };
 };
 
-/** Schedule History lists only officially approved (VPAA) schedules. */
-type HistoryType = "" | "approved" | "archived";
-const TYPE_OPTIONS: [Exclude<HistoryType, "">, string][] = [
-  ["approved", "Approved by VPAA"],
-  ["archived", "Semester snapshots"],
-];
-const ACTIONS: Record<string, { label: string; tone: string }> = {
-  schedule_approved_by_vpaa: { label: "Approved by VPAA", tone: "bg-emerald-50 text-emerald-700" },
-  schedule_semester_archived: { label: "Semester snapshot", tone: "bg-blue-50 text-blue-700" },
-};
+const APPROVAL_LABEL = "Approved by VPAA";
 const apiMessage = (e: unknown, fallback: string): string =>
   axios.isAxiosError<{ message?: string }>(e) && typeof e.response?.data?.message === "string"
     ? e.response.data.message
@@ -123,9 +115,6 @@ const filenameFrom = (header: unknown, fallback: string): string => {
   const match = typeof header === "string" ? /filename="?([^";]+)"?/i.exec(header) : null;
   return match?.[1] ?? fallback;
 };
-const label = (value: string) =>
-  ACTIONS[value]?.label ??
-  value.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const date = (value: string) =>
   new Intl.DateTimeFormat("en-PH", {
     dateStyle: "medium",
@@ -243,32 +232,42 @@ const pdfInputFor = (entry: EntryDetail): SchedulePdfInput => {
   };
 };
 
-const previewStatus = (action: string): "approved" | "rejected" | "pending" =>
-  action.startsWith("schedule_approved") ? "approved" : action.startsWith("schedule_returned") ? "rejected" : "pending";
-
-const historyCacheKey = (page: number, type: HistoryType): string => `page:schedule-overview:history:${page}:${type}`;
+const historyCacheKey = (page: number, departmentId?: number): string =>
+  `page:schedule-overview:history:${page}:approved${departmentId === undefined ? "" : `:department:${departmentId}`}`;
 
 export default function ScheduleHistory() {
-  const { toast, confirm } = useToast();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
+  const { signal, revision: activePeriodRevision } = useActiveSemester();
   const access = useProgramAccess();
+  const isVpaa = access.user?.role === "vpaa";
   const canReuse = (access.user?.permissions ?? []).includes("schedule.create");
-  const historyRevision = useLiveRevision(['users', 'departments']);
+  const lookupRevision = useLiveRevision(['users', 'departments']);
+  const historyRevision = useLiveRevision(['schedules', 'approvals', 'settings', 'academic-period'], true);
   const permissionKey = `${access.user?.id}:${access.user?.department_id}:${access.user?.can_edit_program_ids?.join(',')}`;
-  const revision = `${historyRevision}:${permissionKey}`;
+  const revision = `${historyRevision}:${lookupRevision}:${permissionKey}`;
   const [loadedRevision, setLoadedRevision] = useState('');
   const loadVersion = useRef(0);
+  const discardLoad = useCallback(() => { loadVersion.current++; }, []);
   const mayReuse = (entry: Entry) => access.ready && loadedRevision === revision
     && !officeManagesNoProgram(access.user) && entry.can_reuse === true;
   const [busy, setBusy] = useState<{ id: number; action: "reuse" | "export" | "view" | "print" } | null>(null);
   const details = useRef(new Map<number, EntryDetail>());
-  const [reuseIssues, setReuseIssues] = useState<{ issues: ReuseIssue[]; scheduleLabel: string; period: string; returnFocusTo: HTMLElement | null } | null>(null);
-  const [cached] = useState(() => getCachedData<Response>(historyCacheKey(1, "")));
+  const [reuseIssues, setReuseIssues] = useState<{ revision: number; issues: ReuseIssue[]; scheduleLabel: string; period: string; returnFocusTo: HTMLElement | null } | null>(null);
+  const [cached] = useState(() => getCachedData<Response>(historyCacheKey(1)));
   const [entries, setEntries] = useState<Entry[]>(cached?.data ?? []);
   const [selected, setSelected] = useState<EntryDetail | null>(null);
   const [printingEntry, setPrintingEntry] = useState<EntryDetail | null>(null);
   const [isPrintOpen, setIsPrintOpen] = useState(false);
   const [page, setPage] = useState(1);
-  const [type, setType] = useState<HistoryType>("");
+  const [department, setDepartment] = useState<ApiDepartmentRecord>();
+  const departmentId = isVpaa ? department?.id : undefined;
+  const [departments, setDepartments] = useState<ApiDepartmentRecord[]>([]);
+  const [departmentLoadError, setDepartmentLoadError] = useState(false);
+  const [departmentRefresh, setDepartmentRefresh] = useState(0);
+  const departmentOptions = department && !departments.some(({ id }) => id === department.id)
+    ? [...departments, department]
+    : departments;
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState("");
   const [meta, setMeta] = useState<Response["meta"]>(cached?.meta ?? {
@@ -282,7 +281,7 @@ export default function ScheduleHistory() {
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
-    const cacheKey = historyCacheKey(page, type);
+    const cacheKey = historyCacheKey(page, departmentId);
     const cachedPage = getCachedData<Response>(cacheKey);
     if (cachedPage) {
       setEntries(cachedPage.data);
@@ -292,7 +291,12 @@ export default function ScheduleHistory() {
     setError("");
     try {
       const response = await api.get<Response>("/schedule-history", {
-        params: { page, per_page: 10, type: type || undefined },
+        params: {
+          page,
+          per_page: 10,
+          type: "approved",
+          ...(departmentId === undefined ? {} : { department_id: departmentId }),
+        },
       });
       if (version !== loadVersion.current) return;
       setEntries(response.data.data);
@@ -309,11 +313,25 @@ export default function ScheduleHistory() {
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [page, type, revision]);
+  }, [page, departmentId, revision]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
-  }, [load]);
+    return discardLoad;
+  }, [discardLoad, load]);
+
+  useEffect(() => {
+    if (!isVpaa) return;
+    let active = true;
+    api.get<ApiDepartmentRecord[]>("/departments").then(({ data }) => {
+      if (!active) return;
+      setDepartments(data);
+      setDepartmentLoadError(false);
+    }).catch(() => {
+      if (active) setDepartmentLoadError(true);
+    });
+    return () => { active = false; };
+  }, [isVpaa, lookupRevision, departmentRefresh]);
 
   const detailFor = async (entry: Entry, action: "view" | "print"): Promise<EntryDetail | null> => {
     const known = details.current.get(entry.id);
@@ -360,23 +378,30 @@ export default function ScheduleHistory() {
     const version = loadVersion.current;
     const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const period = [semesterLabel(entry.semester), entry.academic_year ? `A.Y. ${entry.academic_year}` : ""].filter(Boolean).join(", ");
-    const confirmed = await confirm({
-      title: "Reuse this schedule?",
-      eyebrow: "Schedule Reuse",
-      message: `${entry.schedule_label} (${period}) will be checked against the active semester, curriculum, rooms and existing classes. If every check passes, its timetable is created as a new draft in the active semester without instructors, and goes through the normal approval workflow. Assign instructors after approval. The original stays unchanged.`,
-      confirmLabel: "Reuse schedule",
-      variant: "info",
-    });
-    if (!confirmed || version !== loadVersion.current) return;
     setBusy({ id: entry.id, action: "reuse" });
     try {
-      const response = await api.post<{ message: string }>(`/schedule-history/${entry.id}/reuse`);
+      const { data: destination } = await api.get<Semester>("/semesters/active");
+      if (signal?.aborted) return;
+      if (!destination?.id) throw new Error("The active semester could not be verified.");
+      if (version !== loadVersion.current) return;
+      const confirmed = await confirm({
+        title: "Reuse this schedule?",
+        eyebrow: "Schedule Reuse",
+        message: `${entry.schedule_label} (${period}) will be checked against the curriculum, rooms and existing classes for ${fullSemesterLabel(destination)}. If the checks pass, it will create a new timetable draft for that period. Assign instructors after approval.`,
+        confirmLabel: "Reuse schedule",
+        variant: "info",
+      });
+      if (!confirmed || version !== loadVersion.current) return;
+      const response = await api.post<{ message: string }>(`/schedule-history/${entry.id}/reuse`, {
+        expected_active_semester_id: destination.id,
+      });
       invalidateCacheGroups("schedules", "dashboards");
       toast.success("Schedule reused", response.data.message);
     } catch (e: unknown) {
       const issues = axios.isAxiosError<{ issues?: ReuseIssue[] }>(e) ? e.response?.data?.issues : undefined;
       if (issues?.length) {
-        setReuseIssues({ issues, scheduleLabel: entry.schedule_label, period, returnFocusTo });
+        if (signal?.aborted) return;
+        setReuseIssues({ revision: activePeriodRevision, issues, scheduleLabel: entry.schedule_label, period, returnFocusTo });
       } else {
         toast.error("Reuse failed", apiMessage(e, "Unable to reuse this schedule."));
       }
@@ -391,9 +416,9 @@ export default function ScheduleHistory() {
     {
       id: "decision",
       header: "Event",
-      cell: ({ row }) => (
-        <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${ACTIONS[row.original.action]?.tone ?? "bg-gray-100 text-gray-600"}`}>
-          {label(row.original.action)}
+      cell: () => (
+        <span className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+          {APPROVAL_LABEL}
         </span>
       ),
     },
@@ -472,24 +497,33 @@ export default function ScheduleHistory() {
 
   return (
     <div id="schedule-history-page" className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <select
-          aria-label="History type"
-          value={type}
-          onChange={(event) => {
-            setType(event.target.value as HistoryType);
-            setPage(1);
-          }}
-          className="w-full max-w-[200px] rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#5A1220]"
-        >
-          <option value="">All approved schedules</option>
-          {TYPE_OPTIONS.map(([value, text]) => (
-            <option key={value} value={value}>{text}</option>
-          ))}
-        </select>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap gap-3">
+          {isVpaa && (
+            <select
+              aria-label="Department"
+              value={departmentId ?? ""}
+              onChange={(event) => {
+                setDepartment(departmentOptions.find(({ id }) => String(id) === event.target.value));
+                setPage(1);
+              }}
+              disabled={departmentOptions.length === 0}
+              className="w-full min-w-0 max-w-[240px] rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#5A1220] disabled:opacity-60"
+            >
+              <option value="">{departmentLoadError && departmentOptions.length === 0 ? "Departments unavailable" : "All departments"}</option>
+              {departmentOptions.map(({ id, department_code, department_name }) => (
+                <option key={id} value={id}>{department_code} — {department_name}</option>
+              ))}
+            </select>
+          )}
+        </div>
         <button
           type="button"
-          onClick={() => { setLoading(true); void load(); }}
+          onClick={() => {
+            if (isVpaa) setDepartmentRefresh((value) => value + 1);
+            setLoading(true);
+            void load();
+          }}
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
@@ -515,7 +549,9 @@ export default function ScheduleHistory() {
             emptyState={
               <>
                 <History className="mx-auto h-10 w-10 text-gray-300" />
-                <p className="mt-3 font-semibold text-gray-700">No VPAA-approved schedules yet</p>
+                <p className="mt-3 font-semibold text-gray-700">
+                  {departmentId === undefined ? "No VPAA-approved schedules yet" : "No approved schedules match these filters"}
+                </p>
               </>
             }
           />
@@ -552,9 +588,9 @@ export default function ScheduleHistory() {
       {selected && (
         <ScheduleApprovalPreviewModal
           open
-          title={`${selected.schedule_label} (${label(selected.action)})`}
-          status={previewStatus(selected.action)}
-          statusLabel={label(selected.action)}
+          title={`${selected.schedule_label} (${APPROVAL_LABEL})`}
+          status="approved"
+          statusLabel={APPROVAL_LABEL}
           printInput={viewInput}
           canAct={false}
           checks={
@@ -575,7 +611,7 @@ export default function ScheduleHistory() {
           onClose={() => setSelected(null)}
         />
       )}
-      {reuseIssues && <ScheduleReuseIssuesModal {...reuseIssues} onClose={() => setReuseIssues(null)} />}
+      {reuseIssues?.revision === activePeriodRevision && <ScheduleReuseIssuesModal {...reuseIssues} onClose={() => setReuseIssues(null)} />}
       {printInput && (
         <PrintSchedule
           {...printInput}

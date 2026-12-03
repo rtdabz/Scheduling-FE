@@ -1,16 +1,21 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
+import { usePeriodConfirmation } from "../../hooks/usePeriodConfirmation";
 import { buttonClass } from '../../components/ui/buttonStyles';
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import axios from 'axios';
 import { ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpDown, ArrowUpRight, BookOpen, Building2, Check, ChevronRight, Info, Lock, Save, TriangleAlert, Undo2, X } from 'lucide-react';
 import api from '../../lib/api';
 import LoadingSpinner from '../../components/ui/LoadingSpinner';
+import LockedModuleView from '../../components/ui/LockedModuleView';
+import LoadErrorBanner from '../../components/ui/LoadErrorBanner';
 import Modal from '../../components/ui/Modal';
 import type { ColumnDef, Table } from '@tanstack/react-table';
 import TableActionButton from '../../components/ui/TableActionButton';
 import Skeleton from '../../components/ui/Skeleton';
 import { useDataTable } from '../../components/ui/useDataTable';
-import { getCachedData, hasCachedData, loadCachedData, setCachedData } from '../../lib/dataCache';
+import { getCachedData, hasCachedData, setCachedData } from '../../lib/dataCache';
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
+import { CROSS_DEPARTMENT_LOCKED_MESSAGE } from '../../hooks/useDepartmentScheduleStatus';
 import { invalidateCacheGroups } from '../../lib/cacheGroups';
 import { publishLiveTopics } from '../../lib/liveUpdates';
 import { useToast } from '../../context/ToastContext';
@@ -20,7 +25,7 @@ import { programLabel, programName } from '../../lib/programLabel';
 import { courseNameLines } from '../../lib/courseNameLines';
 import { isMajorTeachingCourse, requiresMajorTeachingProgram } from './courseTeachingQueue';
 import './CourseTeachingAssignments.css';
-import { PROGRAM_HEAD_MANAGED_COURSE_MESSAGE } from '../../lib/storedUser';
+import { getStoredUserRole, officeManagesNoProgram, OFFICE_COURSE_ASSIGNMENT_LOCK_MESSAGE, PROGRAM_HEAD_MANAGED_COURSE_MESSAGE } from '../../lib/storedUser';
 import SearchInput from '../../components/ui/SearchInput';
 
 interface ApiErrorResponse { message?: string }
@@ -126,6 +131,7 @@ interface ActiveSemester {
 
 interface IndexResponse {
   courses?: CourseRow[];
+  cross_department_unlocked?: boolean;
   departments?: DepartmentOption[];
   current_department_id?: number | null;
   has_active_curriculum?: boolean;
@@ -134,7 +140,7 @@ interface IndexResponse {
   assignment_restrictions?: AssignmentRestrictions | null;
 }
 
-const cacheKey = 'page:course-teaching-assignments:v13';
+const courseAssignmentsCacheKey = 'page:course-teaching-assignments:v13';
 
 const SEMESTER_LABELS: Record<string, string> = { '1st': '1st Semester', '2nd': '2nd Semester', summer: 'Summer' };
 const fullSemesterLabel = (semester: ActiveSemester | null) => (semester
@@ -175,7 +181,15 @@ const returnedByOf = (section: SectionAssignment) =>
   [section.returned_from_department_code, section.returned_from_program_code].filter(Boolean).join(' / ');
 
 export default function CourseTeachingAssignments() {
-  const { toast, confirm } = useToast();
+  const officeLocked = officeManagesNoProgram();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
+  const cacheKey = courseAssignmentsCacheKey + useActiveSemesterCacheSuffix();
+  const isSecretary = getStoredUserRole() === 'secretary';
+  const dialogHeader = isSecretary ? {} : {
+    headerClassName: 'ct-dialog-header',
+    titleClassName: 'text-base font-semibold leading-6 text-slate-900',
+  };
   const cached = getCachedData<PageData>(cacheKey);
   const [courses, setCourses] = useState<CourseRow[]>(cached?.courses ?? []);
   const [departments, setDepartments] = useState<DepartmentOption[]>(cached?.departments ?? []);
@@ -200,6 +214,7 @@ export default function CourseTeachingAssignments() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [sectionBusyId, setSectionBusyId] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [approval, setApproval] = useState<{ key: string; unlocked: boolean } | null>(null);
 
   const refreshAfterSemesterChange = (failure: unknown) => {
     if (axios.isAxiosError(failure) && failure.response?.status === 409) {
@@ -208,13 +223,20 @@ export default function CourseTeachingAssignments() {
     }
   };
 
-  const liveRevision = useLiveRevision(['assignments', 'courses', 'curriculum', 'settings'], true);
+  const liveRevision = useLiveRevision(['assignments', 'courses', 'curriculum', 'approvals', 'schedules', 'sections', 'users'], true);
+  const semesterRevision = useLiveRevision(['settings']);
+  const approvalKey = `${semesterRevision}:${reloadToken}`;
+  const checkingApproval = approval?.key !== approvalKey;
 
   useEffect(() => {
+    if (officeLocked) return;
+    const controller = new AbortController();
     let active = true;
-    loadCachedData<PageData>(cacheKey, async () => {
-      const response = await api.get<IndexResponse>('/course-teaching-assignments');
-      return {
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      const response = await api.get<IndexResponse>('/course-teaching-assignments', { signal: controller.signal });
+      if (!active) return;
+      const data: PageData = {
         courses: Array.isArray(response.data.courses) ? response.data.courses : [],
         departments: Array.isArray(response.data.departments) ? response.data.departments : [],
         programs: Array.isArray(response.data.programs) ? response.data.programs : [],
@@ -223,8 +245,8 @@ export default function CourseTeachingAssignments() {
         activeSemester: response.data.active_semester ?? null,
         restrictions: response.data.assignment_restrictions ?? null,
       };
-    }, true).then((data) => {
-      if (!active) return;
+      setApproval({ key: approvalKey, unlocked: response.data.cross_department_unlocked === true });
+      setCachedData(cacheKey, data);
       const nextSemesterId = data.activeSemester?.id ?? null;
       if (loadedSemesterId.current !== nextSemesterId) {
         loadedSemesterId.current = nextSemesterId;
@@ -239,10 +261,15 @@ export default function CourseTeachingAssignments() {
       setRestrictions(data.restrictions);
       setError(null);
     }).catch((loadError) => {
-      if (active) setError(errorMessage(loadError, 'Unable to load course teaching assignments.'));
+      if (!active) return;
+      setApproval({ key: approvalKey, unlocked: false });
+      setError(errorMessage(loadError, 'Unable to load course teaching assignments.'));
     }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [liveRevision, reloadToken]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [approvalKey, cacheKey, liveRevision, officeLocked]);
 
   const ownDepartment = departments.find((department) => department.id === currentDepartmentId) ?? null;
   const availableDepartments = useMemo(
@@ -602,7 +629,7 @@ export default function CourseTeachingAssignments() {
   const courseTable = useDataTable({ data: visibleCourses, columns: courseColumns, pageSize: false, getRowId: (course) => String(course.id) });
 
   useWorkflowGuide({
-    id: 'course-teaching', isReady: !loading, mission: 'Assign Course Teaching',
+    id: 'course-teaching', isReady: !officeLocked && !checkingApproval && approval?.unlocked === true && !loading, mission: 'Assign Course Teaching',
     variant: summaryOpen ? 'summary' : returnedOpen ? 'returned' : error ? 'unavailable' : !hasActiveCurriculum ? 'no-curriculum' : visibleCourses.length ? 'courses' : 'empty',
     steps: () => {
       if (summaryOpen) return [{ id: 'summary', element: '.course-teaching-summary', title: 'Review saved assignments', description: 'This summary shows saved teaching assignments by college or program. It does not include unsaved checkbox selections.' }];
@@ -619,6 +646,18 @@ export default function CourseTeachingAssignments() {
       ];
     },
   });
+
+  if (officeLocked) {
+    return <LockedModuleView moduleName="Course Assignment" message={OFFICE_COURSE_ASSIGNMENT_LOCK_MESSAGE} />;
+  }
+  if (checkingApproval) {
+    return <div className="flex min-h-[60vh] items-center justify-center" aria-label="Checking schedule approval" />;
+  }
+  if (!approval.unlocked) {
+    return error
+      ? <div id="course-teaching-page"><LoadErrorBanner message={error} onRetry={() => setReloadToken(token => token + 1)} /></div>
+      : <LockedModuleView moduleName="Course Assignment" message={CROSS_DEPARTMENT_LOCKED_MESSAGE} />;
+  }
 
   return (
     <div id="course-teaching-page" className="w-full">
@@ -772,7 +811,9 @@ export default function CourseTeachingAssignments() {
                   title={lockedAssigned.length > 0
                     ? `${lockedAssigned.length} course${lockedAssigned.length === 1 ? ' has' : 's have'} an instructor and will be kept.`
                     : 'Return every assigned course to its origin department.'}
-                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2.5 text-xs font-semibold text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-slate-500"
+                  className={isSecretary
+                    ? buttonClass({ variant: 'dangerSoft', size: 'sm' })
+                    : 'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2.5 text-xs font-semibold text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-slate-500'}
                 >
                   {removingAll ? <LoadingSpinner className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
                   {removingAll ? 'Removing...' : `Remove all (${removableAssigned.length})`}
@@ -880,8 +921,7 @@ export default function CourseTeachingAssignments() {
         description={`${returnedSections.length} returned section${returnedSections.length === 1 ? '' : 's'} awaiting a decision${activeSemester ? ` · ${fullSemesterLabel(activeSemester)}` : ''}`}
         size="wide"
         className="ct-dialog"
-        headerClassName="ct-dialog-header"
-        titleClassName="text-base font-semibold leading-6 text-slate-900"
+        {...dialogHeader}
         headerActions={<span className="h-8 w-8" aria-hidden="true" />}
         bodyClassName="ct-dialog-body [scrollbar-width:thin] overscroll-contain"
         closeLabel="Close Returned Sections"
@@ -905,8 +945,7 @@ export default function CourseTeachingAssignments() {
         onClose={() => setSummaryOpen(false)}
         title="Assigned courses"
         className="ct-dialog course-teaching-summary"
-        headerClassName="ct-dialog-header"
-        titleClassName="text-base font-semibold leading-6 text-slate-900"
+        {...dialogHeader}
         headerActions={<span className="h-8 w-8" aria-hidden="true" />}
         description={`${assignedInDepartment} course${assignedInDepartment === 1 ? '' : 's'} · ${assignedUnits} unit${assignedUnits === 1 ? '' : 's'} across ${assignedSummary.length} college${assignedSummary.length === 1 ? '' : 's'}${activeSemester ? ` · ${fullSemesterLabel(activeSemester)}` : ''}`}
         size="wide"

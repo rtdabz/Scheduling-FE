@@ -110,7 +110,7 @@ describe('instructor actions by role', () => {
 });
 afterEach(cleanup);
 describe('faculty mutation cache propagation', () => {
-  it('clears connected warm pages after archiving and describes retained assignments', async () => {
+  it('clears connected warm pages after archiving and reports the affected meetings', async () => {
     remove.mockResolvedValue({ data: { released_schedule_count: 2 } });
     render(<MemoryRouter><Faculty /></MemoryRouter>);
     fireEvent.click(screen.getByTitle('List View'));
@@ -121,7 +121,7 @@ describe('faculty mutation cache propagation', () => {
     expect(await loadCachedData(keys[0], reload)).toEqual({ fresh: true });
     expect(reload).toHaveBeenCalledOnce();
     expect(getCachedData('page:rooms:unrelated')).toEqual({ retained: true });
-    expect(warning.mock.calls[0][1]).toContain('preserved for restoration');
+    expect(warning.mock.calls[0][1]).toContain('2 affected meetings now need coverage');
     expect(screen.queryByText('Archive cached instructor')).toBeNull();
   });
   it('retains warm pages and the instructor when the write fails', async () => {

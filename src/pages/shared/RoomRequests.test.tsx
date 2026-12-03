@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const { get, post, confirm, toast } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -146,6 +146,55 @@ describe('RoomRequests', () => {
   afterEach(() => {
     cleanup();
     stopLiveUpdates();
+  });
+
+  it('opens and closes room reassignment from the Secretary alerts button without leaving Room Requests', async () => {
+    const user = JSON.parse(sessionStorage.getItem('user')!);
+    sessionStorage.setItem('user', JSON.stringify({ ...user, permissions: [...user.permissions, 'schedule.view', 'schedule.update'] }));
+    const originalGet = get.getMockImplementation()!;
+    let pendingCount = 2;
+    get.mockImplementation((url, config) => {
+      if (url !== '/room-recovery') return originalGet(url, config);
+      return Promise.resolve({ data: {
+        cases: [], semesters: [SEMESTER], semester_id: SEMESTER.id, active_semester_id: SEMESTER.id,
+        pending_count: pendingCount, rooms: [], new_rooms: [],
+        schedules: config?.params?.include_schedules ? Array.from({ length: pendingCount }, (_, index) => ({
+          id: index + 1, course: `IT 10${index + 1}`, section: 'IT 1A', room: 'Room TBA', mode: 'on-site',
+          day: 'Monday', start_time: '07:00', end_time: '08:30', meeting_type: 'lecture',
+          status: 'draft', needs_attention: true, can_reassign: true,
+        })) : [],
+      } });
+    });
+
+    function CurrentLocation() {
+      const { pathname, search } = useLocation();
+      return <div data-testid="location">{pathname}{search}</div>;
+    }
+
+    const entry = '/secretary/room-requests?source=fixture';
+    render(<MemoryRouter initialEntries={[entry]}><RoomRequests /><CurrentLocation /></MemoryRouter>);
+    const alerts = await screen.findByRole('button', { name: 'Room and Laboratory Alerts, 2 meetings need attention' });
+    expect(alerts.textContent).toContain('2');
+    expect(screen.queryByRole('region', { name: 'Room and Laboratory Alerts' })).toBeNull();
+    expect(get.mock.calls.some(([url, config]) => url === '/room-recovery' && config?.params?.include_schedules === 1)).toBe(false);
+    const search = screen.getByPlaceholderText('Search departments...');
+    fireEvent.change(search, { target: { value: 'Criminal Justice' } });
+
+    alerts.focus();
+    fireEvent.click(alerts);
+    const dialog = await screen.findByRole('dialog', { name: 'Reassign Room Schedule' });
+    expect(await within(dialog).findByText('IT 101')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe(`${entry}&recovery=open`);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close modal' }));
+
+    expect(screen.queryByRole('dialog', { name: 'Reassign Room Schedule' })).toBeNull();
+    expect(screen.getByTestId('location').textContent).toBe(entry);
+    expect(document.activeElement).toBe(alerts);
+    expect((search as HTMLInputElement).value).toBe('Criminal Justice');
+
+    pendingCount = 0;
+    fireEvent(window, new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['schedules'] } }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Room and Laboratory Alerts/ })).toBeNull());
   });
 
   it.each([true, false])('opens the exact Program Head request from its notification (active: %s)', async isActive => {

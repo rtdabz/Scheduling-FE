@@ -8,6 +8,7 @@ import ConfirmModal from '../../components/ui/ConfirmModal';
 import Skeleton from '../../components/ui/Skeleton';
 import DataTable from '../../components/ui/DataTable';
 import { TablePager } from '../../components/ui/Pager';
+import CardGrid from '../../components/ui/CardGrid';
 import { useDataTable } from '../../components/ui/useDataTable';
 import TableActionButton from '../../components/ui/TableActionButton';
 import { hasStoredCapability } from '../../lib/storedUser';
@@ -560,172 +561,161 @@ export default function Designations() {
         </div>
       </div>
 
-      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-        {viewMode === 'grid' ? (
-          <>
-          <div className="p-4 font-sans">
-            {isLoading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {Array.from({ length: 6 }).map((_, index) => (
-                  <div
-                    key={index}
-                    className="relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 shadow-xs flex flex-col justify-between space-y-3 font-sans animate-pulse"
-                  >
-                    <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#5A1220]/40 via-[#8a2434]/40 to-[#C9952A]/40" />
-
-                    <div className="space-y-2.5 pt-0.5">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
-                          <div className="space-y-1.5 min-w-0 flex-1">
-                            <Skeleton className="h-4 w-32 rounded" />
-                            <Skeleton className="h-3 w-20 rounded" />
-                          </div>
-                        </div>
-                        <Skeleton className="h-5 w-14 rounded-full shrink-0" />
-                      </div>
-
-                      <div className="flex items-center gap-1.5 pt-0.5">
-                        <Skeleton className="h-4 w-12 rounded" />
-                        <Skeleton className="h-4 w-24 rounded-md" />
+      {viewMode === 'grid' ? (
+        <CardGrid gridClassName="sm:grid-cols-2" pagination={!isLoading && <TablePager table={table} totalLabel="designations" />}>
+          {isLoading ? (
+            Array.from({ length: 6 }).map((_, index) => (
+              <div
+                key={index}
+                className="grid-card-accent rounded-2xl border border-gray-200 bg-white p-4 shadow-xs flex flex-col justify-between space-y-3 font-sans animate-pulse"
+              >
+                <div className="space-y-2.5 pt-0.5">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <Skeleton className="h-4 w-32 rounded" />
+                        <Skeleton className="h-3 w-20 rounded" />
                       </div>
                     </div>
-
-                    <div className="pt-2.5 border-t border-gray-100 flex items-center justify-between">
-                      <Skeleton className="h-4 w-20 rounded" />
-                      <div className="flex items-center gap-1">
-                        <Skeleton className="h-6 w-6 rounded-lg" />
-                        <Skeleton className="h-6 w-6 rounded-lg" />
-                      </div>
-                    </div>
+                    <Skeleton className="h-5 w-14 rounded-full shrink-0" />
                   </div>
-                ))}
+
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <Skeleton className="h-4 w-12 rounded" />
+                    <Skeleton className="h-4 w-24 rounded-md" />
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-gray-100 flex items-center justify-between">
+                  <Skeleton className="h-4 w-20 rounded" />
+                  <div className="flex items-center gap-1">
+                    <Skeleton className="h-6 w-6 rounded-lg" />
+                    <Skeleton className="h-6 w-6 rounded-lg" />
+                  </div>
+                </div>
               </div>
-            ) : visible.length === 0 ? (
-              <div className="py-12 text-center text-gray-400 border border-dashed border-gray-200 rounded-2xl bg-white">
-                <p className="text-sm font-bold text-gray-800">
-                  {isSearching ? `No designations match “${designationSearch.trim()}”.` : 'No designations yet.'}
-                </p>
-                <p className="mt-1 text-xs text-gray-500">
-                  {isSearching ? 'Try adjusting your search criteria.' : 'Add your first designation to get started.'}
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {table.getRowModel().rows.map(({ original: d }) => {
-                  const isSub = d.parent_id !== null;
-                  const subCount = d.children_count ?? 0;
-                  const holders = d.faculties_count ?? 0;
-                  const active = d.status !== 'inactive';
+            ))
+          ) : visible.length === 0 ? (
+            <div className="col-span-full py-12 text-center text-gray-400 border border-dashed border-gray-200 rounded-2xl bg-white">
+              <p className="text-sm font-bold text-gray-800">
+                {isSearching ? `No designations match “${designationSearch.trim()}”.` : 'No designations yet.'}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                {isSearching ? 'Try adjusting your search criteria.' : 'Add your first designation to get started.'}
+              </p>
+            </div>
+          ) : (
+            table.getRowModel().rows.map(({ original: d }) => {
+              const isSub = d.parent_id !== null;
+              const subCount = d.children_count ?? 0;
+              const holders = d.faculties_count ?? 0;
+              const active = d.status !== 'inactive';
 
-                  return (
-                    <div
-                      key={d.id}
-                      className={`relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 shadow-xs flex flex-col justify-between gap-3 font-sans group hover:border-[#C9952A]/50 transition-all ${GRID_CARD_HOVER}`}
-                    >
-                      <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#5A1220] via-[#8a2434] to-[#C9952A]" />
+              return (
+                <div
+                  key={d.id}
+                  className={`grid-card-accent rounded-2xl border border-gray-200 bg-white p-4 shadow-xs flex flex-col justify-between gap-3 font-sans group hover:border-[#C9952A]/50 transition-all ${GRID_CARD_HOVER}`}
+                >
+                  {canManage && (
+                    <button
+                      type="button"
+                      aria-label={`View details for ${designationLabel(d)}`}
+                      aria-haspopup="dialog"
+                      onClick={() => openDetails(d)}
+                      className="absolute inset-0 z-10 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C9952A]/50"
+                    />
+                  )}
 
-                      {canManage && (
-                        <button
-                          type="button"
-                          aria-label={`View details for ${designationLabel(d)}`}
-                          aria-haspopup="dialog"
-                          onClick={() => openDetails(d)}
-                          className="absolute inset-0 z-10 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C9952A]/50"
-                        />
-                      )}
-
-                      <div className="space-y-2 pt-0.5">
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="min-w-0 flex-1">
-                              <h3
-                                className="text-sm font-bold text-gray-900 leading-tight whitespace-nowrap truncate"
-                                title={d.name}
-                              >
-                                {d.name}
-                              </h3>
-                              <p className="mt-0.5 text-xs font-semibold text-[#8a6412] whitespace-nowrap">
-                                {unitsLabel(d.deload_units)} deload
-                              </p>
-                            </div>
-                          </div>
-
-                          <span
-                            className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
-                              active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-gray-200 bg-gray-50 text-gray-500'
-                            }`}
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <h3
+                            className="text-sm font-bold text-gray-900 leading-tight whitespace-nowrap truncate"
+                            title={d.name}
                           >
-                            <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-gray-400'}`} />
-                            {active ? 'Active' : 'Inactive'}
-                          </span>
+                            {d.name}
+                          </h3>
+                          <p className="mt-0.5 text-xs font-semibold text-[#8a6412] whitespace-nowrap">
+                            {unitsLabel(d.deload_units)} deload
+                          </p>
                         </div>
-
-                        {(d.code || isSub || subCount > 0) && (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                            {d.code && (
-                              <span className="rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-gray-500">
-                                {d.code}
-                              </span>
-                            )}
-                            {isSub && (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 truncate max-w-full">
-                                <CornerDownRight size={11} className="shrink-0 text-slate-400" />
-                                <span className="truncate">Under {d.parent?.name ?? 'Parent'}</span>
-                              </span>
-                            )}
-                            {subCount > 0 && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#5A1220]/[0.07] px-2 py-0.5 text-[11px] font-semibold text-[#5A1220] whitespace-nowrap">
-                                <FolderTree size={10} /> Heading ({subCount})
-                              </span>
-                            )}
-                          </div>
-                        )}
                       </div>
 
-                      <div className="pt-2.5 border-t border-gray-100 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <Users size={13} className="text-gray-400" />
-                          <span className="font-semibold text-gray-700">
-                            {holders > 0 ? `${holders} holder${holders === 1 ? '' : 's'}` : 'Unassigned'}
-                          </span>
-                        </div>
-
-                        {canManage && (
-                          <div className="relative z-20 flex items-center gap-1">
-                            {subCount === 0 && (
-                              <TableActionButton label={`View instructors holding ${d.name}`} variant="view" onClick={() => setViewingHolders(d)}>
-                                <Eye size={14} />
-                              </TableActionButton>
-                            )}
-                            {!isSub && (
-                              <TableActionButton
-                                label={`Sub-designations under ${d.name}`}
-                                variant="neutral"
-                                aria-haspopup="dialog"
-                                onClick={() => setSubsParentId(d.id)}
-                              >
-                                <FolderTree size={14} />
-                              </TableActionButton>
-                            )}
-                            <TableActionButton label={`Edit ${d.name}`} variant="edit" onClick={() => openEdit(d)}>
-                              <Pencil size={14} />
-                            </TableActionButton>
-                            <TableActionButton label={`Archive ${d.name}`} variant="archive" onClick={() => setPendingDelete(d)}>
-                              <Archive size={14} />
-                            </TableActionButton>
-                          </div>
-                        )}
-                      </div>
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
+                          active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-gray-200 bg-gray-50 text-gray-500'
+                        }`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+                        {active ? 'Active' : 'Inactive'}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          {!isLoading && <TablePager table={table} totalLabel="designations" className="border-t border-gray-200" />}
-          </>
-        ) : (
+
+                    {(d.code || isSub || subCount > 0) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {d.code && (
+                          <span className="rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-gray-500">
+                            {d.code}
+                          </span>
+                        )}
+                        {isSub && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 truncate max-w-full">
+                            <CornerDownRight size={11} className="shrink-0 text-slate-400" />
+                            <span className="truncate">Under {d.parent?.name ?? 'Parent'}</span>
+                          </span>
+                        )}
+                        {subCount > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#5A1220]/[0.07] px-2 py-0.5 text-[11px] font-semibold text-[#5A1220] whitespace-nowrap">
+                            <FolderTree size={10} /> Heading ({subCount})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-gray-100 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <Users size={13} className="text-gray-400" />
+                      <span className="font-semibold text-gray-700">
+                        {holders > 0 ? `${holders} holder${holders === 1 ? '' : 's'}` : 'Unassigned'}
+                      </span>
+                    </div>
+
+                    {canManage && (
+                      <div className="relative z-20 flex items-center gap-1">
+                        {subCount === 0 && (
+                          <TableActionButton label={`View instructors holding ${d.name}`} variant="view" onClick={() => setViewingHolders(d)}>
+                            <Eye size={14} />
+                          </TableActionButton>
+                        )}
+                        {!isSub && (
+                          <TableActionButton
+                            label={`Sub-designations under ${d.name}`}
+                            variant="neutral"
+                            aria-haspopup="dialog"
+                            onClick={() => setSubsParentId(d.id)}
+                          >
+                            <FolderTree size={14} />
+                          </TableActionButton>
+                        )}
+                        <TableActionButton label={`Edit ${d.name}`} variant="edit" onClick={() => openEdit(d)}>
+                          <Pencil size={14} />
+                        </TableActionButton>
+                        <TableActionButton label={`Archive ${d.name}`} variant="archive" onClick={() => setPendingDelete(d)}>
+                          <Archive size={14} />
+                        </TableActionButton>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </CardGrid>
+      ) : (
+        <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
           <DataTable
             table={table}
             variant="embedded"
@@ -769,8 +759,8 @@ export default function Designations() {
               </div>
             }
           />
-        )}
-      </section>
+        </section>
+      )}
       <Modal
         isOpen={isFormOpen}
         onClose={() => setIsFormOpen(false)}

@@ -22,6 +22,12 @@ VPAA-approved statuses, including room occupancy indicators, list/grid details,
 counts, and prints. Draft or pending classes remain in the scheduling workspace
 and approval queue. Cached page data uses a separate published-only key.
 
+The Program Head's Schedules page, Section Timetables, and dashboard show classes
+offered by their own program's sections, even when programs in the same college
+share a room or course. Secretary and Director timetables cover their college.
+Facilities, shared-room scheduling, and Cross-Department instructor assignment
+continue to use their respective room and teaching scopes.
+
 Published table and Facilities API reads use `view=published`; existing
 Gantt-only reads use `view=gantt`. Both use the shared backend schedule visibility
 policy applies the existing VPAA status allowlist before limits and pagination,
@@ -36,6 +42,37 @@ counts, overlap indicators, time windows, weekly-meeting details, and exports
 use approved meetings only, except in the Room Schedule planning dialog above.
 Approval filtering does not remove draft meetings
 from scheduling state or from scheduling conflict validation.
+
+## Academic period in live views and reports
+
+The Master Calendar, Sections, approval badge, and Department Management section
+counts use the unique active semester. Published calendar and instructor exports
+use the same semester for the displayed academic year and meeting rows. When
+the active semester is unavailable, the live calendar and Sections show an
+unavailable state and the live counts are zero.
+
+Reports opens on **Current semester**, including when that period has no
+approved classes. An explicit historical selection stays on the chosen semester.
+Reports previews and exports use the selected semester for counts, meeting rows,
+and shared-instructor program membership. The Reports API accepts
+`semester_id=active` for live reads and a numeric semester ID for a saved period.
+Calls that omit the semester filter retain their all-period reporting scope.
+
+Archived semesters remain reportable by ID when their approved schedules are
+retained. Schedule History is the source for schedules that survive only in
+saved snapshots. Teaching History includes both retained assignments and
+snapshot-only classes. A retained class supplies its current instructor, and
+split meetings of one class count once. When earlier systems reused a semester
+ID for another academic year, Teaching History keeps the recorded years separate.
+
+The signed-in application verifies the active semester when it opens, receives
+a Settings update, regains focus or visibility, or reconnects. A visible tab
+also checks once a minute so it can recover from a missed update. A confirmed
+change clears saved browser responses for the outgoing view and resets live
+selections, forms and confirmations tied to it. Facility schedules and room
+grants use the same numeric semester ID. Settings and profile forms retain
+unrelated edits while their term-specific information reloads. Saved scheduling
+drafts and explicitly selected historical records keep their original semester.
 
 ## Program Rooms access
 
@@ -65,7 +102,8 @@ rooms hold classes or such pending/approved room requests.
 
 Room requests (department office to department office, where the office is the
 department's Secretary or Director; lecture rooms only) are bound to one
-explicit semester for listing, occupancy, and submission. Live room request lists,
+explicit semester for listing, occupancy, and submission. New requests may target
+the active period or an enabled upcoming period that has not ended. Live room request lists,
 counts, recovery incidents, and transfer queues use the unique active period.
 An empty active period shows zero records. Users can view saved records and decisions
 for inactive periods in read-only history. Only the room's
@@ -83,7 +121,9 @@ tracking when applicable, the scheduling audit log, and a room-recovery case,
 all in the grant transaction.
 Notifications for request actions are delivered by a queued, retried job after
 the action commits; a delivery failure never changes the action's response.
-Classes from past semesters do not prevent marking a room unavailable.
+Closing a room changes its availability institution-wide. Only bookings in the active
+period and enabled upcoming periods that have not ended are moved online for reassignment.
+Past and archived timetables keep their recorded room assignments.
 
 Schedule restoration validates current scheduling rules and overlap conflicts
 under the semester lock. Required linked meeting groups restore as a unit;
@@ -381,18 +421,10 @@ unchecked.
 
 ### Field courses
 
-Field placement is available only when a course has no laboratory units and no
-laboratory room requirement. Laboratory requirements take precedence over an old
-Field room type or saved Field-course code. Generate Schedule excludes Field
-rooms from the course's Preferred Room choices, and Manual Plotting removes its
-Field mode. Reopening an old Field laboratory meeting stages an on-site
-laboratory placement for correction; it does not save automatically.
-
-Course creation/editing, generation preflight, manual/batch saves, browser
-conflict checks, the constraint kernel, and placement recommendations enforce
-the same restriction. A direct Field request cannot override laboratory
-requirements. Regular/Integrated shapes, component durations, lecture delivery,
-laboratory-only room matching and Room TBA retain their existing rules.
+For a Regular laboratory class, selecting a Field room under Preferred Room
+sets Field delivery in the applicable section configs for that generation. The
+course retains its laboratory room requirement. Integrated classes use a
+laboratory room or Room TBA for their laboratory component.
 
 A course is a field course only when the department makes it one: its
 record requires the field (`room_type_required = field`), or its code is on
@@ -628,15 +660,18 @@ this view is available to non-VPAA users with `schedule.assign_instructor`.
 
 Instructor availability is the employment type's default week plus any windows
 added for that instructor. Full-time defaults to Monday-Friday 7:00 AM-8:30 PM;
-part-time defaults to Monday-Friday 5:00-8:30 PM and Saturday 7:00 AM-8:30 PM.
+part-time defaults to Monday-Friday 5:30-8:30 PM and Saturday 7:00 AM-8:30 PM.
 Added windows extend the default (for example a part-timer's 7:00-11:00 AM
 weekday block), may not overlap the default or each other, and several may exist
 on one day. Every meeting must fit inside the combined hours, on assignment,
 manual plotting with an instructor, room transfers and conflict resolution.
 Generated classes are unassigned, so availability applies once an instructor is
-chosen. Removing a window or changing employment type is refused while it would
-leave classes already assigned in the active semester outside the instructor's
-availability. The old override flag never permits a conflicting
+chosen. Editing added windows is refused when it would take away coverage for a
+class already assigned in the active semester. An edit can save while an older
+conflict remains, and the availability panel lists those classes for review.
+An editor opened before another availability save must review the newer windows
+before saving. Employment-type changes still require coverage for all active
+assigned classes. The old override flag never permits a conflicting
 assignment. Instructor-only changes retain their current validation scope and do
 not acquire placement checks unrelated to the assignment.
 
@@ -758,7 +793,7 @@ Implemented from [curriculum_document_import_plan](curriculum_document_import_pl
 - Source values and reviewer values are kept separately. Every difference between them (code, title, credits), every extraction flag (look-alike codes, blank or merged numeric cells), every printed-versus-calculated group total mismatch, every group without a printed total, and every category override is a **required review**: import is blocked until the reviewer records a reason. Nothing is silently repaired or dropped.
 - Prerequisites are `none`, confirmed `courses` (draft rows, with an explicit all/any connector when there are several), or a recorded `condition`. Unreviewed source text blocks import. Self-references and cycles are errors; references to the same or a later term are flagged for review, not converted into co-requisites. Conditions are recorded, not enforced.
 - Department classification rules normalize course codes by trimming, collapsing whitespace, and uppercasing. An exact rule matches the complete code and takes priority over prefix rules. Among prefixes, the longest literal match supplies the default. For example, with prefix `IT` set to Major and exact `IT 101` set to Minor, `IT 1010` still follows the `IT` prefix. An explicit category selection takes precedence. Imports and direct course creation require a choice when no rule matches. In the manual curriculum batch form, the Major default applies to unmatched new courses and an automatic choice retains a reused course's stored category.
-- Existing department courses with the same normalized code are reused unchanged only when category and credits match; mismatches block, a title mismatch needs review, archived matches block. Import never edits, reclassifies, or re-delegates an existing course.
+- Import looks for the same normalized code in the curriculum's program catalog. A curriculum with no selected program uses the department-wide catalog. When category and credits match, the existing course is reused unchanged. Category and credit mismatches and archived matches block the import.
 - Credits stay in whole units (the course schema is integer); fractional credits are rejected. New courses store credits in the legacy `lecture_hours`/`lab_hours`/`units` fields exactly as manual encoding does, so scheduling behaves identically. Per-placement minutes are frozen from the department's rates (`lecture_minutes = lec × rate`, `laboratory_minutes = lab × rate`; total credits are independent of minutes).
 - The scheduler still uses the legacy 60/180 minutes-per-unit derivation. Saving other rates is allowed, but every import under them must acknowledge that the recorded minutes are not yet used for scheduling.
 - A row describing total hours (for example `Practicum (486 hours)`) must have an explicit basis: `weekly` from credits, or `total_hours` (no weekly minutes). Both require review. Weekly hours are never inferred from total hours. The scheduler does not yet honour `total_hours`; such a course would still be scheduled from its credits, so it should not be scheduled until a supported basis exists.

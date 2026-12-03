@@ -503,7 +503,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const requestVersion = useRef(0);
   const modalContent = useRef<HTMLDivElement>(null);
   const live = useLiveRevision(['rooms', 'schedules', 'approvals', 'courses', 'sections', 'departments', 'users']);
-  const periodRevision = useLiveRevision(['settings'], true);
+  const periodRevision = useLiveRevision(['settings', 'academic-period'], true);
   const caseId = Number(params.get('recovery')) || 0;
   const linkedPeriod = Number(params.get('recovery_semester')) || 0;
   const transferId = params.get('room_transfer');

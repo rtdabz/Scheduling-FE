@@ -2,7 +2,7 @@ import { clearCachedKeysByPrefix } from './dataCache';
 
 export const CACHE_GROUPS = {
   rooms: ['page:rooms:'],
-  faculty: ['page:faculty:'],
+  faculty: ['page:faculty:', 'scheduler:', 'page:instructor-assignments:'],
   sections: ['page:sections:'],
   courses: ['page:courses:'],
   curriculum: ['page:curriculum:', 'curriculum:detail:'],

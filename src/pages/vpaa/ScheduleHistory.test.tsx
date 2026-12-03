@@ -25,7 +25,7 @@ vi.mock('../../components/scheduling/ScheduleApprovalPreviewModal', () => ({
 const detail = {
   id: 9, can_reuse: true, schedule_id: null, semester_id: 1, academic_year: '2025-2026', semester: '1st',
   section_id: null, course_id: null, department_id: 3, schedule_label: 'CIT Class Schedule',
-  schedule_count: 1, section_count: 1, action: 'schedule_semester_archived', snapshot: {},
+  schedule_count: 1, section_count: 1, action: 'schedule_approved_by_vpaa', snapshot: {},
   actor: { name: 'VPAA Santos', username: 'vpaa', role: 'vpaa' }, created_at: '2026-06-01T08:00:00Z',
   snapshots: [{
     id: 10, schedule_id: 42, section_id: 7, section_name: 'BSIT 1A', section_semester: '1st',
@@ -40,15 +40,24 @@ const detail = {
 type Detail = typeof detail & Record<string, unknown>;
 /** The list row: everything but the per-class rows, which load from /schedule-history/{id}. */
 const summaryOf = ({ snapshots: _snapshots, ...row }: Detail) => row;
-const snapshot = summaryOf(detail);
+const approval = summaryOf(detail);
 const response = {
-  data: [snapshot],
+  data: [approval],
   meta: { current_page: 1, per_page: 25, total: 1, last_page: 1, from: 1, to: 1 },
 };
+const departments = [
+  { id: 3, department_code: 'CIT', department_name: 'Information Technology' },
+  { id: 4, department_code: 'CED', department_name: 'Education' },
+];
+const activeDestination = { id: 2, academic_year: '2026-2027', semester: '1st', is_active: true };
 function mockHistory(entry: Detail = detail) {
-  get.mockImplementation((url: string) => Promise.resolve(url === `/schedule-history/${entry.id}`
-    ? { data: { data: entry } }
-    : { data: { ...response, data: [summaryOf(entry)] } }));
+  get.mockImplementation((url: string) => {
+    if (url === '/semesters/active') return Promise.resolve({ data: activeDestination });
+    if (url === '/departments') return Promise.resolve({ data: departments });
+    return Promise.resolve(url === `/schedule-history/${entry.id}`
+      ? { data: { data: entry } }
+      : { data: { ...response, data: [summaryOf(entry)] } });
+  });
 }
 const duplicateGuidance = 'Remove or reset the existing draft classes in Schedule Builder, then reuse this schedule.';
 
@@ -71,7 +80,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('Schedule History semester snapshots', () => {
+describe('Schedule History VPAA approvals', () => {
   it('labels the missing historical actor in both the table and preview', async () => {
     mockHistory({ ...detail, actor: { name: null, username: null, role: null } } as unknown as Detail);
 
@@ -83,24 +92,103 @@ describe('Schedule History semester snapshots', () => {
     expect(dialog.textContent).not.toContain('by null');
   });
 
-  it('includes semester snapshots in all history and requests the selected snapshot filter', async () => {
-    render(<ScheduleHistory />);
-    expect(await screen.findByRole('cell', { name: 'Semester snapshot' })).toBeTruthy();
-    expect(screen.getByRole('cell', { name: '2025-2026' })).toBeTruthy();
-    expect(get).toHaveBeenCalledWith('/schedule-history', {
-      params: { page: 1, per_page: 10, type: undefined },
+  it('requests only VPAA approvals and skips the previously cached mixed list', async () => {
+    setCachedData('page:schedule-overview:history:1:', {
+      ...response,
+      data: [
+        { ...approval, id: 10, action: 'schedule_semester_archived', schedule_label: 'CIT semester snapshot' },
+        approval,
+      ],
     });
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'History type' }), { target: { value: 'archived' } });
-    await waitFor(() => expect(get).toHaveBeenLastCalledWith('/schedule-history', {
-      params: { page: 1, per_page: 10, type: 'archived' },
-    }));
+    render(<ScheduleHistory />);
+    expect(screen.queryByText('CIT semester snapshot')).toBeNull();
+    expect(await screen.findByRole('cell', { name: 'Approved by VPAA' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: '2025-2026' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Department' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'History type' })).toBeNull();
+    expect(get.mock.calls.map(([url]) => url)).toEqual(['/schedule-history']);
+    expect(get).toHaveBeenCalledWith('/schedule-history', {
+      params: { page: 1, per_page: 10, type: 'approved' },
+    });
   });
 
-  it('opens the retained historical semester snapshot without loading the active semester', async () => {
+  it('filters approvals by department for VPAA and resets to page one', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 1, role: 'vpaa', permissions: ['schedule.view'] }));
+    const cit = approval;
+    const ced = { ...cit, id: 12, department_id: 4, schedule_label: 'CED Class Schedule' };
+    get.mockImplementation((url: string, options?: { params: { page: number; department_id?: number } }) => {
+      if (url === '/departments') return Promise.resolve({ data: departments });
+      const page = options?.params.page ?? 1;
+      const isCit = options?.params.department_id === 3;
+      const data = isCit ? [cit] : [ced];
+      const meta = isCit
+        ? response.meta
+        : { current_page: page, per_page: 10, total: 11, last_page: 2, from: page === 1 ? 1 : 11, to: page === 1 ? 10 : 11 };
+      return Promise.resolve({ data: { data, meta } });
+    });
+
+    render(<ScheduleHistory />);
+    const option = await screen.findByRole<HTMLOptionElement>('option', { name: 'CIT — Information Technology' });
+    const departmentFilter = screen.getByRole('combobox', { name: 'Department' });
+    const nextPage = screen.getByRole<HTMLButtonElement>('button', { name: 'Next page' });
+    await waitFor(() => expect(nextPage.disabled).toBe(false));
+    fireEvent.click(nextPage);
+    await screen.findByText('Page 2 of 2');
+    expect(get).toHaveBeenLastCalledWith('/schedule-history', {
+      params: { page: 2, per_page: 10, type: 'approved' },
+    });
+
+    fireEvent.change(departmentFilter, { target: { value: option.value } });
+    expect(await screen.findByRole('cell', { name: 'CIT Class Schedule' })).toBeTruthy();
+    expect(screen.queryByRole('cell', { name: 'CED Class Schedule' })).toBeNull();
+    expect(get).toHaveBeenLastCalledWith('/schedule-history', {
+      params: { page: 1, per_page: 10, type: 'approved', department_id: 3 },
+    });
+
+    fireEvent.change(departmentFilter, { target: { value: '' } });
+    expect(await screen.findByRole('cell', { name: 'CED Class Schedule' })).toBeTruthy();
+    expect(get).toHaveBeenLastCalledWith('/schedule-history', {
+      params: { page: 1, per_page: 10, type: 'approved' },
+    });
+  });
+
+  it('keeps VPAA history usable and retries the department list on refresh', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 1, role: 'vpaa', permissions: ['schedule.view'] }));
+    get.mockImplementation((url: string) => url === '/departments'
+      ? Promise.reject(new Error('Unavailable'))
+      : Promise.resolve({ data: response }));
+    render(<ScheduleHistory />);
+    expect(await screen.findByRole('option', { name: 'Departments unavailable' })).toBeTruthy();
+    expect(await screen.findByRole('cell', { name: 'CIT Class Schedule' })).toBeTruthy();
+
+    mockHistory();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByRole('option', { name: 'CIT — Information Technology' })).toBeTruthy();
+  });
+
+  it('refreshes on term changes and approvals without letting an older response replace new history', async () => {
+    const nextApproval = { ...approval, id: 10, schedule_label: 'Newly approved schedule' };
+    render(<ScheduleHistory />);
+    await screen.findByRole('cell', { name: 'CIT Class Schedule' });
+    const lookup = get.getMockImplementation()!;
+    let finishPeriodRefresh!: (value: { data: typeof response }) => void;
+    get.mockImplementation((url: string) => url === '/schedule-history'
+      ? new Promise(resolve => { finishPeriodRefresh = resolve; }) : lookup(url));
+    await act(async () => { window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['academic-period'] } })); });
+    await waitFor(() => expect(finishPeriodRefresh).toBeTypeOf('function'));
+
+    get.mockImplementation((url: string) => url === '/schedule-history'
+      ? Promise.resolve({ data: { ...response, data: [nextApproval] } }) : lookup(url));
+    await act(async () => { window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['approvals'] } })); });
+    await screen.findByRole('cell', { name: 'Newly approved schedule' });
+    await act(async () => finishPeriodRefresh({ data: response }));
+    expect(screen.queryByRole('cell', { name: 'CIT Class Schedule' })).toBeNull();
+  });
+
+  it('opens a past VPAA approval without loading the active semester', async () => {
     render(<ScheduleHistory />);
     fireEvent.click(await screen.findByRole('button', { name: 'View schedule' }));
-    expect(await screen.findByRole('dialog', { name: 'CIT Class Schedule (Semester snapshot)' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'CIT Class Schedule (Approved by VPAA)' })).toBeTruthy();
     expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({
       canAct: false,
       printInput: expect.objectContaining({
@@ -172,9 +260,9 @@ describe('Schedule History semester snapshots', () => {
 describe('Schedule History reuse and JSON export', () => {
   it.each(['secretary', 'director'])('uses each history entry’s server ownership for a mixed %s department', async role => {
     localStorage.setItem('user', JSON.stringify({ id: 4, role, department_id: 3, department_program_count: 2, can_edit_program_ids: [20], permissions: ['schedule.view', 'schedule.create'] }));
-    get.mockResolvedValue({ data: { ...response, data: [
-      { ...snapshot, id: 9, schedule_label: 'Head-managed schedule', can_reuse: false },
-      { ...snapshot, id: 10, schedule_label: 'Office-managed schedule', can_reuse: true },
+    get.mockImplementation(async (url: string) => url === '/semesters/active' ? { data: activeDestination } : { data: { ...response, data: [
+      { ...approval, id: 9, schedule_label: 'Head-managed schedule', can_reuse: false },
+      { ...approval, id: 10, schedule_label: 'Office-managed schedule', can_reuse: true },
     ] } });
     post.mockResolvedValue({ data: { message: 'Created a draft.' } });
     render(<ScheduleHistory />);
@@ -185,7 +273,7 @@ describe('Schedule History reuse and JSON export', () => {
     fireEvent.click(blocked);
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(allowed);
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/schedule-history/10/reuse'));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/schedule-history/10/reuse', { expected_active_semester_id: 2 }));
   });
 
   it('invalidates a pending reuse confirmation after a head is assigned, then restores access on deactivation', async () => {
@@ -221,13 +309,6 @@ describe('Schedule History reuse and JSON export', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('offers only the VPAA-approved filters', async () => {
-    render(<ScheduleHistory />);
-    await screen.findByRole('cell', { name: 'Semester snapshot' });
-    const options = Array.from(screen.getByRole('combobox', { name: 'History type' }).querySelectorAll('option')).map((o) => o.value);
-    expect(options).toEqual(['', 'approved', 'archived']);
-  });
-
   it('exports JSON without reusing the schedule', async () => {
     const blob = new Blob(['{}'], { type: 'application/json' });
     get.mockImplementation((url: string) => url.endsWith('/export')
@@ -245,8 +326,8 @@ describe('Schedule History reuse and JSON export', () => {
     post.mockResolvedValue({ data: { message: 'Created 1 draft class for 1 section.' } });
     render(<ScheduleHistory />);
     fireEvent.click(await screen.findByRole('button', { name: 'Reuse schedule' }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/schedule-history/9/reuse'));
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: 'Reuse schedule' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/schedule-history/9/reuse', { expected_active_semester_id: 2 }));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: 'Reuse schedule', message: expect.stringContaining('2026-2027') }));
     expect(toast.success).toHaveBeenCalledWith('Schedule reused', 'Created 1 draft class for 1 section.');
     expect(downloadFile).not.toHaveBeenCalled();
   });

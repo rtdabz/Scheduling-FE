@@ -215,7 +215,8 @@ export default function ConfigureClassSidebar({
       ? initialConfig.preferredRoomId
       : "",
   );
-  const fieldRequired = isFieldSchedulingEligible(course) && course.roomTypeRequired === "field";
+  const canClassifyAsField = isFieldSchedulingEligible(course);
+  const fieldRequired = canClassifyAsField && course.roomTypeRequired === "field";
   const selectedRoom = compatibleRooms.find((room) => String(room.id) === preferredRoomId);
   const meetsInField = fieldRequired || selectedRoom?.room_type === "field";
   const classroomOptions = compatibleRooms.filter((room) => room.room_type !== "field");
@@ -282,7 +283,7 @@ export default function ConfigureClassSidebar({
             {configType}
           </span>
           <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wider text-emerald-800">
-            {initialConfig.delivery}
+            {meetsInField ? "field" : initialConfig.delivery}
           </span>
         </div>
       }
@@ -482,7 +483,7 @@ export default function ConfigureClassSidebar({
                 </option>
               ))}
               {fieldRoomOptions.length > 0 && !fieldRequired && classroomOptions.length > 0 ? (
-                <optgroup label="Field (makes this a field course)">
+                <optgroup label="Field">
                   {fieldRoomOptions.map((room) => (
                     <option key={room.id} value={String(room.id)}>
                       {roomLabel(room)}
@@ -497,7 +498,8 @@ export default function ConfigureClassSidebar({
                 ))
               )}
             </select>
-            {!fieldRequired && meetsInField !== isFieldCourse && (
+            {!canClassifyAsField && meetsInField && <Hint>Uses Field delivery for this generation.</Hint>}
+            {canClassifyAsField && !fieldRequired && meetsInField !== isFieldCourse && (
               <Hint>
                 {meetsInField
                   ? `Makes ${course.code} a field course for the whole department.`

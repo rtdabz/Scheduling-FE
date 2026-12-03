@@ -27,6 +27,11 @@ Overlap detection still considers all loaded meetings, including hidden ones.
 Fit uses the available chart width and reduces time-label density on narrow
 screens; fixed zoom levels remain available for inspecting small blocks.
 
+Dean Schedules uses the same weekly timeline layout with fixed day rows.
+The timeline supports search and filters for day, session, section, and
+delivery mode. The table view remains available. Printing uses the Dean’s
+department and the active semester.
+
 The VPAA dashboard reuses `MasterGantt`, its layout helpers, department palette,
 and schedule detail modal through `DashboardGantt`. Its preview retains the
 active-semester and `isVpaaApproved` publication scope, defaults to today's

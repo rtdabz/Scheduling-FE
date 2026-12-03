@@ -100,8 +100,10 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
   const [isCountLoading, setIsCountLoading] = useState(false);
   const badgeScope = `${user?.id}:${role}:${user?.department_id}`;
+  const periodRevision = useLiveRevision(['settings', 'academic-period'], true);
+  const approvalBadgeScope = `${badgeScope}:${periodRevision}`;
   const [approvalBadge, setApprovalBadge] = useState({ scope: '', count: 0 });
-  const pendingCount = approvalBadge.scope === badgeScope ? approvalBadge.count : 0;
+  const pendingCount = approvalBadge.scope === approvalBadgeScope ? approvalBadge.count : 0;
   const usersRevision = useLiveRevision(['users']);
 
   useEffect(() => {
@@ -148,8 +150,7 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
 
   const approvalsRevision = useLiveRevision(['approvals']);
   const roomsRevision = useLiveRevision(['rooms']);
-  const roomPeriodRevision = useLiveRevision(['settings'], true);
-  const roomBadgeScope = `${badgeScope}:${roomPeriodRevision}`;
+  const roomBadgeScope = `${badgeScope}:${periodRevision}`;
   const [roomBadge, setRoomBadge] = useState({ scope: '', count: 0 });
   const pendingRoomCount = roomBadge.scope === roomBadgeScope ? roomBadge.count : 0;
 
@@ -239,10 +240,10 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
           '/schedules/pending-department-count',
           { signal: controller.signal }
         );
-        if (!controller.signal.aborted) setApprovalBadge({ scope: badgeScope, count: response.data.count });
+        if (!controller.signal.aborted) setApprovalBadge({ scope: approvalBadgeScope, count: response.data.count });
       } catch {
         if (!controller.signal.aborted) {
-          setApprovalBadge({ scope: badgeScope, count: 0 });
+          setApprovalBadge({ scope: approvalBadgeScope, count: 0 });
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -257,7 +258,7 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [role, approvalsRevision, badgeScope]);
+  }, [role, approvalsRevision, approvalBadgeScope]);
 
   const getChildNotificationCount = (child: NavItem): number => {
     if (child.isLocked) return 0;

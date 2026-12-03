@@ -11,6 +11,7 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { clearCachedKey, getCachedData, setCachedData } from '../../lib/dataCache';
 import { getStoredUser } from '../../lib/storedUser';
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 
 type RoomSharingPolicy = 'open' | 'home_first' | 'strict';
 
@@ -80,7 +81,7 @@ const SHARED_LABEL = 'Shared (split by day)';
 
 export default function ProgramRooms() {
   const { toast } = useToast();
-  const cacheKey = `page:rooms:program-rooms:${getStoredUser()?.id ?? 'current'}`;
+  const cacheKey = `page:rooms:program-rooms:${getStoredUser()?.id ?? 'current'}` + useActiveSemesterCacheSuffix();
   const cached = getCachedData<ProgramRoomsPayload>(cacheKey);
   const [data, setData] = useState<ProgramRoomsPayload | null>(cached ?? null);
   const [policy, setPolicy] = useState<RoomSharingPolicy>(cached?.room_sharing_policy ?? 'open');

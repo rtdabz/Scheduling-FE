@@ -213,7 +213,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
     [highlightSlots, activeTabDay],
   );
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(initialViewMode);
-  const { grants: roomGrants, ready: grantsReady, error: grantsError, stale: grantsStale, retry: retryGrants } = useRoomGrants(room?.id ?? null, semesterId);
+  const { grants: roomGrants, ready: grantsReady, error: grantsError, stale: grantsStale, retry: retryGrants } = useRoomGrants(room?.id ?? null, semesterId ?? null);
   const activeDayGrants = useMemo(
     () => roomGrants
       .filter((block) => block.day === activeTabDay)

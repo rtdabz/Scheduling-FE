@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { useMemo, useState, useEffect } from "react";
 import type { SortingState } from "@tanstack/react-table";
 import { Calendar, GanttChart, Info, Layers, List, MapPin, RefreshCw, User } from "lucide-react";
@@ -7,7 +8,6 @@ import { modalBody, modalLabel } from "../../components/ui/modalStyles";
 import api from "../../lib/api";
 import { getStoredUser } from "../../lib/storedUser";
 import { formatPersonName, type PersonNameParts } from "../../lib/personName";
-import Skeleton from "../../components/ui/Skeleton";
 import ScheduleMeetingsTable from "../../components/scheduling/ScheduleMeetingsTable";
 import {
   getConflictLabels,
@@ -19,22 +19,24 @@ import {
 import SearchInput from "../../components/ui/SearchInput";
 import { getCachedData, hasCachedData, isCacheFresh, setCachedData } from "../../lib/dataCache";
 import { useLiveRevision } from "../../hooks/useLiveRefresh";
-import MasterGantt from "../vpaa/calendar/MasterGantt";
+import WeeklyScheduleTimeline from "../vpaa/calendar/WeeklyScheduleTimeline";
+import { useCalendarPrint } from "../vpaa/calendar/useCalendarPrint";
 import {
-  buildGanttDays,
-  buildTimeWindow,
+  buildStandardHours,
+  DEFAULT_STANDARD_HOURS,
+  minutesToLabel,
+  toMinutes,
   findOverlaps,
   filterVpaaApprovedSchedules,
   type CalendarDepartment,
   type CalendarSchedule,
-  type GroupBy,
   type StandardHours,
 } from "../vpaa/calendar/ganttLayout";
-import type { ZoomLevel } from "../vpaa/calendar/ganttPresentation";
 import LoadErrorBanner from "../../components/ui/LoadErrorBanner";
 import TruncatedDataNotice from "../../components/ui/TruncatedDataNotice";
 import { conflictFlagsBySchedule, fetchConflicts, type ScheduleConflict } from "../../lib/conflicts";
-import { gridOpeningMinutes, slotCount, slotMinutes, slotToTimeLabel, timeToSlot } from "../../lib/timeGrid";
+import type { TimeGridConfigInput } from "../../lib/timeGrid";
+import type { LabelledSemester } from "../../lib/semesterLabel";
 
 interface Section {
   id: string;
@@ -63,17 +65,20 @@ interface Schedule {
   day: "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday" | "Sunday";
   startTime: string;
   endTime: string;
+  startTime24h?: string;
+  endTime24h?: string;
   mode: "on-site" | "online" | "field";
 }
 
 interface StoredUser {
+  role?: string;
   department_id?: number | string;
   department?: {
     department_name?: string;
   };
 }
 
-interface Semester {
+interface Semester extends LabelledSemester {
   id: number | string;
 }
 
@@ -129,6 +134,8 @@ interface DeanSchedulesPageData {
   sections: Section[];
   schedules: Schedule[];
   schedulesTruncated?: boolean;
+  semester?: Semester | null;
+  standardHours?: StandardHours;
 }
 
 const dayMapToIndex: Record<string, number> = {
@@ -143,28 +150,10 @@ const dayMapToIndex: Record<string, number> = {
 
 const DAYS_MAP: Schedule["day"][] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-const timeStrToSlot = (timeStr: string): number => {
-  return timeToSlot(timeStr);
+const formatMeetingTime = (time: string): string => {
+  const minutes = toMinutes(time);
+  return minutes === null ? "" : minutesToLabel(minutes);
 };
-
-const slotToTimeStr12h = (slotIndex: number): string => {
-  return slotToTimeLabel(slotIndex);
-};
-
-const DAYS: Schedule["day"][] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
-const parseTimeToSlot = (time: string): number => {
-  const match = time.match(/^(\d+)(?::(\d+))?\s*(AM|PM)$/i);
-  if (!match) return 0;
-  let hour = Number(match[1]);
-  const minutes = Number(match[2] ?? 0);
-  const ampm = match[3].toUpperCase();
-  if (ampm === "PM" && hour !== 12) hour += 12;
-  if (ampm === "AM" && hour === 12) hour = 0;
-  return Math.max(0, ((hour * 60 + minutes) - gridOpeningMinutes()) / slotMinutes());
-};
-
-const scheduleSortKey = (schedule: Schedule) => DAYS.indexOf(schedule.day) * 10_000 + parseTimeToSlot(schedule.startTime);
 
 type ViewMode = "table" | "grid";
 
@@ -176,6 +165,9 @@ const to24h = (label: string): string => {
   return `${String(hour).padStart(2, "0")}:${String(Number(match[2] ?? 0)).padStart(2, "0")}`;
 };
 
+const scheduleSortKey = (schedule: Schedule) =>
+  DAYS_MAP.indexOf(schedule.day) * 10_000 + (toMinutes(schedule.startTime24h ?? to24h(schedule.startTime)) ?? 0);
+
 const toNumberOrNull = (value: string): number | null => (value ? Number(value) : null);
 
 const toCalendarSchedule = (schedule: Schedule): CalendarSchedule => {
@@ -184,8 +176,8 @@ const toCalendarSchedule = (schedule: Schedule): CalendarSchedule => {
     id: Number(schedule.id),
     status: schedule.status,
     day: schedule.day,
-    start_time: to24h(schedule.startTime),
-    end_time: to24h(schedule.endTime),
+    start_time: schedule.startTime24h ?? to24h(schedule.startTime),
+    end_time: schedule.endTime24h ?? to24h(schedule.endTime),
     meeting_type: schedule.meetingType ?? null,
     mode: schedule.mode,
     department: schedule.department ?? { id: 0, department_code: schedule.departmentCode, department_name: schedule.departmentName },
@@ -201,11 +193,7 @@ const toCalendarSchedule = (schedule: Schedule): CalendarSchedule => {
   };
 };
 
-const currentStandardHours = (): StandardHours => ({
-  opening: gridOpeningMinutes(),
-  closing: gridOpeningMinutes() + slotCount() * slotMinutes(),
-  slotMinutes: slotMinutes(),
-});
+const filterClass = "h-9 min-w-0 max-w-full cursor-pointer rounded-xl border border-gray-300 bg-white px-2.5 text-xs font-bold text-gray-800 outline-none focus:border-[#5A1220]";
 
 export default function DeanScheduleViewer() {
   const [selectedSectionId, setSelectedSectionId] = useState("All");
@@ -216,13 +204,21 @@ export default function DeanScheduleViewer() {
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
   const user = getStoredUser() as StoredUser | null;
   const userDeptId = user?.department_id;
+  const isVpaa = user?.role === "vpaa";
   const userDeptName = user?.department?.department_name || "College of Information Technology";
-  const deanSchedulesCacheKey = `page:dean-schedules:${userDeptId ?? 'all'}:published`;
+  const deanSchedulesCacheKey = `page:dean-schedules:${userDeptId ?? 'all'}:published` + useActiveSemesterCacheSuffix();
   const cachedDeanSchedulesData = getCachedData<DeanSchedulesPageData>(deanSchedulesCacheKey);
   const [sections, setSections] = useState<Section[]>(cachedDeanSchedulesData?.sections ?? []);
   const [schedules, setSchedules] = useState<Schedule[]>(() => filterVpaaApprovedSchedules(cachedDeanSchedulesData?.schedules ?? []));
   const [isLoading, setIsLoading] = useState(!hasCachedData(deanSchedulesCacheKey));
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [semester, setSemester] = useState(cachedDeanSchedulesData?.semester ?? null);
+  const { isPrinting, printSchedule } = useCalendarPrint({
+    isVpaa,
+    departmentId: userDeptId ?? (isVpaa ? "all" : null),
+    semesterId: semester ? Number(semester.id) : null,
+  });
+  const [standardHours, setStandardHours] = useState(cachedDeanSchedulesData?.standardHours ?? DEFAULT_STANDARD_HOURS);
   const [schedulesTruncated, setSchedulesTruncated] = useState(cachedDeanSchedulesData?.schedulesTruncated ?? false);
   const [reloadKey, setReloadKey] = useState(0);
   const liveRevision = useLiveRevision(['schedules', 'sections', 'approvals', 'departments', 'settings'], true);
@@ -230,8 +226,9 @@ export default function DeanScheduleViewer() {
   const [serverConflicts, setServerConflicts] = useState<ScheduleConflict[]>([]);
 
   useEffect(() => {
-    // A fresh cache entry means isLoading already started false; nothing to load.
-    if (liveRevision === 0 && reloadKey === 0 && isCacheFresh(deanSchedulesCacheKey)) return;
+    if (liveRevision === 0 && reloadKey === 0 && isCacheFresh(deanSchedulesCacheKey)
+      && getCachedData<DeanSchedulesPageData>(deanSchedulesCacheKey)?.standardHours) return;
+    let active = true;
 
     const loadData = async () => {
       setLoadError(null);
@@ -239,12 +236,16 @@ export default function DeanScheduleViewer() {
         if (liveRevision === 0 && !hasCachedData(deanSchedulesCacheKey)) setIsLoading(true);
         const response = await api.get<{
           active_semester: Semester | null;
+          time_grid?: TimeGridConfigInput | null;
           sections: RawSection[];
           schedules: RawSchedule[];
           departments?: CalendarDepartment[];
           schedules_truncated?: boolean;
         }>('/initial-data', { params: { view: 'published', schedule_limit: 2000 } });
+        if (!active) return;
         const semester = response.data.active_semester;
+        const grid = response.data.time_grid;
+        const hours = buildStandardHours(grid?.opening_time, grid?.closing_time, grid?.slot_minutes);
 
         let rawSections = response.data.sections;
         if (semester) {
@@ -278,8 +279,6 @@ export default function DeanScheduleViewer() {
           }
 
           const dayIndex = dayMapToIndex[item.day] ?? 0;
-          const startSlot = timeStrToSlot(item.start_time);
-          const endSlot = timeStrToSlot(item.end_time);
 
           return {
             id: item.id.toString(),
@@ -298,30 +297,38 @@ export default function DeanScheduleViewer() {
             roomId: item.room_id ? item.room_id.toString() : "",
             roomName,
             day: DAYS_MAP[dayIndex] || "Monday",
-            startTime: slotToTimeStr12h(startSlot),
-            endTime: slotToTimeStr12h(endSlot),
+            startTime: formatMeetingTime(item.start_time),
+            endTime: formatMeetingTime(item.end_time),
+            startTime24h: item.start_time,
+            endTime24h: item.end_time,
             mode: item.mode ?? "on-site"
           };
         });
         setSchedules(mappedSchedules);
+        setSemester(semester);
+        setStandardHours(hours);
         const truncated = response.data.schedules_truncated === true;
         setSchedulesTruncated(truncated);
         setCachedData<DeanSchedulesPageData>(deanSchedulesCacheKey, {
           sections: mappedSections,
           schedules: mappedSchedules,
           schedulesTruncated: truncated,
+          semester,
+          standardHours: hours,
         });
       } catch {
-        setLoadError('The department schedule could not be loaded.');
+        if (active) setLoadError('The department schedule could not be loaded.');
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
-    loadData();
+    void loadData();
+    return () => { active = false; };
   }, [deanSchedulesCacheKey, userDeptId, userDeptName, liveRevision, reloadKey]);
 
   const filteredSchedules = useMemo(() => {
+    if (selectedSectionId === "All" && selectedMode === "All") return schedules;
     return schedules.filter((schedule) => {
       if (selectedSectionId !== "All" && schedule.sectionId !== selectedSectionId) return false;
       if (selectedMode !== "All" && schedule.mode !== selectedMode) return false;
@@ -360,6 +367,10 @@ export default function DeanScheduleViewer() {
   });
 
   const resetPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }));
+  const changeSearch = (query: string) => {
+    setSearchTerm(query);
+    resetPage();
+  };
   const showGrid = viewMode === "grid";
   const selectedSchedule = schedules
     .find((schedule) => schedule.id === selectedScheduleRecord?.id) ?? null;
@@ -367,188 +378,149 @@ export default function DeanScheduleViewer() {
     ? getConflictLabels(conflictMap.get(selectedSchedule.id))
     : [];
 
-  const [ganttGroupBy, setGanttGroupBy] = useState<GroupBy>("none");
-  const [ganttZoom, setGanttZoom] = useState<ZoomLevel>("fit");
-  const [collapsedGanttDays, setCollapsedGanttDays] = useState<ReadonlySet<number>>(new Set());
-  const [ganttNow] = useState(() => new Date());
   const scheduleById = useMemo(() => new Map(schedules.map((schedule) => [Number(schedule.id), schedule])), [schedules]);
-  const ganttOverlaps = useMemo(() => findOverlaps(schedules.map(toCalendarSchedule)), [schedules]);
-  const ganttSchedules = useMemo(() => filteredSchedules.map(toCalendarSchedule), [filteredSchedules]);
-  const ganttVisibleDays = useMemo(
-    () => (ganttSchedules.some((schedule) => schedule.day === "Sunday") ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4, 5]),
-    [ganttSchedules],
+  const calendarSchedules = useMemo(() => schedules.map(toCalendarSchedule), [schedules]);
+  const scopeSchedules = useMemo(
+    () => filteredSchedules === schedules ? calendarSchedules : filteredSchedules.map(toCalendarSchedule),
+    [calendarSchedules, filteredSchedules, schedules],
   );
-  const ganttStandardHours = useMemo(() => currentStandardHours(), []);
-  const ganttDays = useMemo(
-    () => buildGanttDays(ganttSchedules, ganttGroupBy, ganttVisibleDays),
-    [ganttSchedules, ganttGroupBy, ganttVisibleDays],
-  );
-  const ganttTimeWindow = useMemo(() => buildTimeWindow(ganttStandardHours, ganttSchedules), [ganttStandardHours, ganttSchedules]);
+  const ganttOverlaps = useMemo(() => findOverlaps(calendarSchedules), [calendarSchedules]);
 
-  const handleResetFilters = () => {
+  const resetScopeFilters = () => {
     setSelectedSectionId("All");
     setSelectedMode("All");
-    setSearchTerm("");
-    setSorting([]);
-    setViewMode("grid");
     resetPage();
   };
 
+  const handleResetFilters = () => {
+    resetScopeFilters();
+    setSearchTerm("");
+    setSorting([]);
+    setViewMode("grid");
+  };
+
+
+  const filterControls = (
+    <>
+      <select
+        aria-label="Section"
+        value={selectedSectionId}
+        onChange={(event) => { setSelectedSectionId(event.target.value); resetPage(); }}
+        className={filterClass}
+      >
+        <option value="All">All Sections</option>
+        {sections.map((section) => (
+          <option key={section.id} value={section.id}>{section.name}</option>
+        ))}
+      </select>
+      <select
+        aria-label="Mode"
+        value={selectedMode}
+        onChange={(event) => { setSelectedMode(event.target.value); resetPage(); }}
+        className={filterClass}
+      >
+        <option value="All">All Modes</option>
+        <option value="on-site">On-Site</option>
+        <option value="online">Online</option>
+        <option value="field">Field</option>
+      </select>
+      <div className="inline-flex h-9 shrink-0 rounded-xl border border-slate-200 bg-white p-0.5 shadow-sm" role="group" aria-label="View">
+        {([
+          { value: "table", label: "Table", icon: List },
+          { value: "grid", label: "Gantt", icon: GanttChart },
+        ] as const).map(({ value, label, icon: Icon }) => {
+          const active = value === viewMode;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setViewMode(value)}
+              className={`selection-indicator flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${active ? '' : 'text-slate-600 hover:bg-slate-50'}`}
+            >
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+
+  const notices = loadError ? (
+    <LoadErrorBanner message={loadError} onRetry={() => setReloadKey((key) => key + 1)} />
+  ) : schedulesTruncated ? (
+    <TruncatedDataNotice>
+      The department has more class meetings than can be loaded at once, so this timetable may be missing classes.
+    </TruncatedDataNotice>
+  ) : null;
 
   return (
-    <div id="schedules-page">
-      {loadError && (
-        <LoadErrorBanner message={loadError} onRetry={() => setReloadKey((key) => key + 1)} className="mb-4" />
-      )}
-      {!loadError && schedulesTruncated && (
-        <TruncatedDataNotice className="mb-4">
-          The department has more class meetings than can be loaded at once, so this timetable may be missing classes.
-        </TruncatedDataNotice>
-      )}
-      <div id="schedules-list" className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
-            <SearchInput
-              value={searchTerm}
-              onChange={(event) => { setSearchTerm(event.target.value); resetPage(); }}
-              placeholder="Search course, section, room, instructor..."
-              containerClassName="relative w-full sm:w-72"
-              className="!py-2 !text-xs"
-            />
-            <select
-              value={selectedSectionId}
-              onChange={(event) => { setSelectedSectionId(event.target.value); resetPage(); }}
-              className="h-9 px-3 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-[#4e0a10] cursor-pointer"
-            >
-              <option value="All">All Sections</option>
-              {sections.map((section) => (
-                <option key={section.id} value={section.id}>{section.name}</option>
-              ))}
-            </select>
-            <select
-              value={selectedMode}
-              onChange={(event) => { setSelectedMode(event.target.value); resetPage(); }}
-              className="h-9 px-3 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-[#4e0a10] cursor-pointer"
-            >
-              <option value="All">All Modes</option>
-              <option value="on-site">On-Site</option>
-              <option value="online">Online</option>
-              <option value="field">Field</option>
-            </select>
-          <div className="flex items-center gap-2">
-            <div className="inline-flex h-9 rounded-xl border border-slate-200 bg-white p-0.5 shadow-sm" role="group" aria-label="View">
-              {([
-                { value: "table", label: "Table", icon: List },
-                { value: "grid", label: "Gantt", icon: GanttChart },
-              ] as const).map(({ value, label, icon: Icon }) => {
-                const active = value === "table" ? !showGrid : showGrid;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setViewMode(value)}
-                    className={`selection-indicator flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${active ? '' : 'text-slate-600 hover:bg-slate-50'}`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="flex items-center gap-1.5 px-4 h-9 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-xs font-semibold transition-all duration-150 shadow-sm"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Reset
-            </button>
-          </div>
-        </div>
-
-        <div className="border-b border-slate-200 bg-[#C9952A]/10 px-4 py-2.5 text-xs font-semibold text-[#4e0a10]">
-          Simultaneous classes are not necessarily conflicts. Only Instructor, Room, or Section conflicts are marked in red.
-        </div>
-
-        {!showGrid ? (
-          <ScheduleMeetingsTable
-            table={table}
-            conflicts={conflictState}
+    <div id="schedules-page" className="min-w-0">
+      <div id="schedules-list">
+        {showGrid ? (
+          <WeeklyScheduleTimeline
+            schedules={calendarSchedules}
+            scopeSchedules={scopeSchedules}
+            overlaps={ganttOverlaps}
+            semester={semester}
+            standardHours={standardHours}
             isLoading={isLoading}
-            ariaLabel="Department schedules"
-            onRowClick={(row) => setSelectedSchedule(scheduleById.get(Number(row.id)) ?? null)}
+            searchQuery={searchTerm}
+            onSearchChange={changeSearch}
+            filterControls={filterControls}
+            clearScopeFilters={selectedSectionId !== "All" || selectedMode !== "All" ? resetScopeFilters : undefined}
+            notices={notices}
+            onPrint={() => { void printSchedule(); }}
+            isPrinting={isPrinting}
+            onSelect={(meeting) => setSelectedSchedule(scheduleById.get(meeting.id) ?? null)}
+            detailsOpen={selectedSchedule !== null}
           />
-        ) : isLoading ? (
-          <div className="p-4"><Skeleton className="h-[420px] w-full rounded-xl" /></div>
-        ) : ganttSchedules.length === 0 ? (
-          <div className="m-4 min-h-[320px] rounded-2xl border border-dashed border-slate-200 bg-white flex flex-col items-center justify-center text-center p-8">
-            <Calendar className="w-10 h-10 text-slate-300 mb-3" />
-            <h3 className="text-sm font-black text-slate-700">No schedules match the selected filters.</h3>
-            <p className="text-xs font-medium text-slate-400 mt-1">Try another section or class mode.</p>
-          </div>
         ) : (
-          <section aria-label="Gantt timeline" className="p-4">
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-black text-[#4e0a10]">Gantt timeline</h2>
-              <select
-                aria-label="Timeline rows"
-                value={ganttGroupBy}
-                onChange={(event) => setGanttGroupBy(event.target.value as GroupBy)}
-                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
-              >
-                <option value="none">Day only</option>
-                <option value="room">By room</option>
-                <option value="instructor">By instructor</option>
-                <option value="section">By section</option>
-              </select>
-              <select
-                aria-label="Timeline zoom"
-                value={ganttZoom}
-                onChange={(event) => setGanttZoom(event.target.value as ZoomLevel)}
-                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
-              >
-                <option value="fit">Fit</option>
-                <option value="normal">1×</option>
-                <option value="wide">2×</option>
-              </select>
-              <span className="ml-auto text-xs font-semibold text-slate-500">Select a class for details.</span>
+          <>
+            {notices && <div className="mb-4">{notices}</div>}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 p-4">
+                <SearchInput
+                  value={searchTerm}
+                  onChange={(event) => changeSearch(event.target.value)}
+                  placeholder="Search course, section, room, instructor..."
+                  containerClassName="relative min-w-[180px] flex-1"
+                  className="!py-2 !text-xs"
+                />
+                {filterControls}
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Reset
+                </button>
+              </div>
+              <div className="border-b border-slate-200 bg-[#C9952A]/10 px-4 py-2.5 text-xs font-semibold text-[#4e0a10]">
+                Simultaneous classes are not necessarily conflicts. Only Instructor, Room, or Section conflicts are marked in red.
+              </div>
+              <ScheduleMeetingsTable
+                table={table}
+                conflicts={conflictState}
+                isLoading={isLoading}
+                ariaLabel="Department schedules"
+                onRowClick={(row) => setSelectedSchedule(scheduleById.get(Number(row.id)) ?? null)}
+              />
+              <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 bg-slate-50/50 px-6 py-4 text-xs font-semibold text-slate-500">
+                <span className="flex items-center gap-1.5">
+                  <Layers className="h-4 w-4 text-slate-400" />
+                  Read-only department schedule
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="h-4 w-4 text-slate-400" />
+                  {userDeptName}
+                </span>
+              </div>
             </div>
-            <MasterGantt
-              days={ganttDays}
-              timeWindow={ganttTimeWindow}
-              standardHours={ganttStandardHours}
-              groupBy={ganttGroupBy}
-              zoom={ganttZoom}
-              density="comfortable"
-              overlaps={ganttOverlaps}
-              collapsedDays={collapsedGanttDays}
-              onToggleDay={(day) => setCollapsedGanttDays((current) => {
-                const next = new Set(current);
-                if (next.has(day)) next.delete(day);
-                else next.add(day);
-                return next;
-              })}
-              onSelect={(calendarSchedule) => {
-                const schedule = scheduleById.get(calendarSchedule.id);
-                if (schedule) setSelectedSchedule(schedule);
-              }}
-              now={ganttNow}
-              className="h-[420px] min-h-[260px]"
-            />
-          </section>
+          </>
         )}
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-500">
-          <span className="flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-slate-400" />
-            Read-only department schedule
-          </span>
-          <span className="flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            {userDeptName}
-          </span>
-        </div>
       </div>
 
       {selectedSchedule && (

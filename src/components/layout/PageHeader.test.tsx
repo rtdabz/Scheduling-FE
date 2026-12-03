@@ -1,9 +1,10 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import PageHeader from './PageHeader';
 import { deanNav } from '../../navigation/deanNav';
 import { directorNav } from '../../navigation/directorNav';
+import { vpaaNav } from '../../navigation/vpaaNav';
 
 const renderAt = (path: string, nav = deanNav) => render(
   <MemoryRouter initialEntries={[path]}>
@@ -28,5 +29,12 @@ describe('PageHeader', () => {
   it('still titles the sibling page itself', () => {
     renderAt('/dean/schedules');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Schedules');
+  });
+
+  it('names the VPAA course archive in the heading and breadcrumb', () => {
+    renderAt('/curriculum/archived-courses', vpaaNav);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Archived Courses');
+    const breadcrumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    expect(breadcrumb.queryByText('Archived Courses')).not.toBeNull();
   });
 });

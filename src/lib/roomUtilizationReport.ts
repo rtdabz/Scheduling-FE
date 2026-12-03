@@ -42,8 +42,8 @@ type Meeting = Pick<
 
 const roundHours = (minutes: number) => Math.round((minutes / 60) * 10) / 10;
 
-const meetingsFor = (room: RoomRef, schedules: Meeting[]) =>
-  schedules.filter((s) => (s.roomId && s.roomId === room.id) || (s.roomName && s.roomName === room.name));
+export const roomMeetingsFor = (room: RoomRef, schedules: Meeting[]) =>
+  schedules.filter((s) => s.roomId && room.id ? s.roomId === room.id : s.roomName === room.name);
 
 const dayIndexOf = (meeting: Meeting) =>
   Number.isInteger(meeting.dayIndex) ? meeting.dayIndex : dayNameToIndex(meeting.day);
@@ -66,7 +66,7 @@ const freeWindows = (booked: [number, number][]): string[] => {
  * operating hours (the scheduler's time grid).
  */
 export function summarizeRoomUtilization(room: RoomRef, schedules: Meeting[]): RoomUtilizationSummary {
-  const meetings = meetingsFor(room, schedules);
+  const meetings = roomMeetingsFor(room, schedules);
   const minutesPerSlot = slotMinutes();
   const hasSunday = meetings.some((m) => dayIndexOf(m) === WEEKDAY_COUNT);
   const dayCount = hasSunday ? WEEKDAY_COUNT + 1 : WEEKDAY_COUNT;

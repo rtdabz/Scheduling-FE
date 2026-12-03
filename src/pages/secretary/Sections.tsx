@@ -19,9 +19,8 @@ import {
 } from '@tanstack/react-table';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import api from '../../lib/api';
-import { apiErrorMessage } from '../../lib/apiError';
+import { apiErrorMessage, apiErrorStatus } from '../../lib/apiError';
 import { getStoredUser, hasStoredCapability, officeCanManageProgram, officeManagesNoProgram, PROGRAM_HEAD_MANAGED_MESSAGE } from '../../lib/storedUser';
-import { getCachedData, hasCachedData, loadCachedData, setCachedData } from '../../lib/dataCache';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import { invalidateCacheGroups } from '../../lib/cacheGroups';
 import SectionModal from './SectionModal';
@@ -74,13 +73,6 @@ interface ApiSection {
   updated_at: string;
 }
 
-interface SectionsPageData {
-  sections: Section[];
-  departments: Department[];
-  programs: Program[];
-  activeSemester: Semester | null;
-}
-
 const YEAR_LEVEL_OPTIONS = [
   { value: 'all', label: 'All' },
   { value: '1', label: '1st Year' },
@@ -106,16 +98,14 @@ const mapApiSection =(s: ApiSection): Section => ({
 export default function SecretarySections() {
   const { toast } = useToast();
   const user = getStoredUser();
-  const sectionsCacheKey = `page:sections:v2:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}`;
-  const cachedSectionsData = getCachedData<SectionsPageData>(sectionsCacheKey);
-  const [sections, setSections] = useState<Section[]>(cachedSectionsData?.sections ?? []);
-  const [departments, setDepartments] = useState<Department[]>(cachedSectionsData?.departments ?? []);
-  const [programs, setPrograms] = useState<Program[]>(cachedSectionsData?.programs ?? []);
-  const [activeSemester, setActiveSemester] = useState<Semester | null>(cachedSectionsData?.activeSemester ?? null);
-  const [createSemester, setCreateSemester] = useState<Semester | null>(null);
+  const [sections, setSections] = useState<Section[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [activeSemester, setActiveSemester] = useState<Semester | null>(null);
+  const [formSemester, setFormSemester] = useState<Semester | null>(null);
   const loadRevision = useRef(0);
   const discardSectionLoad = useCallback(() => { loadRevision.current++; }, []);
-  const [isLoading, setIsLoading] = useState(!hasCachedData(sectionsCacheKey));
+  const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   const isVpaa = user?.role?.toLowerCase() === 'vpaa';
@@ -185,78 +175,76 @@ export default function SecretarySections() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [idToDelete, setIdToDelete] = useState<number | null>(null);
+  const [sectionToDelete, setSectionToDelete] = useState<Section | null>(null);
 
-  const fetchData = useCallback(async (forceRefresh = false) => {
+  const fetchData = useCallback(async (verify = true) => {
     const revision = ++loadRevision.current;
+    if (verify) {
+      setIsLoading(true);
+      setActiveSemester(null);
+    }
     try {
-      const data = await loadCachedData<SectionsPageData>(sectionsCacheKey, async () => {
-        const [sectionsRes, deptsRes, semester, programsRes] = await Promise.all([
-          api.get<ApiSection[]>('/sections'),
-          api.get<Department[]>('/departments'),
-          api.get<Semester>('/semesters/active').then(({ data }) => data).catch((error: unknown) => {
-            if ((error as { response?: { status?: number } })?.response?.status === 404) return null;
-            throw error;
-          }),
-          api.get<Program[]>('/programs')
-        ]);
-        return {
-          sections: sectionsRes.data.map(mapApiSection),
-          departments: deptsRes.data,
-          activeSemester: semester,
-          programs: programsRes.data,
-        };
-      }, forceRefresh);
+      const [deptsRes, semester, programsRes] = await Promise.all([
+        api.get<Department[]>('/departments'),
+        api.get<Semester>('/semesters/active').then(({ data }) => data).catch((error: unknown) => {
+          if (apiErrorStatus(error) === 404) return null;
+          throw error;
+        }),
+        api.get<Program[]>('/programs')
+      ]);
       if (revision !== loadRevision.current) return;
-      setSections(data.sections);
-      setDepartments(data.departments);
-      setActiveSemester(data.activeSemester);
-      setPrograms(data.programs);
+      const records = semester?.id
+        ? (await api.get<ApiSection[]>('/sections', { params: { semester_id: semester.id } })).data
+        : [];
+      if (revision !== loadRevision.current) return;
+      setSections(records.filter((section) => Number(section.semester_id) === Number(semester?.id)).map(mapApiSection));
+      setDepartments(deptsRes.data);
+      setActiveSemester(semester?.id ? semester : null);
+      setPrograms(programsRes.data);
       setLoadError(false);
     } catch {
       if (revision !== loadRevision.current) return;
+      setActiveSemester(null);
       setLoadError(true);
       toast.error('Error', 'Failed to load sections, departments, and semesters data.');
     } finally {
       if (revision === loadRevision.current) setIsLoading(false);
     }
-  }, [sectionsCacheKey, toast]);
+  }, [toast]);
 
   useEffect(() => {
-    void fetchData();
-    return discardSectionLoad;
+    const timer = window.setTimeout(() => { void fetchData(); }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      discardSectionLoad();
+    };
   }, [discardSectionLoad, fetchData]);
 
-  useLiveRefresh(['sections', 'departments', 'settings'], () => { void fetchData(true); }, true);
+  useLiveRefresh(['sections', 'departments', 'settings'], (topics) => {
+    void fetchData(topics.length === 0 || topics.includes('settings'));
+  }, true);
 
-  const handleEditClick = (section: Section) => {
+  const handleEditClick = useCallback((section: Section) => {
     setEditingId(section.id);
+    setFormSemester(section.academic_semester ?? activeSemester);
     setIsEditMode(true);
     setIsModalOpen(true);
-  };
-
-  const triggerDeleteConfirmation = (id: number) => {
-    setIdToDelete(id);
-    setIsDeleteModalOpen(true);
-  };
+  }, [activeSemester]);
 
   const confirmDeleteSection = async () => {
-    if (idToDelete !== null) {
+    if (sectionToDelete !== null) {
       try {
-        await api.delete(`/sections/${idToDelete}`);
-        invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards');
-        setSections(prev => {
-          const nextSections = prev.filter(s => s.id !== idToDelete);
-          setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, activeSemester });
-          return nextSections;
+        await api.delete(`/sections/${sectionToDelete.id}`, {
+          params: { expected_active_semester_id: sectionToDelete.semester_id },
         });
+        invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards', 'assignments', 'faculty', 'rooms');
+        setSections(prev => prev.filter(s => s.id !== sectionToDelete.id));
         toast.success('Deleted', 'Section deleted successfully');
       } catch (error) {
         toast.error('Delete Failed', apiErrorMessage(error, 'Failed to delete section.'));
+        if (apiErrorStatus(error) === 409) void fetchData(true);
       } finally {
-        setIsDeleteModalOpen(false);
-        setIdToDelete(null);
+        setSectionToDelete(null);
       }
     }
   };
@@ -268,19 +256,19 @@ export default function SecretarySections() {
   ) => {
     if (isEditMode && editingId !== null) {
       const payload = {
+        expected_active_semester_id: formSemester?.id,
         section_name: secName,
         year_level: yrLevel,
         department_id: deptId,
         program_id: programId,
       };
-      const res = await api.put<ApiSection>(`/sections/${editingId}`, payload);
+      const res = await api.put<ApiSection>(`/sections/${editingId}`, payload).catch((error: unknown) => {
+        if (apiErrorStatus(error) === 409) void fetchData(true);
+        throw error;
+      });
       const updatedSection = mapApiSection(res.data);
       invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards');
-      setSections((prev) => {
-        const nextSections = prev.map((s) => (s.id === editingId ? updatedSection : s));
-        setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, activeSemester });
-        return nextSections;
-      });
+      setSections(prev => prev.map(s => s.id === editingId ? updatedSection : s));
       toast.success('Updated', 'Section updated successfully');
     }
   };
@@ -290,7 +278,7 @@ export default function SecretarySections() {
     deptId: number, programId: number
   ) => {
     const batchPayload = {
-      expected_active_semester_id: createSemester?.id ?? null,
+      expected_active_semester_id: formSemester?.id ?? null,
       sections: batchSections.map((s) => ({
         section_name: s.section_name,
         year_level: s.year_level,
@@ -299,16 +287,12 @@ export default function SecretarySections() {
       })),
     };
     const res = await api.post<{ message: string; sections: ApiSection[] }>('/sections/batch', batchPayload).catch((error: unknown) => {
-      if ((error as { response?: { status?: number } })?.response?.status === 409) void fetchData(true);
+      if (apiErrorStatus(error) === 409) void fetchData(true);
       throw error;
     });
     const createdSections = res.data.sections.map(mapApiSection);
     invalidateCacheGroups('sections', 'schedules', 'approvals', 'dashboards');
-    setSections((prev) => {
-      const nextSections = [...createdSections, ...prev];
-      setCachedData<SectionsPageData>(sectionsCacheKey, { sections: nextSections, departments, programs, activeSemester });
-      return nextSections;
-    });
+    setSections(prev => [...createdSections, ...prev]);
     toast.success('Sections Saved', res.data.message || `${createdSections.length} sections created successfully.`);
   };
 
@@ -380,7 +364,7 @@ export default function SecretarySections() {
                 <TableActionButton
                   label="Delete"
                   variant="delete"
-                  onClick={() => triggerDeleteConfirmation(row.original.id)}
+                  onClick={() => setSectionToDelete(row.original)}
                 >
                   <Trash2 size={17} />
                 </TableActionButton>
@@ -395,7 +379,7 @@ export default function SecretarySections() {
 
       return cols;
     },
-    [canManageSections, isVpaa]
+    [canManageSections, handleEditClick, isVpaa]
   );
 
   const table = useReactTable<Section>({
@@ -501,7 +485,7 @@ export default function SecretarySections() {
               onClick={() => {
                 setIsEditMode(false);
                 setEditingId(null);
-                setCreateSemester(activeSemester);
+                setFormSemester(activeSemester);
                 setIsModalOpen(true);
               }}
               className="bg-[#5A1220] text-white px-5 py-2.5 rounded-xl hover:bg-[#410b15] hover:scale-[1.02] transition-all duration-200 flex items-center justify-center gap-1.5 font-bold text-xs shadow-md cursor-pointer ml-auto sm:ml-0 whitespace-nowrap"
@@ -546,7 +530,7 @@ export default function SecretarySections() {
         isOpen={isModalOpen}
         isEditMode={isEditMode}
         editingSection={sections.find((s) => s.id === editingId)}
-        activeSemester={isEditMode ? activeSemester : createSemester}
+        activeSemester={formSemester}
         departments={departments}
         programs={selectablePrograms}
         userDepartmentId={user?.department_id}
@@ -558,13 +542,13 @@ export default function SecretarySections() {
       />
 
       <ConfirmModal
-        isOpen={isDeleteModalOpen}
+        isOpen={sectionToDelete !== null}
         eyebrow="Delete Record"
         title="Delete Section"
-        message="Are you sure you want to permanently delete this section? This action cannot be undone."
+        message="Permanently delete this section and all its scheduled classes? This action cannot be undone."
         confirmLabel="Delete"
         variant="danger"
-        onCancel={() => setIsDeleteModalOpen(false)}
+        onCancel={() => setSectionToDelete(null)}
         onConfirm={confirmDeleteSection}
       />
     </div>

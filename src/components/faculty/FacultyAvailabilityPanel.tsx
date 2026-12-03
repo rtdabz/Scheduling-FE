@@ -4,10 +4,13 @@ import api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { FULL_DAY_NAMES, formatTime12h } from '../../lib/timeGrid';
 import { summarizeWeek } from '../../lib/availabilityWindows';
-import { publishLiveTopics } from '../../lib/liveUpdates';
+import { publishSavedInstructorAvailability } from '../../lib/instructorAvailabilitySync';
 import FacultyAvailabilityEditor from './FacultyAvailabilityEditor';
+import { ModalNotice } from '../ui/ModalForm';
 import Skeleton from '../ui/Skeleton';
-import type { AvailabilityResponse, AvailabilityWindow } from './facultyAvailability';
+import type { AvailabilityResponse } from './facultyAvailability';
+
+const AVAILABILITY_LOAD_TIMEOUT_MS = 15_000;
 
 interface FacultyAvailabilityPanelProps {
   facultyId: number;
@@ -24,39 +27,42 @@ export default function FacultyAvailabilityPanel({
   canEdit = false,
   onNotify,
 }: FacultyAvailabilityPanelProps) {
-  const [windows, setWindows] = useState<AvailabilityWindow[]>([]);
-  const [standardWindows, setStandardWindows] = useState<AvailabilityWindow[]>([]);
-  const [openingTime, setOpeningTime] = useState('07:00:00');
-  const [closingTime, setClosingTime] = useState('21:00:00');
-  const [isLoading, setIsLoading] = useState(true);
+  const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setLoadError('Loading availability is taking longer than expected. Try again.');
+    }, AVAILABILITY_LOAD_TIMEOUT_MS);
 
     const load = async () => {
       try {
-        const res = await api.get<AvailabilityResponse>(`/faculties/${facultyId}/availabilities`);
-        if (!active) return;
-        setWindows(res.data?.availabilities ?? []);
-        setStandardWindows(res.data?.standard_availabilities ?? []);
-        if (res.data?.opening_time) setOpeningTime(res.data.opening_time);
-        if (res.data?.closing_time) setClosingTime(res.data.closing_time);
-        setLoadError('');
+        const res = await api.get<AvailabilityResponse>(`/faculties/${facultyId}/availabilities`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setAvailability(res.data);
       } catch (err) {
-        if (active) setLoadError(apiErrorMessage(err, 'Failed to load availability windows.'));
+        if (!controller.signal.aborted) setLoadError(apiErrorMessage(err, 'Failed to load availability windows.'));
       } finally {
-        if (active) setIsLoading(false);
+        window.clearTimeout(timeout);
       }
     };
 
     void load();
 
     return () => {
-      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [facultyId]);
+  }, [facultyId, loadAttempt]);
+
+  const windows = availability?.availabilities ?? [];
+  const standardWindows = availability?.standard_availabilities ?? [];
+  const existingConflicts = availability?.existing_conflicts ?? [];
+  const currentEmployment = availability?.employment_type ?? employmentType;
 
   const byDay = FULL_DAY_NAMES.map((label, dayIndex) => ({
     label,
@@ -67,7 +73,7 @@ export default function FacultyAvailabilityPanel({
   }));
 
   const hasAddedWindows = windows.length > 0;
-  const employmentLabel = employmentType === 'part-time' ? 'part-time' : 'full-time';
+  const employmentLabel = currentEmployment === 'part-time' ? 'part-time' : 'full-time';
 
   return (
     <div className="space-y-2">
@@ -75,13 +81,13 @@ export default function FacultyAvailabilityPanel({
         <div className="flex items-center gap-2 text-xs font-bold text-gray-600 uppercase tracking-wider font-sans">
           <CalendarClock size={14} className="text-gray-400" />
           <span>Availability</span>
-          {employmentType === 'part-time' && (
+          {currentEmployment === 'part-time' && (
             <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-amber-700">
               Part-time
             </span>
           )}
         </div>
-        {canEdit && !isLoading && !loadError && (
+        {canEdit && availability && !loadError && (
           <button
             type="button"
             onClick={() => setIsEditorOpen(true)}
@@ -93,15 +99,20 @@ export default function FacultyAvailabilityPanel({
         )}
       </div>
 
-      {isLoading ? (
-        <div className="space-y-2 rounded-xl border border-gray-100 bg-white p-3" aria-busy="true" aria-label="Loading availability">
+      {loadError ? (
+        <ModalNotice tone="error" role="alert">
+          <p>{loadError}</p>
+          <button type="button" className="mt-2 font-bold underline" onClick={() => {
+            setLoadError('');
+            setLoadAttempt(attempt => attempt + 1);
+          }}>Retry</button>
+        </ModalNotice>
+      ) : !availability ? (
+        <div className="space-y-2 rounded-xl border border-gray-100 bg-white p-3" role="status" aria-busy="true">
+          <p className="text-xs font-semibold text-slate-600">Loading availability…</p>
           <Skeleton className="h-3 w-32" />
           <Skeleton className="h-3 w-3/4" />
         </div>
-      ) : loadError ? (
-        <p className="rounded-xl border border-red-100 bg-red-50 p-3 text-[11px] font-semibold text-red-600">
-          {loadError}
-        </p>
       ) : (
         <div className="divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-100 bg-white font-sans">
           <div className="space-y-0.5 px-3 py-2 text-xs">
@@ -138,29 +149,38 @@ export default function FacultyAvailabilityPanel({
         </div>
       )}
 
-      {isEditorOpen && (
+      {existingConflicts.length > 0 && (
+        <ModalNotice tone="warning" role="status">
+          <p className="font-bold">Earlier assignment conflicts still need review</p>
+          <ul className="mt-1 list-disc pl-4">
+            {existingConflicts.map(conflict => (
+              <li key={conflict.schedule_id}>
+                {[conflict.course_code, conflict.section_name].filter(Boolean).join(' ') || 'Class'} · {conflict.day} {formatTime12h(conflict.start_time)}–{formatTime12h(conflict.end_time)}
+              </li>
+            ))}
+          </ul>
+        </ModalNotice>
+      )}
+
+      {isEditorOpen && availability && (
         <FacultyAvailabilityEditor
           facultyId={facultyId}
           facultyName={facultyName}
-          employmentType={employmentType}
-          windows={windows}
-          standardWindows={standardWindows}
-          openingTime={openingTime}
-          closingTime={closingTime}
+          availability={availability}
           onClose={() => setIsEditorOpen(false)}
+          onLatest={setAvailability}
           onSaved={saved => {
-            setWindows(saved);
-            // Assignment and scheduler pages hold their own copy of each instructor's windows.
-            publishLiveTopics(['faculty', 'assignments', 'schedules']);
+            setAvailability(saved);
+            const count = saved.availabilities.length;
+            publishSavedInstructorAvailability(saved);
             onNotify?.(
               'success',
               'Availability Saved',
-              saved.length === 0
+              count === 0
                 ? `${facultyName} now follows the default ${employmentLabel} hours only.`
-                : `${saved.length} added window${saved.length === 1 ? '' : 's'} saved for ${facultyName}, on top of the default hours.`
+                : `${count} added window${count === 1 ? '' : 's'} saved for ${facultyName}, on top of the default hours.`
             );
           }}
-          onError={message => onNotify?.('error', 'Availability', message)}
         />
       )}
     </div>

@@ -1,3 +1,4 @@
+import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { useState, useEffect, useMemo } from 'react';
 import { useToast } from '../../context/ToastContext';
 import DataTable from '../../components/ui/DataTable';
@@ -100,7 +101,7 @@ const YEAR_FILTERS = [
 export default function CourseManager() {
   const { toast } = useToast();
   const user = getStoredUser();
-  const coursesCacheKey = `page:courses:v2:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}`;
+  const coursesCacheKey = `page:courses:v2:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}` + useActiveSemesterCacheSuffix();
   
   const [courses, setCourses] = useState<Course[]>(() => {
     const cached = getCachedData<CoursesPageData>(coursesCacheKey);

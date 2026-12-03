@@ -1,17 +1,24 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../context/ToastContext';
+import api from '../../lib/api';
 import { clearDataCache } from '../../lib/dataCache';
 import SecretaryDashboardPage from './SecretaryDashboardPage';
 
 vi.mock('../../lib/api', () => ({ default: { get: vi.fn(() => new Promise(() => {})) } }));
+vi.mock('../vpaa/calendar/DashboardGantt', () => ({
+  default: ({ schedules }: { schedules: { section_id: number }[] }) => (
+    <div data-testid="dashboard-timetable">{schedules.map(schedule => schedule.section_id).join(',')}</div>
+  ),
+}));
 
 afterEach(cleanup);
 beforeEach(() => {
   clearDataCache();
   sessionStorage.clear();
   localStorage.clear();
+  vi.mocked(api.get).mockClear();
 });
 
 const roles = ['secretary', 'director', 'program_head'] as const;
@@ -33,4 +40,21 @@ it('keeps the restricted office overview free of a timetable', () => {
   const { container } = render(<MemoryRouter><ToastProvider><SecretaryDashboardPage /></ToastProvider></MemoryRouter>);
   expect(container.querySelector('[data-skeleton="panel-overview"]')).toBeTruthy();
   expect(container.querySelector('[data-skeleton="timetable"]')).toBeNull();
+});
+
+it('shows only the Program Head’s own sections in the dashboard timetable', async () => {
+  localStorage.setItem('user', JSON.stringify({
+    id: 8, role: 'program_head', department_id: 6, program_id: 8, permissions: ['schedule.view'],
+  }));
+  const meeting = { department_id: 6, semester_id: 1, day: 'Monday', start_time: '08:00', end_time: '09:00', status: 'approved' };
+  vi.mocked(api.get).mockResolvedValueOnce({ data: {
+    active_semester: { id: 1 },
+    sections: [{ id: 10, department_id: 6, program_id: 8 }, { id: 11, department_id: 6, program_id: 9 }],
+    schedules: [{ ...meeting, id: 20, section_id: 10 }, { ...meeting, id: 21, section_id: 11 }],
+  } });
+
+  render(<MemoryRouter><ToastProvider><SecretaryDashboardPage role="program_head" /></ToastProvider></MemoryRouter>);
+
+  expect((await screen.findByTestId('dashboard-timetable')).textContent).toBe('10');
+  expect(api.get).toHaveBeenCalledWith('/initial-data', { params: expect.objectContaining({ schedule_scope: 'program' }) });
 });

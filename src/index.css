@@ -84,6 +84,25 @@
 }
 
 @layer utilities {
+  .grid-card-accent {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .grid-card-accent::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1;
+    height: 0.25rem;
+    pointer-events: none;
+    background: linear-gradient(to right, #5a1220, #8a2434, var(--color-accent));
+  }
+
+  .grid-card-accent.animate-pulse::before {
+    opacity: 0.4;
+  }
+
   @keyframes skeleton-shimmer {
     0% {
       background-position: 200% 0;

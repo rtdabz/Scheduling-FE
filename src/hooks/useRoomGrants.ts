@@ -3,9 +3,6 @@ import { useLiveRevision } from './useLiveRefresh';
 import { hasStoredCapability } from '../lib/storedUser';
 import { fetchRoomOccupancy, type RoomOccupancyBlock } from '../lib/roomRequests';
 
-/** Keyed by semester and room; a missing semester means the server's active one. */
-const grantCache = new Map<string, RoomOccupancyBlock[]>();
-
 export interface RoomGrantsState {
   grants: RoomOccupancyBlock[];
   /** True once grants are known, or once loading them has failed. */
@@ -17,34 +14,33 @@ export interface RoomGrantsState {
   retry: () => void;
 }
 
-export function useRoomGrants(roomId: number | null, semesterId?: number | null): RoomGrantsState {
-  const [, setRevision] = useState(0);
+export function useRoomGrants(roomId: number | null, semesterId: number | null): RoomGrantsState {
+  const [snapshot, setSnapshot] = useState<{ key: string; grants: RoomOccupancyBlock[] } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const liveRevision = useLiveRevision(['rooms', 'schedules', 'settings']);
   const canSeeGrants = hasStoredCapability(['room.request', 'room.review_requests', 'schedule.create']);
-  const enabled = canSeeGrants && roomId !== null;
-  const key = roomId === null ? null : `${semesterId ?? 'active'}:${roomId}`;
+  const key = canSeeGrants && roomId !== null && semesterId !== null ? `${semesterId}:${roomId}` : null;
 
   useEffect(() => {
-    if (!enabled || roomId === null || key === null) return;
+    if (key === null || roomId === null || semesterId === null) return;
     let active = true;
     fetchRoomOccupancy(roomId, semesterId)
       .then((data) => {
-        grantCache.set(key, data.occupied.filter((block) => block.kind === 'grant'));
         if (!active) return;
+        if (Number(data.semester?.id) !== semesterId) throw new Error('Room grants belong to a different semester');
+        setSnapshot({ key, grants: data.occupied.filter((block) => block.kind === 'grant') });
         setFailedKey((current) => (current === key ? null : current));
-        setRevision((value) => value + 1);
       })
       .catch(() => { if (active) setFailedKey(key); });
     return () => { active = false; };
-  }, [enabled, roomId, semesterId, key, liveRevision, attempt]);
+  }, [roomId, semesterId, key, liveRevision, attempt]);
 
-  const cached = key !== null ? grantCache.get(key) : undefined;
-  const failed = enabled && key !== null && failedKey === key;
+  const cached = key === snapshot?.key ? snapshot.grants : undefined;
+  const failed = key !== null && failedKey === key;
   return {
-    grants: enabled ? cached ?? EMPTY : EMPTY,
-    ready: !enabled || cached !== undefined || failed,
+    grants: cached ?? EMPTY,
+    ready: key === null || cached !== undefined || failed,
     error: failed && cached === undefined,
     stale: failed && cached !== undefined,
     retry: () => setAttempt((value) => value + 1),

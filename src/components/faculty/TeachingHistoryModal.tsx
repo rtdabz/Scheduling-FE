@@ -6,6 +6,7 @@ import api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { fullSemesterLabel } from '../../lib/semesterLabel';
 import Skeleton from '../ui/Skeleton';
+import { useActiveSemester } from '../../hooks/useActiveSemester';
 
 interface TeachingHistoryCourse {
   course_id: number;
@@ -37,14 +38,22 @@ interface TeachingHistoryModalProps {
 }
 
 const SEMESTERS_PER_PAGE = 3;
+const EMPTY_SEMESTERS: TeachingHistorySemester[] = [];
+const periodKey = (term: TeachingHistorySemester) => `${term.semester_id}:${term.academic_year}:${term.semester}`;
 
 export default function TeachingHistoryModal({ facultyId, facultyName, onClose }: TeachingHistoryModalProps) {
-  const [semesters, setSemesters] = useState<TeachingHistorySemester[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [pageIndex, setPageIndex] = useState(0);
+  const { semester: activeSemester, revision } = useActiveSemester();
+  const [snapshot, setSnapshot] = useState<(TeachingHistoryResponse & { revision: number }) | null>(null);
+  const [failure, setFailure] = useState<{ facultyId: number; revision: number; message: string } | null>(null);
+  const [anchor, setAnchor] = useState<{ facultyId: number; period: string } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
+  const currentHistory = snapshot?.faculty_id === facultyId ? snapshot : null;
+  const semesters = currentHistory?.semesters ?? EMPTY_SEMESTERS;
+  const loadError = failure?.facultyId === facultyId && failure.revision === revision ? failure.message : '';
+  const isLoading = currentHistory === null && !loadError;
+  const anchorIndex = anchor?.facultyId === facultyId ? semesters.findIndex(term => periodKey(term) === anchor.period) : -1;
+  const pageIndex = anchorIndex < 0 ? 0 : Math.floor(anchorIndex / SEMESTERS_PER_PAGE);
   const pageCount = Math.max(1, Math.ceil(semesters.length / SEMESTERS_PER_PAGE));
   const start = pageIndex * SEMESTERS_PER_PAGE;
   const visibleSemesters = semesters.slice(start, start + SEMESTERS_PER_PAGE);
@@ -52,36 +61,34 @@ export default function TeachingHistoryModal({ facultyId, facultyName, onClose }
   const canNext = pageIndex < pageCount - 1;
 
   const goToPage = (index: number) => {
-    setPageIndex(index);
+    const first = semesters[index * SEMESTERS_PER_PAGE];
+    if (!first) return;
+    setAnchor(index === 0 ? null : { facultyId, period: periodKey(first) });
     // The dialog body is the scroll container.
     bodyRef.current?.parentElement?.scrollTo?.({ top: 0 });
   };
 
   useEffect(() => {
-    let active = true;
-
+    const controller = new AbortController();
     const load = async () => {
       try {
-        const res = await api.get<TeachingHistoryResponse>(`/faculties/${facultyId}/teaching-history`);
-        if (!active) return;
-        setSemesters(res.data?.semesters ?? []);
-        setPageIndex(0);
-        setLoadError('');
+        const { data } = await api.get<TeachingHistoryResponse>(`/faculties/${facultyId}/teaching-history`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (Number(data?.faculty_id) !== facultyId) throw new Error('Teaching history belongs to another instructor.');
+        setSnapshot({ faculty_id: facultyId, semesters: data.semesters ?? [], revision });
+        setFailure(null);
       } catch (err) {
-        if (active) setLoadError(apiErrorMessage(err, 'Failed to load teaching history.'));
-      } finally {
-        if (active) setIsLoading(false);
+        if (!controller.signal.aborted) setFailure({ facultyId, revision, message: apiErrorMessage(err, 'Failed to load teaching history.') });
       }
     };
-
     void load();
+    return () => controller.abort();
+  }, [facultyId, revision]);
 
-    return () => {
-      active = false;
-    };
-  }, [facultyId]);
-
-  const hasHistory = !isLoading && !loadError && semesters.length > 0;
+  const hasHistory = semesters.length > 0;
+  const isCurrent = (term: TeachingHistorySemester) => activeSemester === undefined
+    ? currentHistory?.revision === revision && term.is_active
+    : activeSemester !== null && term.semester_id === activeSemester.id && term.academic_year === activeSemester.academic_year && term.semester === activeSemester.semester;
 
   return (
     <Modal
@@ -107,6 +114,7 @@ export default function TeachingHistoryModal({ facultyId, facultyName, onClose }
       </> : undefined}
     >
         <div ref={bodyRef} className="space-y-3 px-4 py-4 sm:px-5 sm:py-5">
+          {loadError && <ModalNotice tone="error" role="alert">{loadError}</ModalNotice>}
           {isLoading ? (
             [0, 1].map((key) => (
               <div key={key} className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
@@ -115,19 +123,17 @@ export default function TeachingHistoryModal({ facultyId, facultyName, onClose }
                 <Skeleton className="h-3 w-2/3" />
               </div>
             ))
-          ) : loadError ? (
-            <ModalNotice tone="error" role="alert">{loadError}</ModalNotice>
           ) : semesters.length === 0 ? (
-            <ModalState title="No teaching history yet" icon={<History size={32} />}>
+            !loadError && <ModalState title="No teaching history yet" icon={<History size={32} />}>
               No teaching assignments are recorded for this instructor.
             </ModalState>
           ) : (
             visibleSemesters.map((semester) => (
-              <section key={semester.semester_id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <section key={periodKey(semester)} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3 py-2">
                   <h3 className="flex items-center gap-2 text-xs font-black text-slate-900">
                     {fullSemesterLabel(semester)}
-                    {semester.is_active && (
+                    {isCurrent(semester) && (
                       <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">Current</span>
                     )}
                   </h3>

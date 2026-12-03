@@ -315,13 +315,12 @@ describe("courseClassConfig", () => {
       { id: 4, room_code: "GYM", room_type: "field" },
     ];
 
-    // Only courses without laboratory requirements may choose Field placement.
     // A major without laboratory units never takes a laboratory, even one flagged for lecture use.
     expect(compatibleRoomOptions(lectureCourse, baseConfig, false, rooms).map((r) => r.room_code)).toEqual(["LEC 1", "GYM"]);
     expect(
       compatibleRoomOptions({ ...lectureCourse, roomTypeRequired: "laboratory" }, baseConfig, false, rooms).map((r) => r.room_code),
-    ).toEqual(["LEC 1"]);
-    expect(compatibleRoomOptions(integratedCourse, baseConfig, false, rooms).map((r) => r.room_code)).toEqual(["LAB 1", "LAB 2"]);
+    ).toEqual(["LEC 1", "GYM"]);
+    expect(compatibleRoomOptions(integratedCourse, baseConfig, false, rooms).map((r) => r.room_code)).toEqual(["LAB 1", "LAB 2", "GYM"]);
     expect(compatibleRoomOptions(lectureCourse, { ...baseConfig, delivery: "online" }, false, rooms)).toEqual([]);
     // A course already on the field list keeps its classrooms: clearing the
     // field room is how it goes back to being a regular class.

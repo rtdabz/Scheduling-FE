@@ -1,10 +1,12 @@
 import api from './api';
 import type { RoomRequestStatus, RoomRequestWindow } from './roomRequests';
 import {
+  mapApiScheduleToItem,
   mapInitialData,
   type InitialDataResponse,
   type SchedulerCacheData,
 } from '../pages/ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
+import type { ScheduleItem } from '../pages/ClassSchedules/SchedulerPanel/types';
 
 export interface ReportProgram {
   id: number;
@@ -12,6 +14,7 @@ export interface ReportProgram {
   name: string;
   complete_section_count: number;
   instructor_count: number;
+  room_booking_count?: number;
 }
 
 export interface ReportDepartment {
@@ -23,6 +26,7 @@ export interface ReportDepartment {
   can_print_department: boolean;
   complete_section_count: number;
   instructor_count: number;
+  room_booking_count?: number;
   programs: ReportProgram[];
 }
 
@@ -47,6 +51,7 @@ export interface RoomReportSummary {
   total_laboratories: number;
   unavailable_rooms: number;
   rooms?: InitialDataResponse['rooms'];
+  borrowed_rooms?: InitialDataResponse['rooms'];
   requests: {
     id: number;
     semester_id?: number | null;
@@ -63,17 +68,14 @@ export interface RoomReportSummary {
 
 export interface ReportData extends SchedulerCacheData {
   roomSummary?: RoomReportSummary;
+  roomBookings?: ScheduleItem[];
   terms?: ReportTerm[];
 }
 
-export const fetchReportsOverview = async (semesterId: number | null = null): Promise<ReportsOverview> =>
+export const fetchReportsOverview = async (semesterId: number | 'active' | null = null): Promise<ReportsOverview> =>
   (await api.get<ReportsOverview>('/reports', {
     params: semesterId === null ? undefined : { semester_id: semesterId },
   })).data;
-
-/** The term a report opens on: the active term when it has approved data, otherwise the newest one. */
-export const defaultReportTerm = (terms: ReportTerm[]): ReportTerm | null =>
-  terms.find((term) => term.is_active) ?? terms[0] ?? null;
 
 export const fetchReportData = async (
   departmentId: number,
@@ -83,13 +85,20 @@ export const fetchReportData = async (
   const params: Record<string, number> = {};
   if (programId !== null) params.program_id = programId;
   if (semesterId !== null) params.semester_id = semesterId;
-  const response = await api.get<InitialDataResponse & { room_summary?: RoomReportSummary; terms?: ReportTerm[] }>(`/reports/departments/${departmentId}`, {
+  const response = await api.get<InitialDataResponse & {
+    room_summary?: RoomReportSummary & { bookings?: InitialDataResponse['schedules'] };
+    terms?: ReportTerm[];
+  }>(`/reports/departments/${departmentId}`, {
     params: Object.keys(params).length ? params : undefined,
   });
+  if (semesterId !== null && Number(response.data.active_semester?.id) !== semesterId) {
+    throw new Error('The report did not match the selected academic term.');
+  }
 
   return {
     ...mapInitialData(response.data, { isVpaa: true, includeAllTerms: semesterId === null }),
     roomSummary: response.data.room_summary,
+    roomBookings: response.data.room_summary?.bookings?.map(mapApiScheduleToItem),
     terms: response.data.terms,
   };
 };

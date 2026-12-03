@@ -65,6 +65,7 @@ export interface ResolutionOutcome {
 export interface ResolutionRequest {
   action: ResolutionAction;
   schedule_id: number;
+  expected_active_semester_id?: number;
   day?: string;
   start_time?: string;
   end_time?: string;

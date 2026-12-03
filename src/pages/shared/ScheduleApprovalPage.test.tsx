@@ -17,12 +17,17 @@ const mocks = vi.hoisted(() => ({
   // Live updates the page subscribes to; lifecycle tests bump the revision as a real live event would.
   live: { revision: 0, listeners: new Set<() => void>() },
   // The props the schedule preview last rendered with, so a test can call a callback it held earlier.
-  preview: null as null | { onApprove: () => void; onReject: () => void },
+  preview: null as PreviewProps | null,
 }));
 
 vi.mock('../../lib/api', () => ({
   default: {
-    get: (...args: unknown[]) => mocks.apiGet(...args),
+    get: async (...args: [string, unknown?]) => {
+      const [url, options] = args;
+      const response = await mocks.apiGet(...args);
+      if (!url.endsWith('/review-package') || !response?.data?.schedule_submissions) return response;
+      return reviewPackageReply(url, response.data, options as { params?: { stage?: string } });
+    },
     post: (...args: unknown[]) => mocks.apiPost(...args),
   },
 }));
@@ -44,14 +49,13 @@ vi.mock('../../lib/cacheGroups', () => ({ invalidateCacheGroups: vi.fn() }));
 
 // The real mapper needs a full scheduler payload; this one maps only the fields the page prints and the
 // details table shows, so these tests stay about the queue.
-type MockSchedule = { id: number; section_id: number; course_id?: number; mode: 'on-site' | 'online' | 'field'; room?: { room_code?: string } | null };
-vi.mock('../ClassSchedules/SchedulerPanel/hooks/initialDataMapper', () => ({
-  mapInitialData: (data: { sections: Array<{ id: number; section_name: string }>; schedules: MockSchedule[]; active_semester?: unknown }) => ({
-    sections: data.sections.map((section) => ({ id: String(section.id), name: section.section_name })),
-    schedules: data.schedules.map((schedule, index) => ({
+type MockSchedule = { id: number; section_id: number; course_id?: number; mode: 'on-site' | 'online' | 'field'; room?: { room_code?: string } | null; section?: { section_name: string } };
+vi.mock('../ClassSchedules/SchedulerPanel/hooks/initialDataMapper', () => {
+  const mapApiSections = (sections: Array<{ id: number; section_name: string }>) => sections.map((section) => ({ id: String(section.id), name: section.section_name }));
+  const mapApiScheduleToItem = (schedule: MockSchedule, index = 0) => ({
       id: String(schedule.id),
       sectionId: String(schedule.section_id),
-      sectionName: data.sections.find((section) => section.id === schedule.section_id)?.section_name ?? '',
+      sectionName: schedule.section?.section_name ?? '',
       courseCode: `IT ${schedule.course_id ?? schedule.id}`,
       courseName: 'Programming',
       courseType: 'major',
@@ -63,18 +67,28 @@ vi.mock('../ClassSchedules/SchedulerPanel/hooks/initialDataMapper', () => ({
       startSlot: 0,
       durationSlots: 2,
       mode: schedule.mode,
-    })),
-    departments: [],
-    users: [],
-    activeSemester: data.active_semester ?? null,
-  }),
-}));
+  });
+  return {
+    mapApiSections,
+    mapApiScheduleToItem,
+    mapInitialData: (data: { sections: Array<{ id: number; section_name: string }>; schedules: MockSchedule[]; active_semester?: unknown }) => ({
+      sections: mapApiSections(data.sections),
+      schedules: data.schedules.map((schedule, index) => mapApiScheduleToItem({
+        ...schedule, section: data.sections.find((section) => section.id === schedule.section_id),
+      }, index)),
+      departments: [],
+      users: [],
+      activeSemester: data.active_semester ?? null,
+    }),
+  };
+});
 
 // The preview embeds a generated PDF; report what it was given instead.
 type PreviewProps = {
   title: string; checks?: ReactNode; headerActions?: ReactNode; inert?: boolean; onClose: () => void; status?: string; statusLabel?: string;
   canAct: boolean; printInput: { allSchedules: unknown[] } | null; onReject: () => void; onApprove: () => void;
   approveBlockedReason?: string | null; closeOnEscape?: boolean;
+  emptyMessage?: string;
 };
 vi.mock('../../components/scheduling/ScheduleApprovalPreviewModal', () => ({
   default: (props: PreviewProps) => props.title === 'Room Schedule Reassignment Details' ? (
@@ -87,6 +101,7 @@ vi.mock('../../components/scheduling/ScheduleApprovalPreviewModal', () => ({
     <div data-testid="preview" aria-hidden={props.inert || undefined} inert={props.inert || undefined}>
       <div data-testid="preview-header">{props.headerActions}{props.statusLabel && <span>{props.statusLabel}</span>}</div>
       {props.checks && <div data-testid="preview-above-pdf">{props.checks}</div>}
+      {props.emptyMessage && <div>{props.emptyMessage}</div>}
       <span>{`${props.printInput?.allSchedules.length ?? 0} meetings`}</span>
       <span>{`canAct:${String(props.canAct)}`}</span>
       <span>{`blocked:${props.approveBlockedReason ?? 'none'}`}</span>
@@ -119,6 +134,28 @@ const payload = (submissionStatus: string, scheduleStatus: string, revisionStatu
   },
 });
 
+const reviewToken = 'a'.repeat(64);
+
+function reviewPackageReply(url: string, queue: ReturnType<typeof payload>['data'], options?: { params?: { stage?: string } }) {
+  const submission = queue.schedule_submissions.find(({ id }) => url.includes(`/${id}/review-package`));
+  if (!submission) return { data: { data: null } };
+  const included = submission.sections.filter(section => (section as { pivot?: { state?: string } }).pivot?.state !== 'withdrawn');
+  const stage = options?.params?.stage;
+  const statuses = stage === 'dean' ? ['submitted']
+    : stage === 'vpaa' ? ['approved_by_dean', 'conditionally_approved']
+      : ['approved', 'faculty_assignment', 'reassignment', 'finalized'];
+  return { data: { data: {
+    submission_id: submission.id,
+    semester_id: submission.semester_id,
+    section_ids: included.map(({ id }) => id),
+    sections: included,
+    schedules: queue.schedules.filter(schedule => statuses.includes(schedule.status) && included.some(section => section.id === schedule.section_id))
+      .map(schedule => ({ ...schedule, room_id: schedule.room ? 9 : null, section: included.find(section => section.id === schedule.section_id) })),
+    review_token: stage === 'approved' ? null : reviewToken,
+    signatories: null,
+  } } };
+}
+
 const conflictRow = (id: number) => ({
   id, semester_id: 1, section_id: 10, course_id: 5, faculty_id: null, room_id: 9, department_id: 1, day: 'Monday',
   start_time: '08:00:00', end_time: '09:00:00', mode: 'on-site', status: 'submitted', course_code: 'IT 101',
@@ -135,7 +172,7 @@ const diffChange = (index: number) => ({
 
 type Reply = unknown | Error;
 /** Answers each endpoint the approval page and its details call; an Error rejects that call. */
-function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; diff?: Reply; changes?: Reply }) {
+function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; diff?: Reply; changes?: Reply; review?: Reply; snapshot?: Reply }) {
   const reply = (value: Reply) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
   mocks.apiGet.mockImplementation((url: string) => {
     if (url === '/room-recovery/transfers') return Promise.resolve({ data: { transfers: [] } });
@@ -143,7 +180,8 @@ function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; dif
     if (url === '/conflicts/rule-issues') return reply(replies.issues ?? { data: { issues: [] } });
     if (url.endsWith('/revision-diff')) return reply(replies.diff ?? { data: { data: { available: false, sections: [] } } });
     if (url.endsWith('/changes')) return reply(replies.changes ?? { data: { data: [] } });
-    if (url.endsWith('/snapshot')) return Promise.resolve({ data: { data: { available: false, schedules: [] } } });
+    if (url.endsWith('/snapshot')) return reply(replies.snapshot ?? { data: { data: { available: false, schedules: [] } } });
+    if (url.endsWith('/review-package') && replies.review !== undefined) return reply(replies.review);
     return Promise.resolve(replies.queue);
   });
 }
@@ -165,15 +203,37 @@ describe('ScheduleApprovalPage', () => {
     mocks.user = { role: 'vpaa', department_id: undefined };
   });
 
-  it('previews a package the VPAA returned with its classes, not empty', async () => {
-    route({ queue: payload('rejected_by_vpaa', 'rejected_by_vpaa'), changes: { data: { data: [] } } });
+  it('waits for the complete package rather than enabling approval from a truncated queue', async () => {
+    const full = payload('pending_vpaa', 'approved_by_dean');
+    full.data.schedules.push({ ...full.data.schedules[0], id: 101 });
+    let finishPackage!: (reply: unknown) => void;
+    const review = new Promise(resolve => { finishPackage = resolve; });
+    const queue = { data: { ...full.data, schedules: [], schedules_truncated: true } };
+    route({ queue, review });
+    render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'View' }));
+
+    expect(mocks.preview?.canAct).toBe(false);
+    expect(mocks.preview?.printInput).toBeNull();
+    await act(async () => finishPackage(reviewPackageReply('/schedule-submissions/7/review-package', full.data, { params: { stage: 'vpaa' } })));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Approve' }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith('/departments/1/approve-by-vpaa', {
+      schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken,
+    }));
+  });
+
+  it.each([false, true])('withholds a historical PDF when the snapshot has no meetings (available = %s)', async (available) => {
+    route({ queue: payload('rejected_by_vpaa', 'rejected_by_vpaa'), snapshot: { data: { data: { available, schedules: [] } } } });
     render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
 
     fireEvent.click(await screen.findByRole('button', { name: /^Rejected/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'View' }));
 
     const preview = await screen.findByTestId('preview');
-    expect(preview.textContent).toContain('1 meetings');
+    await within(preview).findByText(/The historical PDF is unavailable/);
+    expect(mocks.preview?.printInput).toBeNull();
     expect(preview.textContent).toContain('canAct:false');
     fireEvent.click(within(preview).getByRole('button', { name: 'View details' }));
     const details = screen.getByRole('dialog', { name: 'Schedule details' });
@@ -190,6 +250,25 @@ describe('ScheduleApprovalPage', () => {
     const changes = within(details).getByRole('region', { name: 'Changes' });
     expect(within(changes).getByText('Changes since this submission')).toBeTruthy();
     expect(await within(changes).findByText('No changes to the working copy since this version.')).toBeTruthy();
+  });
+
+  it('prints the saved section and meetings for a returned submission', async () => {
+    route({
+      queue: payload('rejected_by_vpaa', 'rejected_by_vpaa'),
+      snapshot: { data: { data: { available: true, schedules: [
+        { id: 99, section_id: 10, section: { section_name: 'IT-1A at submission' }, course_id: 42, mode: 'on-site', room: { room_code: 'Original room' } },
+        { id: 98, section_id: 11, course_id: 43, mode: 'on-site' },
+      ] } } },
+    });
+    render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /^Rejected/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View' }));
+    await screen.findByText('1 meetings');
+    expect(mocks.preview?.title).toContain('(as submitted)');
+    expect(mocks.preview?.printInput).toMatchObject({
+      sections: [{ id: '10', name: 'IT-1A at submission' }],
+      allSchedules: [expect.objectContaining({ id: '99', roomName: 'Original room' })],
+    });
   });
 
   it('says so when the queue fails to load instead of showing an empty queue', async () => {
@@ -225,7 +304,7 @@ describe('ScheduleApprovalPage', () => {
 
     await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(
       '/departments/1/return-by-dean',
-      { schedule_submission_id: 7, rejection_reason: 'Move the lab classes to the afternoon.' },
+      { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken, rejection_reason: 'Move the lab classes to the afternoon.' },
     ));
     expect(await screen.findByText('This submission was already reviewed.')).toBeTruthy();
     expect((screen.getByLabelText(/Reason/) as HTMLTextAreaElement).value).toBe('Move the lab classes to the afternoon.');
@@ -461,7 +540,7 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(screen.getByTestId('preview').textContent).toContain('canAct:true');
     fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm Approve' }));
-    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7 }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken }));
     expect(mocks.confirm).not.toHaveBeenCalled();
     expect(mocks.apiPost).not.toHaveBeenCalledWith(expect.stringContaining('/room-recovery/'), expect.anything());
   });
@@ -638,6 +717,7 @@ describe.each(['dean', 'vpaa'] as const)('%s review lifecycle against a changing
         const held = server.next.shift();
         return held ? held() : Promise.resolve(server.queue);
       }
+      if (url.endsWith('/review-package')) return Promise.resolve(server.queue);
       if (url === '/room-recovery/transfers') return Promise.resolve({ data: { transfers: [] } });
       if (url === '/conflicts') return Promise.resolve({ data: { conflicts: [] } });
       if (url === '/conflicts/rule-issues') return Promise.resolve({ data: { issues: [] } });
@@ -700,7 +780,7 @@ describe.each(['dean', 'vpaa'] as const)('%s review lifecycle against a changing
     await waitFor(() => expect(screen.getByTestId('preview').textContent).toContain('canAct:true'));
     fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7 }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken }));
     expect(mocks.apiPost).toHaveBeenCalledTimes(1);
   });
 
@@ -738,7 +818,7 @@ describe.each(['dean', 'vpaa'] as const)('%s review lifecycle against a changing
     expect((screen.getByLabelText(/Reason/) as HTMLTextAreaElement).value).toBe('Spread the labs out.');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Return' }));
     await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(
-      `/departments/1/return-by-${stage}`, { schedule_submission_id: 7, rejection_reason: 'Spread the labs out.' },
+      `/departments/1/return-by-${stage}`, { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken, rejection_reason: 'Spread the labs out.' },
     ));
   });
 
@@ -769,7 +849,7 @@ describe.each(['dean', 'vpaa'] as const)('%s review lifecycle against a changing
     });
 
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('Approval Failed', 'This submission was already reviewed or recalled.'));
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledWith('Schedule Changed', expect.stringContaining('Open it again')));
     await waitFor(() => expect(approveDialog()).toBeNull());
     expect(queueLoads()).toBeGreaterThan(loadsBefore);
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
@@ -848,7 +928,7 @@ describe.each(['dean', 'vpaa'] as const)('%s review lifecycle against a changing
       fireEvent.change(screen.getByLabelText('Reason for approving with Room TBA'), { target: { value: 'Rooms assigned next week.' } });
       fireEvent.click(confirmButton());
       await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith('/departments/1/approve-by-dean', {
-        schedule_submission_id: 7, override_room_tba: true, override_reason: 'Rooms assigned next week.',
+        schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken, override_room_tba: true, override_reason: 'Rooms assigned next week.',
       }));
     });
   }
@@ -896,6 +976,7 @@ describe.each(['dean', 'vpaa'] as const)('%s partial recall visibility', (stage)
       if (url === '/conflicts') return Promise.resolve({ data: { conflicts: [] } });
       if (url === '/conflicts/rule-issues') return Promise.resolve({ data: { issues: [] } });
       if (url === '/initial-data') return Promise.resolve(queue);
+      if (url.endsWith('/review-package')) return Promise.resolve(queue);
       return Promise.resolve({ data: { data: { available: false, sections: [] } } });
     });
   });
@@ -903,6 +984,23 @@ describe.each(['dean', 'vpaa'] as const)('%s partial recall visibility', (stage)
 
   const pendingRow = () => within(screen.getByRole('table', { name: 'Schedule submissions' })).getAllByRole('row')
     .find((row) => row.textContent?.includes('Schedule Approval'))!;
+
+  it('uses the remaining sections and courses after a section is deleted', async () => {
+    const submission = eighteen({}, stage === 'dean' ? 'pending_dean' : 'pending_vpaa');
+    submission.data.sections.shift();
+    submission.data.schedules.shift();
+    submission.data.schedule_submissions[0].sections.shift();
+    queue = {
+      data: {
+        ...submission.data,
+        schedule_submissions: [{ ...submission.data.schedule_submissions[0], subject_count: 18 }],
+      },
+    };
+
+    render(<MemoryRouter><ScheduleApprovalPage stage={stage} /></MemoryRouter>);
+    await waitFor(() => expect(within(pendingRow()).getByRole('cell', { name: '17 sections' })).toBeTruthy());
+    expect(within(pendingRow()).getByRole('cell', { name: '17' })).toBeTruthy();
+  });
 
   it('shows 17/18 Active · 1 Recalled, names the recalled section, and approves only the other 17', async () => {
     queue = eighteen({ 10: 'revision' });
@@ -913,8 +1011,8 @@ describe.each(['dean', 'vpaa'] as const)('%s partial recall visibility', (stage)
 
     fireEvent.click(within(pendingRow()).getByRole('button', { name: 'View' }));
     const preview = await screen.findByTestId('preview');
-    expect(preview.textContent).toContain('17 meetings');
     await waitFor(() => expect(preview.textContent).toContain('canAct:true'));
+    expect(preview.textContent).toContain('17 meetings');
 
     fireEvent.click(within(preview).getByRole('button', { name: 'View details' }));
     const details = screen.getByRole('dialog', { name: 'Schedule details' });
@@ -947,7 +1045,7 @@ describe.each(['dean', 'vpaa'] as const)('%s partial recall visibility', (stage)
     fireEvent.click(within(details).getByRole('button', { name: 'Close modal' }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm Approve' }));
-    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7 }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken }));
   });
 
   it('updates the counts on a further recall and shows where a resubmitted section is now', async () => {

@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react';
-import api from '../lib/api';
-import { useLiveRevision } from './useLiveRefresh';
+import { createContext, useContext } from 'react';
 
 export interface ActiveSemester {
   id: number;
@@ -9,21 +7,25 @@ export interface ActiveSemester {
   is_active?: boolean;
 }
 
-export function useActiveSemester() {
-  const [semester, setSemester] = useState<ActiveSemester | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const revision = useLiveRevision(['settings'], true);
+export interface ActiveSemesterState {
+  semester: ActiveSemester | null | undefined;
+  isLoading: boolean;
+  revision: number;
+  signal?: AbortSignal;
+}
 
-  useEffect(() => {
-    let active = true;
+export const ActiveSemesterContext = createContext<ActiveSemesterState>({
+  semester: undefined,
+  isLoading: false,
+  revision: 0,
+});
 
-    api.get<ActiveSemester>('/semesters/active')
-      .then(({ data }) => { if (active) setSemester(data ?? null); })
-      .catch(() => { if (active) setSemester(null); })
-      .finally(() => { if (active) setIsLoading(false); });
+export function useActiveSemester(): ActiveSemesterState {
+  return useContext(ActiveSemesterContext);
+}
 
-    return () => { active = false; };
-  }, [revision]);
-
-  return { semester, isLoading };
+export function useActiveSemesterCacheSuffix(): string {
+  const { semester } = useActiveSemester();
+  if (semester === undefined) return '';
+  return `:semester:${semester?.id ?? 'none'}`;
 }

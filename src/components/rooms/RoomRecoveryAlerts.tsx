@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowRight } from 'lucide-react';
 import { getRecovery, recoveryError, recoveryLink, type RecoveryData } from '../../lib/roomRecovery';
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
+import { buttonClass } from '../ui/buttonStyles';
 
-export default function RoomRecoveryAlerts() {
+export default function RoomRecoveryAlerts({ onReview }: { onReview?: () => void } = {}) {
   const [result, setResult] = useState<{ periodRevision: number; data: RecoveryData } | null>(null);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -23,8 +24,34 @@ export default function RoomRecoveryAlerts() {
   }, [refresh, live, periodRevision]);
   const data = result?.periodRevision === periodRevision ? result.data : null;
   const needsAttention = data && (data.cases.length > 0 || (data.pending_count ?? 0) > 0);
+  const retry = error && (
+    <p role="alert" className="mt-2 text-sm text-red-700">
+      {error} <button type="button" onClick={() => setRefresh(v => v + 1)} className="underline">Retry</button>
+    </p>
+  );
+  if (onReview) {
+    const count = data?.pending_count ?? new Set(data?.cases.flatMap(item => item.schedule_ids)).size;
+    return <>
+      {retry}
+      {needsAttention && (
+        <button
+          type="button"
+          onClick={onReview}
+          aria-haspopup="dialog"
+          aria-label={`Room and Laboratory Alerts, ${count} ${count === 1 ? 'meeting needs' : 'meetings need'} attention`}
+          className={buttonClass({ variant: 'secondary' })}
+        >
+          <AlertTriangle size={15} className="text-amber-600" aria-hidden="true" />
+          Room and Laboratory Alerts
+          <span aria-hidden="true" className="min-w-5 rounded-full bg-amber-100 px-1.5 py-0.5 text-center text-[11px] font-bold tabular-nums text-amber-900">
+            {count}
+          </span>
+        </button>
+      )}
+    </>;
+  }
   return <>
-    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error} <button onClick={() => setRefresh(v => v + 1)} className="underline">Retry</button></p>}
+    {retry}
     {needsAttention && <section className="rounded-xl border border-amber-200 bg-white p-4" aria-label="Room and Laboratory Alerts">
       <div className="flex items-center gap-2 font-semibold text-slate-800"><AlertTriangle size={18} className="text-amber-600" />Room and Laboratory Alerts</div>
       <div className="mt-3 space-y-3">

@@ -12,8 +12,9 @@ import { describeWindow } from '../../lib/roomRequests';
 import { dayNameToIndex } from '../../lib/timeGrid';
 import { fullSemesterLabel } from '../../lib/semesterLabel';
 
+const REPORT_PAGE_SIZE = 7;
 /** The report modal scrolls the table area itself, so the tables must not add a scroll container of their own. */
-const SHARED = { variant: 'embedded', scrollClassName: 'overflow-visible' } as const;
+const SHARED = { variant: 'embedded' as const, scrollClassName: 'overflow-visible', pageSizeOptions: [REPORT_PAGE_SIZE] };
 const numeric = 'tabular-nums whitespace-nowrap';
 
 export interface ScheduleGroup {
@@ -37,7 +38,7 @@ export function ScheduleGroupsTable({ id, label, heading, groups, emptyTitle }: 
         .join(', ') || '—',
     },
   ], [heading]);
-  const table = useDataTable({ data: groups, columns, pageSize: false, enableSorting: false, getRowId: (group) => group.name });
+  const table = useDataTable({ data: groups, columns, pageSize: REPORT_PAGE_SIZE, enableSorting: false, getRowId: (group) => group.name });
 
   return <DataTable {...SHARED} table={table} tableId={id} ariaLabel={label} tableClassName="min-w-[480px]" emptyTitle={emptyTitle} emptyDescription="" />;
 }
@@ -97,7 +98,7 @@ export function ScheduleClassesTable({ id, label, schedules }: { id: string; lab
       cell: () => <Badge tone="success" icon={<CheckCircle2 size={11} aria-hidden="true" />}>Approved</Badge>,
     },
   ], []);
-  const table = useDataTable({ data: schedules, columns, pageSize: false, enableSorting: false, getRowId: (item) => String(item.id) });
+  const table = useDataTable({ data: schedules, columns, pageSize: REPORT_PAGE_SIZE, enableSorting: false, getRowId: (item) => String(item.id) });
 
   return <DataTable {...SHARED} table={table} tableId={id} ariaLabel={label} tableClassName="min-w-[1040px]" emptyTitle="No schedule records available." emptyDescription="" />;
 }
@@ -160,7 +161,7 @@ export function TeachingLoadTable({ id, label, faculties, schedules, emptyTitle 
       },
     ];
   }, [schedules]);
-  const table = useDataTable({ data: faculties, columns, pageSize: false, enableSorting: false, getRowId: (faculty) => String(faculty.id) });
+  const table = useDataTable({ data: faculties, columns, pageSize: REPORT_PAGE_SIZE, enableSorting: false, getRowId: (faculty) => String(faculty.id) });
 
   return <DataTable {...SHARED} table={table} tableId={id} ariaLabel={label} tableClassName="min-w-[1040px]" emptyTitle={emptyTitle} emptyDescription="" />;
 }
@@ -196,7 +197,7 @@ export function RoomRequestsTable({ label, requests, showOwner, showTerm, emptyT
       cell: ({ row }) => <Badge tone={statusTone(row.original.status)} className="capitalize">{row.original.status}</Badge>,
     },
   ], [showOwner, showTerm]);
-  const table = useDataTable({ data: requests, columns, pageSize: false, enableSorting: false, getRowId: (request) => String(request.id) });
+  const table = useDataTable({ data: requests, columns, pageSize: REPORT_PAGE_SIZE, enableSorting: false, getRowId: (request) => String(request.id) });
 
   return <DataTable {...SHARED} table={table} ariaLabel={label} density="compact" tableClassName="min-w-[620px]" emptyTitle={emptyTitle} emptyDescription="" />;
 }
@@ -231,7 +232,7 @@ export function RoomUtilizationTable({ id, rows, showStatus }: { id: string; row
           : <Badge>Available</Badge>,
     } satisfies ColumnDef<RoomUtilizationRow>] : []),
   ], [showStatus]);
-  const table = useDataTable({ data: rows, columns, pageSize: false, enableSorting: false, getRowId: (row) => String(row.room.id || row.room.name) });
+  const table = useDataTable({ data: rows, columns, pageSize: REPORT_PAGE_SIZE, enableSorting: false, getRowId: (row) => String(row.room.id || row.room.name) });
 
   return <DataTable {...SHARED} table={table} tableId={id} ariaLabel="Room utilization" density="compact" tableClassName="min-w-[620px]" emptyTitle="No room records available." emptyDescription="" />;
 }

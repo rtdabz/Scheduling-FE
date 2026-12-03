@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useId, useMemo, useState } from "react";
 import {
   AlertCircle,
   BookMarked,
@@ -19,16 +19,18 @@ import {
   isBalancedSplitSchedulingEligible,
   hasLectureAndLaboratoryComponents,
   isConfiguredFieldCourse,
+  isFieldSchedulingEligible,
   isHybridSplitEligible,
   isHybridSchedulingEligible,
   isOnlineSplitEligible,
 } from "../schedulingConfigurationEligibility";
 import type { SchedulingRoomSettings } from "../courseSlotPlan";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { CellContext, ColumnDef } from "@tanstack/react-table";
 import DataTable from "../../../../components/ui/DataTable";
 import { useDataTable } from "../../../../components/ui/useDataTable";
 import ConfigureClassSidebar from "./ConfigureClassSidebar";
 import { getForcedDayConcentration } from "./forcedDayConcentration";
+import { deliveryModeTones } from "./deliveryModeTones";
 import type {
   ClassConfiguration,
   ComponentRequiredDays,
@@ -91,6 +93,70 @@ type SetupCourseTableRow = {
     integrated: boolean;
   };
 };
+
+const deliveryModeLabels: Record<DeliveryMode, string> = {
+  onsite: "On-Site",
+  hybrid: "Hybrid",
+  online: "Online",
+};
+
+const DeliveryModeContext = createContext<{
+  actionsDisabled: boolean;
+  fieldCourseCodes: Set<string>;
+  hybridEnabled: boolean;
+  onChange: (course: Course, mode: DeliveryMode) => void;
+} | null>(null);
+
+// A stable cell renderer keeps focus on the radio when a selection updates the table.
+function DeliveryModeCell({ row }: CellContext<SetupCourseTableRow, unknown>) {
+  const { course, config, included } = row.original;
+  const controls = useContext(DeliveryModeContext);
+  const name = useId();
+  if (!controls) throw new Error("DeliveryModeCell requires DeliveryModeContext");
+
+  if (config.component === "field" && !isFieldSchedulingEligible(course)) {
+    return <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-800">Field</span>;
+  }
+
+  const { actionsDisabled, fieldCourseCodes, hybridEnabled, onChange } = controls;
+  const modes: DeliveryMode[] = ["onsite"];
+  if (config.configuration === "split") {
+    if (isHybridSplitEligible(course)) modes.push("hybrid");
+    if (isOnlineSplitEligible(course, fieldCourseCodes)) modes.push("online");
+  } else if (config.configuration === "integrated") {
+    if (isHybridSchedulingEligible(course, hybridEnabled, fieldCourseCodes)) modes.push("hybrid");
+  } else if (!hasLectureAndLaboratoryComponents(course, fieldCourseCodes)) {
+    modes.push("online");
+  }
+
+  const selected = modes.includes(config.delivery) ? config.delivery : "onsite";
+  const disabled = actionsDisabled || !included;
+  return (
+    <div
+      role="radiogroup"
+      aria-label={`Delivery mode for ${course.code}`}
+      className="inline-flex items-center divide-x divide-slate-300 align-middle"
+    >
+      {modes.map((mode) => (
+        <label
+          key={mode}
+          className={`inline-flex min-h-6 items-center gap-1 whitespace-nowrap px-1.5 text-[11px] font-bold first:rounded-l last:rounded-r ${deliveryModeTones[mode]} ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+        >
+          <input
+            type="radio"
+            name={name}
+            value={mode}
+            checked={selected === mode}
+            disabled={disabled}
+            onChange={() => onChange(course, mode)}
+            className="h-3.5 w-3.5 shrink-0 accent-current focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          />
+          {deliveryModeLabels[mode]}
+        </label>
+      ))}
+    </div>
+  );
+}
 
 const courseIcon = (course: Course, isField: boolean) => {
   if (isField) return MapPin;
@@ -282,7 +348,7 @@ export default function SetupCoursesStep({
 
     const nowField = updatedConfig.component === "field";
     if (
-      course.roomTypeRequired !== "field" &&
+      isFieldSchedulingEligible(course) && course.roomTypeRequired !== "field" &&
       nowField !== isConfiguredFieldCourse(course, fieldCourseCodes)
     ) {
       void onFieldCourseChange?.(course.code, nowField);
@@ -317,8 +383,10 @@ export default function SetupCoursesStep({
     const leavesIntegrated = current.configuration === "integrated" && targetConfigType !== "integrated";
     const clearsComponentDays = leavesIntegrated && sectionsWithComponentDays(course.id).length > 0;
 
+    const leavesField = targetConfigType !== "regular" && current.component === "field" && !isFieldSchedulingEligible(course);
     updateCourseConfig(course, {
       ...current,
+      ...(leavesField ? { component: "lecture", preferredRoomId: null } : {}),
       configuration: targetConfigType,
       delivery: nextDelivery,
       hybridType: nextHybridType,
@@ -426,7 +494,7 @@ export default function SetupCoursesStep({
       return {
         course,
         included: !excluded.has(course.id),
-        isField,
+        isField: isField || config.component === "field",
         config,
         eligibility: {
           regular: true,
@@ -442,7 +510,6 @@ export default function SetupCoursesStep({
     courses,
     excluded,
     fieldCourseCodes,
-    hybridEnabled,
     sections,
     splitSettings,
     withRequiredDay,
@@ -750,56 +817,10 @@ export default function SetupCoursesStep({
     {
       id: "delivery",
       header: "Delivery Mode",
-      size: 110,
+      size: 200,
       enableSorting: false,
       meta: { align: "center" },
-      cell: ({ row: { original } }) => {
-        const cfg = original.config;
-        return (
-          <div className="flex justify-center">
-            <select
-              value={cfg.delivery}
-              disabled={actionsDisabled || !original.included}
-              aria-label={`Delivery mode for ${original.course.code}`}
-              onChange={(e) =>
-                handleDeliveryChange(original.course, e.target.value as DeliveryMode)
-              }
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 shadow-2xs transition hover:border-slate-400 focus:border-[#4e0a10] focus:ring-1 focus:ring-[#4e0a10] focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {cfg.configuration === "regular" && (
-                <>
-                  <option value="onsite">On-Site</option>
-                  {/* A laboratory session never meets online. */}
-                  {!hasLectureAndLaboratoryComponents(original.course, fieldCourseCodes) && (
-                    <option value="online">Online</option>
-                  )}
-                </>
-              )}
-              {cfg.configuration === "split" && (
-                <>
-                  <option value="onsite">On-Site</option>
-                  {isHybridSplitEligible(original.course) && (
-                    <option value="hybrid">Hybrid</option>
-                  )}
-                  {isOnlineSplitEligible(original.course, fieldCourseCodes) && (
-                    <option value="online">Online</option>
-                  )}
-                </>
-              )}
-              {cfg.configuration === "integrated" && (
-                <>
-                  <option value="onsite">On-Site</option>
-                  {isHybridSchedulingEligible(
-                    original.course,
-                    hybridEnabled,
-                    fieldCourseCodes,
-                  ) && <option value="hybrid">Hybrid</option>}
-                </>
-              )}
-            </select>
-          </div>
-        );
-      },
+      cell: DeliveryModeCell,
     },
     {
       id: "duration",
@@ -973,21 +994,23 @@ export default function SetupCoursesStep({
         </p>
       )}
 
-      <DataTable
-        table={courseTable}
-        variant="embedded"
-        className="flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-slate-200 shadow-2xs"
-        scrollClassName="min-h-0 overflow-auto"
-        headerId="generator-setup-head"
-        ariaLabel="Course setup"
-        emptyState={
-          <p className="text-xs font-semibold text-slate-500 py-8 text-center">
-            {searchQuery || configFilter !== "all"
-              ? "No courses match the search and filter criteria."
-              : "This curriculum has no courses for the selected year level and semester."}
-          </p>
-        }
-      />
+      <DeliveryModeContext.Provider value={{ actionsDisabled, fieldCourseCodes, hybridEnabled, onChange: handleDeliveryChange }}>
+        <DataTable
+          table={courseTable}
+          variant="embedded"
+          className="flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-slate-200 shadow-2xs"
+          scrollClassName="min-h-0 overflow-auto"
+          headerId="generator-setup-head"
+          ariaLabel="Course setup"
+          emptyState={
+            <p className="text-xs font-semibold text-slate-500 py-8 text-center">
+              {searchQuery || configFilter !== "all"
+                ? "No courses match the search and filter criteria."
+                : "This curriculum has no courses for the selected year level and semester."}
+            </p>
+          }
+        />
+      </DeliveryModeContext.Provider>
 
       {configuringRow && (
         <ConfigureClassSidebar

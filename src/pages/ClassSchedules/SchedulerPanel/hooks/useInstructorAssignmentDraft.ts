@@ -29,7 +29,7 @@ export interface DraftScope {
 }
 
 /** Auto-saved Assign Instructors list; the server scopes it to the user's own department. */
-export function useInstructorAssignmentDraft(scope: DraftScope | null, isOpen: boolean) {
+export function useInstructorAssignmentDraft(scope: DraftScope | null, isOpen: boolean, prepare = false) {
   const semesterId = scope?.semesterId ?? null;
   const context = scope?.context ?? null;
   const params = useMemo((): Record<string, number | string> | null => {
@@ -37,5 +37,5 @@ export function useInstructorAssignmentDraft(scope: DraftScope | null, isOpen: b
     return context === null ? { semester_id: semesterId } : { semester_id: semesterId, context };
   }, [semesterId, context]);
 
-  return useServerDraft<InstructorAssignmentDraftPayload>("/instructor-assignment-draft", params, isOpen);
+  return useServerDraft<InstructorAssignmentDraftPayload>("/instructor-assignment-draft", params, isOpen, prepare);
 }

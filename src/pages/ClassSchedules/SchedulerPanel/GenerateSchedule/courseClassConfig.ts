@@ -1,5 +1,6 @@
 import type { Course, Section } from "../types";
 import {
+  hasLectureAndLaboratoryComponents,
   HYBRID_SPLIT_MEETING_MINUTES,
   isConfiguredFieldCourse,
   isFieldSchedulingEligible,
@@ -420,7 +421,9 @@ export function compatibleRoomOptions(
   options: PreferredRoomOption[],
 ): PreferredRoomOption[] {
   if (config.delivery === "online") return [];
-  const fieldRooms = isFieldSchedulingEligible(course) ? options.filter((room) => room.room_type === "field") : [];
+  const fieldRooms = config.configuration === "regular" || isFieldSchedulingEligible(course)
+    ? options.filter((room) => room.room_type === "field")
+    : [];
   if (course.roomTypeRequired === "field" && isFieldSchedulingEligible(course)) return fieldRooms;
 
   const needsLaboratory = !isMajorWithoutLaboratoryUnits(course)
@@ -464,12 +467,15 @@ export function inferInitialCourseClassConfig(
       selectedSectionIds = subset.map((s) => s.id);
     }
   };
+  const sectionsWithField = sections.filter((section) => configs[section.id]?.modesByCourseId?.[course.id] === "field");
   if (isAnyConsecutive) narrowTo(sectionsWithConsecutive);
   else if (isAnySplit) narrowTo(sectionsWithSplit);
   else if (isAnyHybrid) narrowTo(sectionsWithHybrid);
   else if (isAnyHybridSplit) narrowTo(sectionsWithHybridSplit);
+  else if (!isField) narrowTo(sectionsWithField);
 
   const targets = sections.filter((s) => selectedSectionIds.includes(s.id));
+  const usesField = isField || targets.some((section) => configs[section.id]?.modesByCourseId?.[course.id] === "field");
   const savedRoom = targets
     .map((s) => configs[s.id]?.preferredRoomsByCourseId?.[course.id])
     .find((roomId): roomId is string => Boolean(roomId));
@@ -497,7 +503,7 @@ export function inferInitialCourseClassConfig(
     return {
       ...shared,
       configuration: "regular",
-      component: isField ? "field" : labHours > 0 && lecHours === 0 ? "laboratory" : "lecture",
+      component: usesField ? "field" : labHours > 0 && lecHours === 0 ? "laboratory" : "lecture",
       delivery: isOnline ? "online" : "onsite",
       consecutiveDays: rule.day_count,
       preferredStartDay: rule.preferred_start_day,
@@ -533,11 +539,13 @@ export function inferInitialCourseClassConfig(
     };
   }
 
+  const isOnline = !hasLectureAndLaboratoryComponents(course, fieldCourseCodes)
+    && targets.some((section) => configs[section.id]?.modesByCourseId?.[course.id] === "online");
   return {
     ...shared,
     configuration: "regular",
-    component: isField ? "field" : labHours > 0 && lecHours === 0 ? "laboratory" : "lecture",
-    delivery: "onsite",
+    component: usesField ? "field" : labHours > 0 && lecHours === 0 ? "laboratory" : "lecture",
+    delivery: isOnline ? "online" : "onsite",
   };
 }
 
@@ -596,7 +604,8 @@ export function syncCourseConfigToSectionConfigs(
       if (courseConfig.preferredRoomId) nextRooms[courseId] = courseConfig.preferredRoomId;
     }
 
-    if (isTarget && courseConfig.delivery === "online") nextModes[courseId] = "online";
+    if (isTarget && courseConfig.component === "field" && !isFieldSchedulingEligible(course)) nextModes[courseId] = "field";
+    else if (isTarget && courseConfig.delivery === "online") nextModes[courseId] = "online";
     else if (isTarget && courseConfig.delivery === "onsite") nextModes[courseId] = "on-site";
     else delete nextModes[courseId];
 

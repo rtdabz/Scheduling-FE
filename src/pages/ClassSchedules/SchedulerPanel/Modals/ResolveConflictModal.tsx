@@ -202,7 +202,7 @@ export default function ResolveConflictModal({
     setIsSubmitting(true);
     setViolations([]);
     try {
-      const outcome = await resolveConflict(selected.id, request);
+      const outcome = await resolveConflict(selected.id, { ...request, expected_active_semester_id: semesterId ?? undefined });
       replaceOpen(outcome.remaining_conflicts);
       toast.success("Conflicts", "The conflict is resolved and the change is saved.");
     } catch (err) {

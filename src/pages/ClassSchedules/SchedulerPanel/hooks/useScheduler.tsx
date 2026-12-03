@@ -1,3 +1,5 @@
+import { useActiveSemester, useActiveSemesterCacheSuffix } from '../../../../hooks/useActiveSemester';
+import { usePeriodConfirmation } from "../../../../hooks/usePeriodConfirmation";
 import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import {
   DEPARTMENT_WITHDRAWABLE_STATUSES,
@@ -78,6 +80,7 @@ import { invalidateCacheGroups } from "../../../../lib/cacheGroups";
 import { roomGrantFits } from "../../../../lib/roomRequests";
 import { configureLabRoomType, roomTypeSatisfies } from "../../../../lib/labRoomPolicy";
 import { getStoredUser, hasStoredCapability } from "../../../../lib/storedUser";
+import { applySavedSchedulerAvailability, observeSavedInstructorAvailability, schedulerCacheKeyFor } from "../../../../lib/instructorAvailabilitySync";
 import { buildPreferredPattern, consecutiveDayCount, fixedSplitPatternForDays, FULL_DAY_NAMES, parsePreferredPattern, slotCount } from "../../../../lib/timeGrid";
 import { isConfiguredFieldCourse, isHybridSplitEligible, savedMeetingPairShape } from "../schedulingConfigurationEligibility";
 import { resolveManualOperationStatus, validateManualMeetingRooms } from "../manualScheduleOperation";
@@ -246,7 +249,8 @@ const getApiErrorMessage = (error: unknown): string | null => {
 };
 
 export const useScheduler = () => {
-  const { toast, confirm } = useToast();
+  const { toast } = useToast();
+  const confirm = usePeriodConfirmation();
   const user = getStoredUser();
   const isVpaa = user?.role?.toLowerCase() === 'vpaa';
   const canUpdateSchedule = hasStoredCapability('schedule.update');
@@ -254,7 +258,9 @@ export const useScheduler = () => {
   const canSubmitSchedule = hasStoredCapability('schedule.submit');
   const canWithdrawSubmission = hasStoredCapability('schedule.withdraw');
   const canAssignInstructor = hasStoredCapability('schedule.assign_instructor');
-  const schedulerCacheKey = `scheduler:v22:${user?.role ?? 'user'}:${user?.id ?? user?.department_id ?? 'current'}:${user?.program_id ?? 'all'}`;
+  const semesterCacheSuffix = useActiveSemesterCacheSuffix();
+  const { signal: periodSignal } = useActiveSemester();
+  const schedulerCacheKey = schedulerCacheKeyFor(user) + semesterCacheSuffix;
   const cachedSchedulerData = getCachedData<SchedulerCacheData>(schedulerCacheKey);
   const canUseInitialCache = hasUsableSchedulerCache(cachedSchedulerData);
   const [rooms, setRooms] = useState<Room[]>(canUseInitialCache ? cachedSchedulerData.rooms : []);
@@ -281,6 +287,8 @@ export const useScheduler = () => {
   );
   /** Bumped by every full timetable load, so an older answer never replaces a newer one. */
   const scheduleLoadSeqRef = useRef(0);
+  const facultyLoadSeqRef = useRef(0);
+  const latestFacultySnapshot = useRef({ sequence: 0, faculties });
   const [fieldCourseAssignmentEnabled, setFieldCourseAssignmentEnabled] = useState<boolean>(
     canUseInitialCache ? cachedSchedulerData.fieldCourseAssignmentEnabled : false
   );
@@ -318,10 +326,25 @@ export const useScheduler = () => {
     schedulesRef.current = schedules;
   }, [schedules]);
 
+  // A timetable-only refresh must not supersede instructor data from another request.
+  const applyFacultySnapshot = useCallback((fresh: Faculty[], sequence: number): Faculty[] => {
+    if (sequence < latestFacultySnapshot.current.sequence) return latestFacultySnapshot.current.faculties;
+    latestFacultySnapshot.current = { sequence, faculties: fresh };
+    setFaculties(fresh);
+    return fresh;
+  }, []);
+
+  useEffect(() => observeSavedInstructorAvailability(saved => {
+    const previous = latestFacultySnapshot.current.faculties;
+    const fresh = applySavedSchedulerAvailability(previous, saved);
+    if (fresh !== previous) applyFacultySnapshot(fresh, ++facultyLoadSeqRef.current);
+  }), [applyFacultySnapshot]);
+
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
     const signal = controller.signal;
+    const facultySequence = ++facultyLoadSeqRef.current;
     const cachedData = getCachedData<SchedulerCacheData>(schedulerCacheKey);
     const canUseCachedData = hasUsableSchedulerCache(cachedData);
 
@@ -329,7 +352,7 @@ export const useScheduler = () => {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore the external timetable cache as one snapshot before live refresh.
       setRooms(cachedData.rooms);
       setSubjects(cachedData.subjects);
-      setFaculties(cachedData.faculties);
+      applyFacultySnapshot(cachedData.faculties, facultySequence);
       setActiveSemester(cachedData.activeSemester);
       setDepartments(cachedData.departments);
       setSchedulingReady(cachedData.schedulingReady !== false);
@@ -358,7 +381,10 @@ export const useScheduler = () => {
 
         setRooms(data.rooms);
         setSubjects(data.subjects);
-        setFaculties(data.faculties);
+        const freshFaculties = applyFacultySnapshot(data.faculties, facultySequence);
+        if (freshFaculties !== data.faculties) {
+          patchCachedData<SchedulerCacheData>(schedulerCacheKey, { faculties: freshFaculties });
+        }
         setActiveSemester(data.activeSemester);
         setDepartments(data.departments);
         setSchedulingReady(data.schedulingReady);
@@ -387,8 +413,11 @@ export const useScheduler = () => {
     return () => {
       active = false;
       controller.abort();
+      scheduleLoadSeqRef.current += 1;
+      facultyLoadSeqRef.current += 1;
+      latestFacultySnapshot.current.sequence = facultyLoadSeqRef.current;
     };
-  }, [isVpaa, schedulerCacheKey, user?.department_id, toast]);
+  }, [applyFacultySnapshot, isVpaa, schedulerCacheKey, user?.department_id, toast]);
 
 
 
@@ -461,22 +490,31 @@ export const useScheduler = () => {
 
 
   const refreshData = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (periodSignal?.aborted) return;
     if (!silent) setIsLoading(true);
     const seq = ++scheduleLoadSeqRef.current;
+    const facultySequence = ++facultyLoadSeqRef.current;
     try {
       clearCachedKey(schedulerCacheKey);
       const sectionId = selectedSectionIdRef.current;
       const response = await api.get<InitialDataResponse>('/initial-data', {
         params: { ...SCHEDULER_INITIAL_DATA_PARAMS, ...(sectionId ? { schedule_section_id: sectionId } : {}) },
       });
-      // A newer load started meanwhile and will apply its own, more recent answer.
-      if (seq !== scheduleLoadSeqRef.current) return;
+      if (periodSignal?.aborted) return;
+      if (seq !== scheduleLoadSeqRef.current) {
+        // A newer timetable request can replace the meetings without carrying any instructors.
+        if (facultySequence >= latestFacultySnapshot.current.sequence && Array.isArray(response.data.faculties)) {
+          const fresh = applyFacultySnapshot(response.data.faculties.map(mapApiFaculty), facultySequence);
+          patchCachedData<SchedulerCacheData>(schedulerCacheKey, { faculties: fresh });
+        }
+        return;
+      }
       const freshData = mapInitialData(response.data, { isVpaa, userDepartmentId: user?.department_id });
+      const freshFaculties = applyFacultySnapshot(freshData.faculties, facultySequence);
 
-      setCachedData<SchedulerCacheData>(schedulerCacheKey, freshData);
+      setCachedData<SchedulerCacheData>(schedulerCacheKey, { ...freshData, faculties: freshFaculties });
       setRooms(freshData.rooms);
       setSubjects(freshData.subjects);
-      setFaculties(freshData.faculties);
       setActiveSemester(freshData.activeSemester);
       setSchedulingReady(freshData.schedulingReady);
       setCanEditProgramIds(freshData.canEditProgramIds ?? null);
@@ -492,14 +530,15 @@ export const useScheduler = () => {
       setOccupancy(freshData.occupancy ?? []);
       if (!silent) toast.success("Synchronized", "Successfully loaded fresh sections and schedules from database.");
     } catch {
-      if (seq === scheduleLoadSeqRef.current) toast.error("Synchronize Failed", "Could not load fresh data from database.");
+      if (!periodSignal?.aborted && seq === scheduleLoadSeqRef.current) toast.error("Synchronize Failed", "Could not load fresh data from database.");
     } finally {
       if (!silent) setIsLoading(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVpaa, schedulerCacheKey, user?.department_id]);
+  }, [applyFacultySnapshot, isVpaa, periodSignal, schedulerCacheKey, user?.department_id]);
 
   const refreshSchedules = useCallback(async () => {
+    if (periodSignal?.aborted) return;
     const seq = ++scheduleLoadSeqRef.current;
     try {
       const sectionId = selectedSectionIdRef.current;
@@ -511,7 +550,7 @@ export const useScheduler = () => {
         },
       });
       // Live updates and actions refresh concurrently; only the most recently started answer applies.
-      if (seq !== scheduleLoadSeqRef.current) return;
+      if (periodSignal?.aborted || seq !== scheduleLoadSeqRef.current) return;
       if (res.data.active_semester !== undefined && String(res.data.active_semester?.id ?? "") !== String(activeSemester?.id ?? "")) {
         await refreshData({ silent: true });
         return;
@@ -539,14 +578,15 @@ export const useScheduler = () => {
       setSchedules(mapped);
       patchCachedData<SchedulerCacheData>(schedulerCacheKey, { schedules: mapped, schedulesTruncated: truncated, occupancy: freshOccupancy });
     } catch {
-      if (seq !== scheduleLoadSeqRef.current) return;
+      if (periodSignal?.aborted || seq !== scheduleLoadSeqRef.current) return;
       toast.error("Timetable Not Refreshed", "The timetable could not be refreshed. What you see may be out of date; reload to try again.");
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSemester, refreshData, schedulerCacheKey]);
+  }, [activeSemester, periodSignal, refreshData, schedulerCacheKey]);
 
   const handleAcceptedRecommendation = useCallback(
     async (newSchedules?: ApiScheduleRecord[]) => {
+      if (periodSignal?.aborted) return;
       if (newSchedules && newSchedules.length > 0) {
         const mapped = newSchedules.map(mapApiScheduleToItem);
         const replacedCourseIds = new Set(mapped.map((s) => s.courseId || s.subjectId).filter(Boolean));
@@ -571,19 +611,19 @@ export const useScheduler = () => {
       }
       await refreshSchedules();
     },
-    [refreshSchedules, schedulerCacheKey]
+    [periodSignal, refreshSchedules, schedulerCacheKey]
   );
 
   const refreshFaculties = useCallback(async () => {
+    const facultySequence = ++facultyLoadSeqRef.current;
     try {
       const response = await api.get<Pick<InitialDataResponse, "faculties">>('/initial-data', { params: { include: 'faculties' } });
-      if (!Array.isArray(response.data.faculties)) return;
-      const fresh = response.data.faculties.map(mapApiFaculty);
-      setFaculties(fresh);
+      if (facultySequence < latestFacultySnapshot.current.sequence || !Array.isArray(response.data.faculties)) return;
+      const fresh = applyFacultySnapshot(response.data.faculties.map(mapApiFaculty), facultySequence);
       patchCachedData<SchedulerCacheData>(schedulerCacheKey, { faculties: fresh });
     } catch {
     }
-  }, [schedulerCacheKey]);
+  }, [applyFacultySnapshot, schedulerCacheKey]);
 
   // Drafts print the officials in office now, so a renamed Dean or VPAA must reach the print view.
   const refreshUsers = useCallback(async () => {
@@ -692,7 +732,6 @@ export const useScheduler = () => {
   const [facultyActionSlotId, setFacultyActionSlotId] = useState<string | null>(null);
   const [isClearingSectionInstructors, setIsClearingSectionInstructors] = useState(false);
   const [popupValidationError, setPopupValidationError] = useState<string>("");
-  const [popupConflictWarning, setPopupConflictWarning] = useState<string>("");
 
   const [isSectionDropdownOpen, setIsSectionDropdownOpen] = useState(false);
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
@@ -990,6 +1029,9 @@ export const useScheduler = () => {
     fieldCourseCodes: effectiveFieldCourseCodes,
     sundayClassesEnabled: manualSchedulingSettings?.sunday_classes_enabled ?? true,
   });
+  const popupConflictWarning = facultyAssignmentPopup?.facultyId
+    ? checkFacultyConflict(facultyAssignmentPopup.facultyId, facultyAssignmentPopup.scheduleId) ?? ""
+    : "";
 
   // The department office keeps major-course instructor assignment only for programs without a
   // Program Head (the server's writable-program list). Minor and delegated-in classes are unaffected.
@@ -2181,7 +2223,6 @@ export const useScheduler = () => {
           setIsRoomViewOpen(false);
           setFacultyAssignmentPopup(null);
           setPopupValidationError("");
-          setPopupConflictWarning("");
           setDropContext(null);
           setModalValidationError("");
           setDeleteConfirmScheduleId(null);
@@ -2345,7 +2386,7 @@ export const useScheduler = () => {
       setIsWithdrawingSubmission(true);
       const response = await api.post<{ instructors_released?: number }>(
         `/departments/${section.departmentId}/withdraw-submission`,
-        { section_ids: sectionIds.map((id) => Number(id)) }
+        { section_ids: sectionIds.map((id) => Number(id)), expected_active_semester_id: section.semesterId }
       );
       const released = Number(response.data?.instructors_released ?? 0);
 
@@ -2485,13 +2526,7 @@ export const useScheduler = () => {
     if (!facultyAssignmentPopup) return;
     setFacultyAssignmentPopup((prev) => (prev ? { ...prev, facultyId: fId } : null));
     setPopupValidationError("");
-    if (fId) {
-      const conflict = checkFacultyConflict(fId, facultyAssignmentPopup.scheduleId);
-      setPopupConflictWarning(conflict ?? "");
-    } else {
-      setPopupConflictWarning("");
-    }
-  }, [facultyAssignmentPopup, checkFacultyConflict]);
+  }, [facultyAssignmentPopup]);
 
   type FacultyMutationOutcome =
     | { status: "ok"; schedules: ScheduleItem[] }
@@ -2832,7 +2867,6 @@ export const useScheduler = () => {
         facultyId: schedule.facultyId ?? ""
       });
       setPopupValidationError("");
-      setPopupConflictWarning("");
       return;
     }
     if (isEditable) {
