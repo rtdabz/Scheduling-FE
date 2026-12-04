@@ -3,12 +3,17 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   CalendarClock,
   Check,
   CheckCircle2,
   Clock,
   DoorOpen,
   Eye,
+  History,
   Loader2,
   RefreshCw,
   Send,
@@ -17,6 +22,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { buttonClass } from '../../components/ui/buttonStyles';
 import DataTable from '../../components/ui/DataTable';
 import Modal from '../../components/ui/Modal';
 import TableActionButton from '../../components/ui/TableActionButton';
@@ -77,7 +83,8 @@ export interface LendableRoom {
 export type RequestsLoadStatus = 'loading' | 'ready' | 'stale' | 'error';
 
 type ScheduleDay = (typeof FULL_DAY_NAMES)[number];
-type RequestsTab = 'sent' | 'received';
+const REQUEST_TABS = ['sent', 'received', 'rejected'] as const;
+type RequestsTab = (typeof REQUEST_TABS)[number];
 
 
 const STATUS_STYLES: Record<RoomRequestStatus, string> = {
@@ -935,6 +942,33 @@ function useGiveBack(onChanged?: (result: RoomRequestMutationResult) => void) {
   return { giveBack, busyId };
 }
 
+const SEMESTER_RANK: Record<string, number> = {
+  '1st': 1,
+  '2nd': 2,
+  Summer: 3,
+  summer: 3,
+};
+
+const TAB_ICONS: Record<RequestsTab, typeof ArrowUpRight> = {
+  sent: ArrowUpRight,
+  received: ArrowDownLeft,
+  rejected: XCircle,
+};
+
+const windowSortKey = (request: RoomRequest): number => {
+  const first = request.windows[0];
+  if (!first) return Number.MAX_SAFE_INTEGER;
+  const dayIndex = FULL_DAY_NAMES.indexOf(first.day as ScheduleDay);
+  const rank = dayIndex === -1 ? 99 : dayIndex;
+  return rank * 10_000 + toMinutes(first.start_time);
+};
+
+const semesterSortKey = (semester: RoomRequest['academic_semester'] | null | undefined): string => {
+  if (!semester) return '';
+  const rank = SEMESTER_RANK[semester.semester] ?? 9;
+  return `${semester.academic_year}-${rank}-${semester.semester}`;
+};
+
 export function RequestsModal({
   requests,
   status,
@@ -945,8 +979,12 @@ export function RequestsModal({
   onPreview,
   onChanged,
   onHistory,
+  onBack,
   controls,
+  notice,
   readOnly = false,
+  hasPeriods,
+  hasSelectedPeriod = true,
 }: {
   requests: RoomRequest[];
   status: RequestsLoadStatus;
@@ -957,13 +995,20 @@ export function RequestsModal({
   onPreview: (request: RoomRequest) => void;
   onChanged?: (result: RoomRequestMutationResult) => void;
   onHistory?: () => void;
+  onBack?: () => void;
   controls?: ReactNode;
+  notice?: ReactNode;
   readOnly?: boolean;
+  hasPeriods?: boolean;
+  hasSelectedPeriod?: boolean;
 }) {
   const { giveBack, busyId } = useGiveBack(onChanged);
   const activeRequests = useMemo(
-    () => readOnly ? requests : requests.filter((request) => request.status === 'pending' || request.status === 'approved'),
-    [requests, readOnly],
+    () => readOnly ? requests : requests.filter((request) =>
+      request.status === 'pending' || request.status === 'approved'
+      || (request.status === 'rejected' && request.requesting_department?.id === departmentId),
+    ),
+    [requests, readOnly, departmentId],
   );
   const sentRequests = useMemo(
     () => activeRequests.filter((request) => request.requesting_department?.id === departmentId),
@@ -973,17 +1018,82 @@ export function RequestsModal({
     () => activeRequests.filter((request) => getOwnerId(request) === departmentId),
     [activeRequests, departmentId],
   );
+  const rejectedRequests = useMemo(
+    () => sentRequests.filter((request) => request.status === 'rejected'),
+    [sentRequests],
+  );
+  const tabs = {
+    sent: {
+      label: 'Requester',
+      description: 'Sends a request',
+      requests: sentRequests,
+      emptyDescription: 'Your department has no outgoing requests recorded for this semester.',
+      historicalEmptyMessage: {
+        title: 'No outgoing historical requests',
+        description: 'Your department did not submit any room requests in this academic period.',
+      },
+    },
+    received: {
+      label: 'Requestee',
+      description: 'Receives a request',
+      requests: receivedRequests,
+      emptyDescription: 'No incoming requests from other departments this semester.',
+      historicalEmptyMessage: {
+        title: 'No incoming historical requests',
+        description: 'No other department requested your rooms in this academic period.',
+      },
+    },
+    rejected: {
+      label: 'Rejected',
+      description: 'Declined requests from your department',
+      requests: rejectedRequests,
+      emptyDescription: 'Your department has no declined requests this semester.',
+      historicalEmptyMessage: {
+        title: 'No rejected requests',
+        description: 'Your department has no declined requests in this academic period.',
+      },
+    },
+  };
   const hasTabs = departmentId !== null;
   // Until the user picks a tab, open the one with decisions waiting, even if the list loads after opening.
   const [chosenTab, setTab] = useState<RequestsTab | null>(null);
   const tab: RequestsTab = chosenTab ?? (receivedRequests.some((request) => request.status === 'pending') ? 'received' : 'sent');
-  const visibleRequests = !hasTabs ? activeRequests : tab === 'sent' ? sentRequests : receivedRequests;
+  const visibleRequests = hasTabs ? tabs[tab].requests : activeRequests;
+
+  const emptyMessage = readOnly
+    ? hasPeriods === false
+      ? {
+          title: 'No past academic periods',
+          description: 'Historical room requests appear here after an academic period concludes.',
+        }
+      : !hasSelectedPeriod
+        ? {
+            title: 'Select an academic period',
+            description: 'Choose an academic period above to view its historical room requests.',
+          }
+        : activeRequests.length === 0
+          ? {
+              title: 'No historical requests',
+              description: 'No room requests were recorded for the selected academic period.',
+            }
+          : tabs[tab].historicalEmptyMessage
+    : tab === 'rejected'
+      ? {
+          title: 'No rejected requests',
+          description: tabs.rejected.emptyDescription,
+        }
+      : {
+          title: 'No active requests',
+          description: tabs[tab].emptyDescription,
+        };
 
   const columns = useMemo<ColumnDef<RoomRequest>[]>(() => [
     {
       id: 'room',
       accessorFn: (request) => request.room?.room_code ?? '',
       header: 'Room',
+      size: 165,
+      meta: { headerClassName: 'whitespace-nowrap' },
       cell: ({ row }) => (
         <div className="min-w-0">
           <span className="font-mono text-sm font-bold text-[#4e0a10]">{row.original.room?.room_code ?? 'Room unavailable'}</span>
@@ -995,22 +1105,38 @@ export function RequestsModal({
     },
     {
       id: 'department',
-      accessorFn: (request) => (tab === 'sent' ? request.owner_department?.code : request.requesting_department?.code) ?? '',
-      header: tab === 'sent' ? 'Room Owner' : 'Requested By',
-      cell: ({ getValue }) => <span className="font-semibold text-gray-700">{getValue<string>() || '—'}</span>,
+      accessorFn: (request) => (tab === 'received' ? request.requesting_department?.code : request.owner_department?.code) ?? '',
+      header: tab === 'received' ? 'Requested By' : 'Room Owner',
+      size: 135,
+      meta: { headerClassName: 'whitespace-nowrap' },
+      cell: ({ row, getValue }) => {
+        const department = tab === 'received' ? row.original.requesting_department : row.original.owner_department;
+        return (
+          <span className="inline-block max-w-full truncate font-semibold text-gray-700" title={department?.name ?? undefined}>
+            {getValue<string>() || '—'}
+          </span>
+        );
+      },
     },
     {
       id: 'semester',
       accessorFn: (request) => shortSemester(request.academic_semester),
+      sortingFn: (left, right) =>
+        semesterSortKey(left.original.academic_semester).localeCompare(semesterSortKey(right.original.academic_semester)),
       header: 'Semester',
+      size: 125,
+      meta: { headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap' },
       cell: ({ getValue }) => <span className="whitespace-nowrap text-xs font-semibold text-gray-600">{getValue<string>()}</span>,
     },
     {
       id: 'window',
       accessorFn: (request) => request.windows.map(describeWindowLine).join('; '),
+      sortingFn: (left, right) => windowSortKey(left.original) - windowSortKey(right.original),
       header: 'Requested Window',
+      size: 270,
+      meta: { headerClassName: 'whitespace-nowrap' },
       cell: ({ row }) => (
-        <ul className="space-y-0.5">
+        <ul className="space-y-1">
           {row.original.windows.length === 0 && <li className="text-xs text-gray-400">Not specified</li>}
           {row.original.windows.map((window, index) => (
             <li key={`${window.day}-${window.start_time}-${index}`} className="whitespace-nowrap text-xs">
@@ -1026,11 +1152,15 @@ export function RequestsModal({
       id: 'status',
       accessorFn: (request) => request.status,
       header: 'Status',
+      size: 135,
+      meta: { headerClassName: 'whitespace-nowrap', cellClassName: 'whitespace-nowrap' },
       cell: ({ row }) => (
         <div className="flex flex-col items-start gap-1">
           <StatusBadge status={row.original.status} />
           {row.original.owner_changed && row.original.status === 'pending' && (
-            <span className="text-[10px] font-bold text-amber-700">Room reassigned</span>
+            <span className="inline-flex rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-inset ring-amber-600/20">
+              Room reassigned
+            </span>
           )}
         </div>
       ),
@@ -1038,19 +1168,20 @@ export function RequestsModal({
     {
       id: 'actions',
       header: 'Actions',
+      size: readOnly ? 105 : 205,
       enableSorting: false,
-      meta: { align: 'right', stopRowClick: true },
+      meta: { align: 'right', stopRowClick: true, headerClassName: 'whitespace-nowrap' },
       cell: ({ row }) => {
         const request = row.original;
         const roomCode = request.room?.room_code ?? 'room';
         const isApproved = request.status === 'approved';
         return (
-          <div className="flex justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
             <TableActionButton
               label={`View request for ${roomCode}`}
               variant="view"
               onClick={() => onPreview(request)}
-              className="!w-auto gap-1.5 px-3 text-xs font-extrabold"
+              className="!w-auto shrink-0 gap-1.5 px-3 text-xs font-extrabold"
             >
               <Eye size={15} />
               View
@@ -1061,7 +1192,7 @@ export function RequestsModal({
                 variant="remove"
                 disabled={busyId !== null}
                 onClick={() => void giveBack(request)}
-                className="!w-auto gap-1.5 px-3 text-xs font-extrabold"
+                className="!w-auto shrink-0 gap-1.5 px-3 text-xs font-extrabold"
               >
                 <Undo2 size={15} />
                 {isApproved ? 'Give Back' : 'Cancel'}
@@ -1076,94 +1207,132 @@ export function RequestsModal({
   const table = useDataTable({ data: visibleRequests, columns, pageSize: false, getRowId: (row) => String(row.id) });
 
   const tabButtonClass = (active: boolean) =>
-    `selection-indicator inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5A1220]/30 cursor-pointer ${
-      active ? 'shadow-sm' : 'text-gray-500 hover:text-gray-800'
+    `selection-indicator inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5A1220]/30 cursor-pointer ${
+      active
+        ? 'border-[#4e0a10] shadow-sm'
+        : 'border-transparent text-gray-600 hover:bg-white/80 hover:text-gray-900'
     }`;
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
-    const next: RequestsTab = tab === 'sent' ? 'received' : 'sent';
+    const offset = event.key === 'ArrowRight' ? 1 : -1;
+    const next = REQUEST_TABS[(REQUEST_TABS.indexOf(tab) + offset + REQUEST_TABS.length) % REQUEST_TABS.length];
     setTab(next);
     event.currentTarget.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
   };
+
+  const showToolbar = Boolean(controls || hasTabs || onHistory);
 
   return (
     <Modal
       isOpen
       onClose={onClose}
       title={readOnly ? 'Room Request History' : 'Room Requests'}
-      size="lg"
-      className="!max-w-5xl"
+      size="wide"
+      leading={onBack ? (
+        <button
+          type="button"
+          onClick={onBack}
+          className={buttonClass({ variant: 'onDarkMuted', size: 'sm', className: 'shrink-0 gap-1.5' })}
+        >
+          <ArrowLeft size={15} aria-hidden="true" />
+          Back
+        </button>
+      ) : undefined}
+      icon={!onBack ? (readOnly ? <History size={18} /> : <ArrowLeftRight size={18} />) : undefined}
+      bodyClassName="space-y-4 p-4 sm:p-5 font-sans"
     >
-      <div className="space-y-4 p-5 font-sans">
-        {onHistory && <button type="button" onClick={onHistory} className={secondaryButton}>View history</button>}
-        {controls}
-        {hasTabs && (
-          <div className="w-max max-w-full space-y-1">
-          <div className="grid grid-cols-2 items-center gap-1 rounded-xl border border-gray-200 bg-gray-100/90 p-1" role="tablist" aria-label="Room request direction" onKeyDown={onTabKeyDown}>
-            {(['sent', 'received'] as const).map((value) => (
+      {showToolbar && (
+        <div className="rounded-xl border border-[#E2D9D0] bg-white px-4 py-3">
+          <div className={`flex flex-col gap-3 ${controls && hasTabs ? 'md:flex-row md:items-start md:justify-between' : 'sm:flex-row sm:items-start sm:justify-between'}`}>
+            {controls && <div className="min-w-0">{controls}</div>}
+            {hasTabs && (
+              <div className="min-w-0 max-w-full space-y-1.5">
+                <div
+                  className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#E2D9D0] bg-[#F7F4F0] p-1"
+                  role="tablist"
+                  aria-label="Room request views"
+                  onKeyDown={onTabKeyDown}
+                >
+                  {REQUEST_TABS.map((value) => {
+                    const TabIcon = TAB_ICONS[value];
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="tab"
+                        data-tab={value}
+                        id={`room-requests-tab-${value}`}
+                        aria-controls="room-requests-panel"
+                        aria-describedby={`room-requests-tab-${value}-description`}
+                        aria-selected={tab === value}
+                        tabIndex={tab === value ? 0 : -1}
+                        onClick={() => setTab(value)}
+                        className={tabButtonClass(tab === value)}
+                      >
+                        <TabIcon size={13} aria-hidden="true" className="shrink-0 opacity-85" />
+                        {tabs[value].label}{' '}
+                        <span className="selection-indicator-count inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-center text-[10px] font-bold leading-none tabular-nums">
+                          {tabs[value].requests.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid px-0.5 text-sm font-medium leading-5 text-gray-600">
+                  {REQUEST_TABS.map((value) => (
+                    <p key={value} id={`room-requests-tab-${value}-description`} className={`col-start-1 row-start-1 ${tab === value ? '' : 'invisible'}`}>
+                      {tabs[value].description}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+            {onHistory && (
               <button
-                key={value}
                 type="button"
-                role="tab"
-                data-tab={value}
-                id={`room-requests-tab-${value}`}
-                aria-controls="room-requests-panel"
-                aria-describedby={`room-requests-tab-${value}-description`}
-                aria-selected={tab === value}
-                tabIndex={tab === value ? 0 : -1}
-                onClick={() => setTab(value)}
-                className={tabButtonClass(tab === value)}
+                onClick={onHistory}
+                className={buttonClass({ variant: 'secondary', size: 'sm', className: 'shrink-0 self-start gap-1.5 whitespace-nowrap sm:ml-auto' })}
               >
-                  <span className="inline-flex items-center gap-2">
-                    {value === 'sent' ? 'Requester' : 'Requestee'}
-                    <span className="selection-indicator-count min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold">{value === 'sent' ? sentRequests.length : receivedRequests.length}</span>
-                  </span>
+                <History size={15} aria-hidden="true" />
+                View history
               </button>
-            ))}
+            )}
           </div>
-          <div className="grid px-1 text-sm font-medium leading-5 text-gray-600">
-            <p id="room-requests-tab-sent-description" className={`col-start-1 row-start-1 ${tab === 'sent' ? '' : 'invisible'}`}>Sends a request</p>
-            <p id="room-requests-tab-received-description" className={`col-start-1 row-start-1 ${tab === 'received' ? '' : 'invisible'}`}>Receives a request</p>
+        </div>
+      )}
+      {notice}
+      <div id="room-requests-panel" role={hasTabs ? 'tabpanel' : undefined} aria-labelledby={hasTabs ? `room-requests-tab-${tab}` : undefined}>
+        {status === 'error' ? (
+          <div role="alert">
+            <Notice tone="danger" icon={<XCircle size={14} />} action={<RetryButton onClick={onRetry} />}>
+              <p>Room requests could not be loaded.</p>
+              {errorMessage && <p className="font-medium">{errorMessage}</p>}
+            </Notice>
           </div>
+        ) : (
+          <div className="space-y-3">
+            {status === 'stale' && (
+              <Notice tone="warning" icon={<AlertTriangle size={14} />} action={<RetryButton onClick={onRetry} />}>
+                Requests could not be refreshed. The list below may be out of date.
+              </Notice>
+            )}
+            <DataTable
+              table={table}
+              isLoading={status === 'loading'}
+              loadingRows={4}
+              showPagination={false}
+              totalLabel="requests"
+              ariaLabel={readOnly ? 'Historical room requests' : 'Room requests'}
+              onRowClick={onPreview}
+              emptyTitle={emptyMessage.title}
+              emptyDescription={emptyMessage.description}
+              density="compact"
+              scrollClassName="overflow-x-auto"
+            />
           </div>
         )}
-        <div id="room-requests-panel" role={hasTabs ? 'tabpanel' : undefined} aria-labelledby={hasTabs ? `room-requests-tab-${tab}` : undefined}>
-          {status === 'error' ? (
-            <div role="alert">
-              <Notice tone="danger" icon={<XCircle size={14} />} action={<RetryButton onClick={onRetry} />}>
-                <p>Room requests could not be loaded.</p>
-                {errorMessage && <p className="font-medium">{errorMessage}</p>}
-              </Notice>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {status === 'stale' && (
-                <Notice tone="warning" icon={<AlertTriangle size={14} />} action={<RetryButton onClick={onRetry} />}>
-                  Requests could not be refreshed. The list below may be out of date.
-                </Notice>
-              )}
-              <DataTable
-                table={table}
-                isLoading={status === 'loading'}
-                loadingRows={3}
-                showPagination={false}
-                totalLabel="requests"
-                ariaLabel="Room requests"
-                onRowClick={onPreview}
-                emptyTitle={readOnly ? 'No historical requests to display' : 'No active requests'}
-                emptyDescription={
-                  readOnly ? 'Choose an academic period to view its requests.' : tab === 'sent'
-                    ? 'Your department has no pending or approved requests this semester.'
-                    : 'No other department has a pending or approved request for your rooms this semester.'
-                }
-                density="compact"
-                scrollClassName="overflow-x-auto"
-              />
-            </div>
-          )}
-        </div>
       </div>
     </Modal>
   );

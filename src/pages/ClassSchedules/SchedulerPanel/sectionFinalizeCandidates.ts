@@ -25,7 +25,10 @@ export function buildSectionFinalizeCandidates(
   return departmentSectionProgress
     .filter((section) => SECTION_FINALIZE_ELIGIBLE_STATUSES.includes(section.status))
     .map((section) => {
-      const rows = rowsBySection.get(section.sectionId) ?? [];
+      const sectionRows = rowsBySection.get(section.sectionId) ?? [];
+      const rows = sectionRows.some((row) => row.amendmentId)
+        ? sectionRows.filter((row) => row.status !== "finalized")
+        : sectionRows;
       const classes = new Map<string, ScheduleItem[]>();
       rows.forEach((row) => {
         const key = row.courseId || row.courseCode;

@@ -213,6 +213,7 @@ export interface RoomLentWindow extends RoomGrantWindow {
 
 export interface ScheduleItem {
   id: string;
+  amendmentId?: number | null;
   semesterId: number;
   departmentId: number;
   /** Offering section's program; this is not the course's owner or teaching program. */
@@ -457,6 +458,7 @@ export interface ApiRoomRecord {
 }
 
 export interface ApiScheduleRecord {
+  schedule_amendment_id?: number | null;
   id: number | string;
   semester_id: number | string;
   department_id: number | string;

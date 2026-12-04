@@ -231,7 +231,13 @@ describe('Module archive panel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Clear filters/ }));
     await waitFor(() => expect(get.mock.calls.at(-1)?.[1]?.params.search).toBeUndefined());
     expect(get.mock.calls.at(-1)?.[1]?.params.types).toEqual(['buildings', 'rooms']);
-    expect([...(screen.getByLabelText('Record type') as HTMLSelectElement).options].map((option) => option.value)).toEqual(['', 'buildings', 'rooms']);
+    const typeSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Record type' });
+    expect(Array.from(typeSelect.options, ({ value, label }) => ({ value, label }))).toEqual([
+      { value: '', label: 'All buildings & rooms' },
+      { value: 'buildings', label: 'Buildings' },
+      { value: 'rooms', label: 'Rooms' },
+    ]);
+    expect(screen.queryByRole('combobox', { name: 'Sort' })).toBeNull();
   });
 });
 

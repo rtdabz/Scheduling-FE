@@ -172,7 +172,7 @@ const diffChange = (index: number) => ({
 
 type Reply = unknown | Error;
 /** Answers each endpoint the approval page and its details call; an Error rejects that call. */
-function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; diff?: Reply; changes?: Reply; review?: Reply; snapshot?: Reply }) {
+function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; diff?: Reply; changes?: Reply; review?: Reply; snapshot?: Reply; addition?: Reply }) {
   const reply = (value: Reply) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
   mocks.apiGet.mockImplementation((url: string) => {
     if (url === '/room-recovery/transfers') return Promise.resolve({ data: { transfers: [] } });
@@ -181,6 +181,7 @@ function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; dif
     if (url.endsWith('/revision-diff')) return reply(replies.diff ?? { data: { data: { available: false, sections: [] } } });
     if (url.endsWith('/changes')) return reply(replies.changes ?? { data: { data: [] } });
     if (url.endsWith('/snapshot')) return reply(replies.snapshot ?? { data: { data: { available: false, schedules: [] } } });
+    if (url.startsWith('/schedule-amendments/') && url.endsWith('/review-package') && replies.addition !== undefined) return reply(replies.addition);
     if (url.endsWith('/review-package') && replies.review !== undefined) return reply(replies.review);
     return Promise.resolve(replies.queue);
   });
@@ -189,6 +190,28 @@ function route(replies: { queue: unknown; conflicts?: Reply; issues?: Reply; dif
 const pendingFor = (stage: 'dean' | 'vpaa', revision = 'initial') => {
   mocks.user = { role: stage, department_id: stage === 'dean' ? 1 : undefined };
   return payload(`pending_${stage}`, stage === 'dean' ? 'submitted' : 'approved_by_dean', revision);
+};
+
+const additionFor = (stage: 'dean' | 'vpaa', violations: string[] = []) => {
+  const queue = pendingFor(stage);
+  const section = queue.data.sections[0];
+  const addition = {
+    id: 7, original_submission_id: 4, semester_id: 1, department_id: 1, section_id: section.id,
+    status: `pending_${stage}`, course_snapshot: { course_code: 'IT 102', course_name: 'Networking' },
+    submitted_at: '2026-09-20 10:00:00', actor_snapshots: { submitted_by: { name: 'Test Secretary' } },
+    section, department: queue.data.departments[0],
+  };
+  const original = { ...queue.data.schedules[0], id: 400, course_id: 101, section, status: 'faculty_assignment' };
+  const proposed = { ...original, course_id: 102, room: { room_code: 'R2' } };
+  return {
+    queue: { data: { ...queue.data, schedule_additions: [addition] } },
+    addition: { data: { data: {
+      submission_id: 7, semester_id: 1, section_ids: [section.id], sections: [section], review_token: reviewToken, signatories: null,
+      schedules: [{ ...proposed, id: 'addition-7-1' }, { ...proposed, id: 'addition-7-2' }],
+      reason: 'New curriculum requirement', violations,
+    } } },
+    snapshot: { data: { data: { available: true, schedules: [original, { ...original, section_id: 99, course_id: 199 }] } } },
+  };
 };
 
 describe('ScheduleApprovalPage', () => {
@@ -201,6 +224,117 @@ describe('ScheduleApprovalPage', () => {
     mocks.apiPost.mockReset().mockResolvedValue({ data: {} });
     mocks.confirm.mockReset().mockResolvedValue(false);
     mocks.user = { role: 'vpaa', department_id: undefined };
+    mocks.live.revision = 0;
+  });
+
+  it.each(['dean', 'vpaa'] as const)('shows a new Course Addition first in the %s pending queue while room reassignments load', async (stage) => {
+    const { queue } = additionFor(stage);
+    const regular = queue.data.schedule_submissions[0];
+    const scheduleSubmissions = Array.from({ length: 12 }, (_, index) => ({ ...regular, id: regular.id + index }));
+    let currentQueue = { data: { ...queue.data, schedule_submissions: scheduleSubmissions, schedule_additions: [] as typeof queue.data.schedule_additions } };
+    const loadingTransfers = new Promise(() => {});
+    mocks.apiGet.mockImplementation((url: string) => url === '/room-recovery/transfers' ? loadingTransfers : Promise.resolve(currentQueue));
+    render(<MemoryRouter><ScheduleApprovalPage stage={stage} /></MemoryRouter>);
+
+    const table = within(await screen.findByRole('table', { name: 'Schedule submissions' }));
+    expect(await table.findAllByText('Schedule Approval')).toHaveLength(10);
+    currentQueue = { data: { ...currentQueue.data, schedule_additions: [{ ...queue.data.schedule_additions[0], submitted_at: '2026-09-20T13:00:00Z' }] } };
+    act(() => {
+      mocks.live.revision += 1;
+      mocks.live.listeners.forEach((listener) => listener());
+    });
+    expect(await table.findByText('Course Addition')).toBeTruthy();
+    expect(within(table.getAllByRole('row')[1]).getByText('Course Addition')).toBeTruthy();
+  });
+
+  it.each(['dean', 'vpaa'] as const)('reviews a Course Addition as one request in the %s queue', async (stage) => {
+    route(additionFor(stage));
+    render(<MemoryRouter><ScheduleApprovalPage stage={stage} /></MemoryRouter>);
+    const table = await screen.findByRole('table', { name: 'Schedule submissions' });
+    expect(await within(table).findByText('Course Addition')).toBeTruthy();
+    expect(within(table).getByText('Schedule Approval')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Request Type'), { target: { value: 'course_addition' } });
+    expect(within(table).queryByText('Schedule Approval')).toBeNull();
+    fireEvent.click(within(table).getByRole('button', { name: 'View' }));
+    expect(await screen.findByText('2 meetings')).toBeTruthy();
+    expect(mocks.preview?.title).toContain('IT 102 Course Addition');
+    expect(mocks.apiGet).toHaveBeenCalledWith('/initial-data', expect.objectContaining({
+      params: expect.objectContaining({ include_course_additions: 1 }),
+    }));
+    expect(mocks.apiGet).toHaveBeenCalledWith('/schedule-amendments/7/review-package', expect.anything());
+    expect(mocks.apiGet.mock.calls.some(([url]) => url === '/conflicts')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
+    expect(screen.getByText('Approve all proposed meetings for IT 102 in IT-1A?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Approve' }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith(`/schedule-amendments/7/${stage}`, {
+      expected_active_semester_id: 1, review_token: reviewToken, decision: 'approve',
+    }));
+  });
+
+  it('opens a linked Course Addition in Pending Approval, displays its approved baseline, and returns all meetings together', async () => {
+    route(additionFor('vpaa', ['The laboratory room is occupied.']));
+    render(<MemoryRouter initialEntries={['/schedules/approval?course_addition=7']}><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
+    expect(await screen.findByText('blocked:The laboratory room is occupied.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
+    expect(mocks.apiPost).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    expect(screen.getByText('New curriculum requirement')).toBeTruthy();
+    expect(screen.getByText('Proposed Course Addition meetings')).toBeTruthy();
+    const original = screen.getByText('Original VPAA-approved timetable (read-only)');
+    fireEvent.click(original);
+    expect(await screen.findByText('IT 101')).toBeTruthy();
+    expect(screen.queryByText('IT 199')).toBeNull();
+    expect(mocks.apiGet).toHaveBeenCalledWith('/schedule-submissions/4/snapshot', expect.objectContaining({ params: { stage: 'approved' } }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close modal' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview reject' }));
+    expect(screen.getByText('Return Course Addition')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: 'Choose another room.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Return' }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/schedule-amendments/7/vpaa', {
+      expected_active_semester_id: 1, review_token: reviewToken, decision: 'reject', notes: 'Choose another room.',
+    }));
+  });
+
+  it('shows a multi-section request once in Pending Approval and confirms one approval for all sections', async () => {
+    const source = additionFor('vpaa');
+    const first = source.queue.data.sections[0];
+    const second = { ...first, id: 11, section_name: 'IT-1B' };
+    const current = source.queue.data.schedule_additions[0];
+    const meeting = source.addition.data.data.schedules[0];
+    const grouped = {
+      ...current, section_proposals: [
+        { section_id: first.id, section: first, original_submission_id: 4 },
+        { section_id: second.id, section: second, original_submission_id: 5 },
+      ],
+    };
+    route({
+      queue: { data: { ...source.queue.data, schedule_submissions: [], schedule_additions: [grouped] } },
+      addition: { data: { data: {
+        ...source.addition.data.data,
+        section_ids: [10, 11], sections: [first, second],
+        schedules: [meeting, { ...meeting, id: 'addition-7-2', section_id: 11, section: second }],
+      } } },
+      snapshot: source.snapshot,
+    });
+    render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
+    const table = within(await screen.findByRole('table', { name: 'Schedule submissions' }));
+    expect(await table.findByText('IT-1A, IT-1B')).toBeTruthy();
+    expect(table.getAllByText('Course Addition')).toHaveLength(1);
+    fireEvent.click(table.getByRole('button', { name: 'View' }));
+    expect(await screen.findByText('2 meetings')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    expect(screen.getByText('All proposed meetings in 2 sections are reviewed together.')).toBeTruthy();
+    expect(screen.getByText('#4, #5')).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close modal' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Approve' }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/schedule-amendments/7/vpaa', {
+      expected_active_semester_id: 1, review_token: reviewToken, decision: 'approve',
+    }));
   });
 
   it('waits for the complete package rather than enabling approval from a truncated queue', async () => {

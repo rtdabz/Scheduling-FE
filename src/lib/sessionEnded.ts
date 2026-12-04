@@ -20,7 +20,7 @@ export const isSessionEnded = (): boolean => sessionEnded;
 export type SessionEndedError = CanceledError<unknown> & { sessionEnded: true };
 
 export const sessionEndedError = (config?: InternalAxiosRequestConfig): SessionEndedError =>
-  Object.assign(new CanceledError('The session has ended.', CanceledError.ERR_CANCELED, config), {
+  Object.assign(new CanceledError('The session has ended.', config), {
     sessionEnded: true as const,
   });
 

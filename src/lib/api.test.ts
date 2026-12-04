@@ -72,7 +72,7 @@ describe('api response interceptor', () => {
     const answers: Array<() => void> = [];
     api.defaults.adapter = (config) => new Promise((_resolve, reject) => {
       const signal = config.signal as AbortSignal | undefined;
-      signal?.addEventListener?.('abort', () => reject(new axios.CanceledError('canceled', 'ERR_CANCELED', config)));
+      signal?.addEventListener?.('abort', () => reject(new axios.CanceledError('canceled', config)));
       answers.push(() => reject(Object.assign(new Error('Request failed with status code 500'), {
         config, response: { status: 500, data: {}, config },
       })));

@@ -1,5 +1,6 @@
 import TopBar from "./TopBar";
 import RoomReassignmentPanel from "../../../components/rooms/RoomReassignmentPanel";
+import { CourseAdditionAction } from "../../../components/scheduling/ScheduleAmendments";
 import CourseBank, { isCourseBankAvailable } from "./CourseBank";
 import TimetableGrid from "./TimetableGrid";
 import DropModal from "./Modals/DropModal";
@@ -215,6 +216,9 @@ export default function SchedulerPanel() {
         canResetSchedules={scheduler.isEditable && scheduler.schedules.length > 0}
         onAutoAssign={scheduler.canAssignInstructor ? openAutoAssign : undefined}
         onClearInstructors={scheduler.canAssignInstructor ? () => { setClearInstructorScope(scheduler.clearableSectionInstructorCount > 0 ? "section" : "department"); setIsClearInstructorConfirmOpen(true); } : undefined}
+        courseAdditionAction={selectedSection && scheduler.activeSemester && scheduler.ownsSelectedProgram && scheduler.canSubmitSchedule && scheduler.isPhase2Active
+          ? <CourseAdditionAction key={selectedSection.id} sectionId={selectedSection.id} semesterId={Number(scheduler.activeSemester.id)} />
+          : null}
       />
       {!reassignsFromFacilities && <RoomReassignmentPanel semesterId={Number(scheduler.activeSemester?.id) || undefined} onPendingCountChange={setPendingRoomTransferCount} onTransferred={() => {
         void scheduler.refreshSchedules();

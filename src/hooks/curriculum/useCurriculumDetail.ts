@@ -6,6 +6,7 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { getCachedData, hasCachedData, loadCachedData, setCachedData } from '../../lib/dataCache';
 import { useLiveRefresh } from '../useLiveRefresh';
 import { invalidateCacheGroups } from '../../lib/cacheGroups';
+import { publishLiveTopics } from '../../lib/liveUpdates';
 import type { Curriculum, CurriculumSemester, CurriculumCourse, CurriculumCourseHours, Program } from '../../types/curriculum';
 import { hoursForUnits } from '../../lib/curriculumHours';
 import { termsForYear, yearLevelStatsFor } from '../../lib/curriculumTerms';
@@ -320,7 +321,7 @@ export function useCurriculumDetail(id: string | undefined) {
           });
 
           setHighlightedCourseId(successfulNewCourses[0].id);
-          invalidateCacheGroups('curriculum', 'courses', 'schedules', 'dashboards');
+          publishLiveTopics(['curriculum', 'courses', 'schedules']);
           toast.success(
             'Courses Saved',
             `${successfulNewCourses.length} course${successfulNewCourses.length > 1 ? 's' : ''} saved successfully.`

@@ -161,6 +161,7 @@ export const mapApiScheduleToItem = (item: ApiScheduleRecord): ScheduleItem => {
 
   return {
     id: item.id?.toString() ?? fallbackId,
+    amendmentId: item.schedule_amendment_id ?? null,
     semesterId: Number(item.semester_id),
     departmentId: Number(item.department_id),
     programId: item.section?.program_id != null ? Number(item.section.program_id)

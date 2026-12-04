@@ -172,7 +172,7 @@ export default function Modal({
         id={id}
         tabIndex={-1}
         onKeyDown={keepFocusInside}
-        className={`flex max-h-[calc(100dvh-1rem)] w-full ${sizeClasses[size]} flex-col overflow-hidden rounded-xl bg-[#F7F4F0] shadow-2xl outline-none animate-in zoom-in-95 duration-200 sm:max-h-[calc(100vh-2rem)] ${workflow ? 'scheduler-dialog' : ''} ${className}`}
+        className={`relative flex max-h-[calc(100dvh-1rem)] w-full ${sizeClasses[size]} flex-col overflow-hidden rounded-xl bg-[#F7F4F0] shadow-2xl outline-none animate-in zoom-in-95 duration-200 sm:max-h-[calc(100vh-2rem)] ${workflow ? 'scheduler-dialog' : ''} ${className}`}
         role={role}
         inert={inert || undefined}
         aria-hidden={inert || undefined}
@@ -205,7 +205,7 @@ export default function Modal({
           </header>
         )}
 
-        <div className={`min-h-0 flex-1 overflow-y-auto ${workflow ? 'scheduler-dialog-content' : 'bg-[#F7F4F0]'} ${bodyClassName}`}>{children}</div>
+        <div className={`relative min-h-0 flex-1 overflow-y-auto ${workflow ? 'scheduler-dialog-content' : 'bg-[#F7F4F0]'} ${bodyClassName}`}>{children}</div>
 
         {footer && <footer className={`flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-black/5 bg-[#F7F4F0] px-4 py-3 sm:px-5 sm:py-4 ${workflow ? 'scheduler-dialog-footer' : ''} ${footerClassName}`}>{footer}</footer>}
       </section>

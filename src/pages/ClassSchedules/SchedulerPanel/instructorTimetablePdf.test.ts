@@ -170,14 +170,15 @@ describe("buildInstructorTimetablePdf", () => {
     expect(labels).toContain("7-8:30 PM");
   });
 
-  it("keeps the watermark small relative to the grid", async () => {
+  it("places the larger watermark at the centre of the timetable grid", async () => {
     await buildInstructorTimetablePdf({ facultyName: "Jason Abellanosa", schedules: [] });
 
-    const sizes = mockAddImage.mock.calls.map((call) => Number(call[4]));
-    const watermark = Math.max(...sizes);
-    expect(sizes.length).toBeGreaterThan(1);
-    expect(watermark).toBeGreaterThan(20);
-    expect(watermark).toBeLessThanOrEqual(62);
+    expect(mockAddImage).toHaveBeenCalledTimes(2);
+    const [, , x, , width, height] = mockAddImage.mock.calls[1];
+    expect(width).toBeGreaterThan(125);
+    expect(width).toBeLessThanOrEqual(130);
+    expect(height).toBe(width);
+    expect(x + width / 2).toBeCloseTo(timelineX + timelineW / 2);
   });
 
   it("identifies the document with the semester, department and title metadata", async () => {

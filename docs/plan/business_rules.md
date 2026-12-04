@@ -43,6 +43,55 @@ use approved meetings only, except in the Room Schedule planning dialog above.
 Approval filtering does not remove draft meetings
 from scheduling state or from scheduling conflict validation.
 
+## Course additions after VPAA approval
+
+A course attached to the active curriculum after final approval appears as
+unscheduled in the section's Schedule Management workspace. If the section
+has a recorded VPAA approval, an authorized scheduler can propose the new
+course's meetings and send them to the Dean. A curriculum attachment that
+would add a requirement to a section currently under review is blocked.
+
+Start a Course Addition from the Schedule Management toolbar. Each request
+covers one course and all sections that still need it under the same assigned
+curriculum, department, program, active academic period, and year level. Each
+section records its meetings, academic requirements, and original approval.
+The request appears as Course Addition in the existing Pending Approval queue
+for the Dean, then the VPAA. Reviewers decide on the complete request and can
+open the original VPAA approvals as read-only context.
+The Schedule Approval navigation badge counts each pending Course Addition
+for the reviewer whose approval is due.
+Final approval revalidates occupancy and publishes the new meetings together.
+The scheduler can
+then assign their instructor and finalize staffing. The original approval,
+instructor assignments, and meeting records retain their original values.
+Schedule History shows the new approval and its link to the original approval.
+
+The form recommends placements using Manual Plotting's time grid, durations,
+occupancy, and placement rules. It accounts for existing meetings and other
+meetings proposed in the same request. The scheduler selects one complete plan,
+and the server rechecks it on submission and approval. If any affected section
+lacks a valid placement or original approval, the form identifies that section
+and prevents submission until the blocker is corrected.
+
+Regular uses the course's required room type. Split distributes the weekly
+minutes across two equal meetings and checks the permitted day pairs.
+Integrated separates lecture and lab meetings. Field uses a field venue.
+The meeting format determines which delivery modes are available, as in
+Generate Schedule Step 2. Regular offers On-site and Online, Split offers
+On-site, Hybrid, and Online, and Integrated offers On-site and Hybrid,
+according to course eligibility. Hybrid Split pairs one on-site lecture
+with one online lecture at the same time on separate days. Integrated
+Hybrid keeps the lecture online and the laboratory in a physical lab.
+Saved Consecutive Days rules use the existing run behavior, including
+repeating the configured daily duration. Schedule Addition forms and review screens
+display times in 12-hour format.
+
+Academic edits to a course in an active VPAA-approved timetable require an
+authorized change process. Ordinary timetable editing cannot change its days,
+times, or rooms. The addition workflow applies to courses with no meeting in
+the affected section. Authorized room recovery and instructor reassignment
+follow their existing workflows.
+
 ## Academic period in live views and reports
 
 The Master Calendar, Sections, approval badge, and Department Management section

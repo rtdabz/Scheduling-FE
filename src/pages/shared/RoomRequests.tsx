@@ -1,5 +1,6 @@
 import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { buttonClass } from '../../components/ui/buttonStyles';
+import { ModalNotice } from '../../components/ui/ModalForm';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useSearchParams } from 'react-router-dom';
@@ -856,8 +857,10 @@ export default function RoomRequests() {
             setShowHistory(true);
           }}
           onPreview={setPreviewRequest}
-          controls={linkedSemesterId !== null && requestsStatus === 'ready' && semesterConfirmed && (
-            <p className="text-sm text-muted">The linked room request is unavailable.</p>
+          notice={linkedSemesterId !== null && requestsStatus === 'ready' && semesterConfirmed && (
+            <ModalNotice tone="warning" role="status">
+              The linked room request is unavailable.
+            </ModalNotice>
           )}
           onChanged={(result) => applyMutation(result, liveRequests.find((request) => request.id === result.data.id)?.status ?? null)}
         />
@@ -869,6 +872,10 @@ export default function RoomRequests() {
           departmentId={departmentId}
           initialPeriodId={linkedHistory ? linkedSemesterId : null}
           initialRequestId={linkedHistory ? linkedRequestId : null}
+          onBack={!linkedHistory ? () => {
+            setShowRequests(true);
+            setShowHistory(false);
+          } : undefined}
           onClose={() => {
             setShowHistory(false);
             if (linkedHistory) closeLinkedRequest();

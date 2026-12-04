@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import RoomPeriodSelect from '../../components/rooms/RoomPeriodSelect';
+import { ModalNotice } from '../../components/ui/ModalForm';
 import api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { fetchRoomRequests, type RoomRequest, type RoomRequestSemester } from '../../lib/roomRequests';
 import { RequestPreviewModal, RequestsModal } from './RoomRequestModals';
 
-export default function RoomRequestHistory({ departmentId, initialPeriodId = null, initialRequestId = null, onClose }: {
+export default function RoomRequestHistory({ departmentId, initialPeriodId = null, initialRequestId = null, onClose, onBack }: {
   departmentId: number | null;
   initialPeriodId?: number | null;
   initialRequestId?: number | null;
   onClose: () => void;
+  onBack?: () => void;
 }) {
   const [periods, setPeriods] = useState<RoomRequestSemester[] | null>(null);
   const [periodId, setPeriodId] = useState(initialPeriodId);
@@ -51,6 +53,46 @@ export default function RoomRequestHistory({ departmentId, initialPeriodId = nul
     return () => controller.abort();
   }, [periodId, periodAvailable, attempt]);
 
+  const unavailableNotice = periods && (
+    (periodId !== null && !periodAvailable) ? (
+      <ModalNotice tone="warning" role="status">
+        The linked academic period is unavailable.
+      </ModalNotice>
+    ) : (periodAvailable && result?.periodId === periodId && linkedRequestId !== null && !displayedRequest) ? (
+      <ModalNotice tone="warning" role="status">
+        The linked room request is unavailable.
+      </ModalNotice>
+    ) : undefined
+  );
+
+  const periodControl = periods ? (
+    <RoomPeriodSelect
+      periods={periods}
+      value={periodAvailable ? periodId : null}
+      disabled={periods.length === 0}
+      hint={
+        periods.length === 0
+          ? 'No past academic periods are available yet.'
+          : !periodAvailable
+            ? 'Select an academic period to view its historical requests.'
+            : undefined
+      }
+      onChange={id => {
+        setPeriodId(id);
+        setLinkedRequestId(null);
+        setPreview(null);
+        setError(null);
+        setResult(null);
+      }}
+    />
+  ) : !error ? (
+    <div className="space-y-1.5" aria-hidden="true">
+      <div className="h-4 w-28 animate-pulse rounded bg-slate-200" />
+      <div className="h-10 w-full animate-pulse rounded-lg bg-slate-100 sm:w-72" />
+      <div className="h-4 w-56 animate-pulse rounded bg-slate-100" />
+    </div>
+  ) : undefined;
+
   return <>
     <RequestsModal
       requests={requests}
@@ -58,21 +100,14 @@ export default function RoomRequestHistory({ departmentId, initialPeriodId = nul
       errorMessage={error}
       departmentId={departmentId}
       onRetry={() => { setError(null); setAttempt(value => value + 1); }}
+      onBack={onBack}
       onClose={onClose}
       onPreview={setPreview}
       readOnly
-      controls={periods && <>
-        {periodId !== null && !periodAvailable && <p className="mb-2 text-sm text-muted">The linked academic period is unavailable.</p>}
-        {periodAvailable && result?.periodId === periodId && linkedRequestId !== null && !displayedRequest
-          && <p className="mb-2 text-sm text-muted">The linked room request is unavailable.</p>}
-        <RoomPeriodSelect periods={periods} value={periodAvailable ? periodId : null} onChange={id => {
-          setPeriodId(id);
-          setLinkedRequestId(null);
-          setPreview(null);
-          setError(null);
-          setResult(null);
-        }} />
-      </>}
+      hasPeriods={periods ? periods.length > 0 : undefined}
+      hasSelectedPeriod={periodAvailable}
+      controls={periodControl}
+      notice={unavailableNotice}
     />
     {displayedRequest && <RequestPreviewModal request={displayedRequest} departmentId={departmentId} onClose={() => {
       setPreview(null);

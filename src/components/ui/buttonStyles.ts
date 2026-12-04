@@ -49,6 +49,9 @@ const ICON_SIZES: Record<ButtonSize, string> = {
   lg: 'h-10 w-10 rounded-lg',
 };
 
+export const NEUTRAL_TINT_COLORS =
+  'border-[#C9B9AB] bg-[#EDE6DF] text-[#2E2420] hover:border-[#B3A091] hover:bg-[#E3D8CE]';
+
 export const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
     'border-[#4e0a10] bg-[#4e0a10] text-white shadow-sm hover:border-[#640d14] hover:bg-[#640d14] active:border-[#34070a] active:bg-[#34070a]',
@@ -79,7 +82,7 @@ export const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
 
   // Table row actions only: every one has a solid colored fill so it reads as a button inside a row.
   neutralTint:
-    'border-[#C9B9AB] bg-[#EDE6DF] text-[#2E2420] shadow-sm hover:border-[#B3A091] hover:bg-[#E3D8CE] active:bg-[#D8CABD]',
+    `${NEUTRAL_TINT_COLORS} shadow-sm active:bg-[#D8CABD]`,
   infoTint:
     'border-sky-300 bg-sky-100 text-sky-800 shadow-sm hover:border-sky-400 hover:bg-sky-200 active:bg-sky-300',
   accentTint:

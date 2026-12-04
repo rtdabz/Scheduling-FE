@@ -167,6 +167,7 @@ const departmentProtectedStatuses: ScheduleItem["status"][] = [
 const deriveSectionProgressStatus = (items: ScheduleItem[]): ScheduleItem["status"] => {
   const statuses = new Set(items.map((item) => item.status));
   if (statuses.has("reassignment")) return "reassignment";
+  if (items.some((item) => item.amendmentId && item.status === "faculty_assignment")) return "faculty_assignment";
   if (statuses.has("finalized")) return "finalized";
 
   const conservativeOrder: ScheduleItem["status"][] = [

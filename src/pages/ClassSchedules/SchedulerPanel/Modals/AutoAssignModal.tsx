@@ -1050,7 +1050,7 @@ function SectionTable({ groups, selectedKeys, queuedKeys, getIssue, getConflict,
             <TableActionButton
               label={queued ? "Remove from list" : blocked ?? "Remove instructor"}
               aria-label={queued ? `Remove ${row.original.courseCode} ${row.original.sectionName}` : `Remove instructor from ${row.original.courseCode} ${row.original.sectionName}`}
-              variant="remove"
+              variant="neutral"
               disabled={Boolean(blocked) || busy}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1304,7 +1304,7 @@ function AssignmentItemsTable({ items, onRemove, showTotal = false, className, s
       meta: { align: "right" as const, cellClassName: "align-top" },
       cell: ({ row }: { row: { original: QueuedAssignment } }) => (
         <div className="flex justify-end">
-          <TableActionButton label="Remove from list" aria-label={`Remove ${row.original.courseCode} ${row.original.sectionName}`} variant="remove" onClick={() => onRemove(row.original.key)}>
+          <TableActionButton label="Remove from list" aria-label={`Remove ${row.original.courseCode} ${row.original.sectionName}`} variant="neutral" onClick={() => onRemove(row.original.key)}>
             <X size={15} />
           </TableActionButton>
         </div>

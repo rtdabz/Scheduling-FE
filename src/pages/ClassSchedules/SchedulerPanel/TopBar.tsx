@@ -55,6 +55,7 @@ interface TopBarProps {
   isWithdrawingSubmission: boolean;
   onPrint: () => void;
   onOpenRoomTransfer?: () => void;
+  courseAdditionAction?: React.ReactNode;
   pendingRoomTransferCount?: number;
   onGenerateYearLevel?: () => void;
   onResetSchedules?: () => void;
@@ -248,6 +249,7 @@ export default function TopBar({
   isWithdrawingSubmission,
   onPrint,
   onOpenRoomTransfer,
+  courseAdditionAction,
   pendingRoomTransferCount = 0,
   onGenerateYearLevel,
   onResetSchedules,
@@ -631,6 +633,7 @@ export default function TopBar({
               )}
             </>
           )}</>}
+          {courseAdditionAction}
           <span aria-hidden="true" className="ws-toolbar-divider mx-0.5 h-6 w-px bg-white/20" />
           {!isLoading && onOpenRoomTransfer && (
               <button

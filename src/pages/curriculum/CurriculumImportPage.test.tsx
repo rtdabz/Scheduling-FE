@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { ImportSettings, ValidationResult } from '../../lib/curriculumImport/types';
+import type { ImportSettings, UnreadRegion, ValidationResult } from '../../lib/curriculumImport/types';
 
 const { service, toast } = vi.hoisted(() => ({
   service: { getSettings: vi.fn(), updateSettings: vi.fn(), validate: vi.fn(), commit: vi.fn() },
@@ -397,7 +397,8 @@ describe('curriculum import page', () => {
 
     // The corrected code shows on the sheet with the document's code kept beside it.
     expect(document.querySelector(`[data-row-id="${edited}"]`)!.textContent).toContain(`IT 999Doc: ${original}`);
-  }, 20_000);
+  // This exercise renders and edits all 59 courses across multiple steps.
+  }, 45_000);
 
   it('keeps unassigned and moved courses reachable and pairs the CMO fields', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
@@ -783,7 +784,7 @@ describe('curriculum import page', () => {
     expect(screen.getByRole('dialog', { name: 'Validation results' })).toBeDefined();
   });
 
-  it('shows the red source note with its term, lets it be placed or added to, and sends notes for validation', async () => {
+  it('shows the red source note, lets it be placed, and sends it for validation', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await screen.findByRole('button', { name: /import settings/i });
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
@@ -803,11 +804,10 @@ describe('curriculum import page', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     const dialog = screen.getByRole('dialog', { name: 'Curriculum details' });
     expect(dialog.textContent).toContain(`As printed: _______${text}`);
+    expect(within(dialog).queryByRole('textbox', { name: /note/i })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: /add note|add transcription/i })).toBeNull();
     expect((screen.getByLabelText('Placement of note 1') as HTMLSelectElement).value).toBe('year-1');
     fireEvent.change(screen.getByLabelText('Placement of note 1'), { target: { value: 'term-1-1' } });
-    fireEvent.change(screen.getByLabelText(/Add a note the extractor could not read/), { target: { value: 'Bridging courses: see the scanned annex.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
-    expect(dialog.textContent).toContain('Typed by the reviewer');
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.getByRole('button', { name: 'Curriculum details' })).toBeDefined();
 
@@ -819,14 +819,17 @@ describe('curriculum import page', () => {
     expect(sent.rows).toHaveLength(59);
     expect(sent.notes).toEqual([
       { id: 'n1', source_text: `_______${text}`, text, runs: [{ length: [...text].length, color: '#C00000' }], scope: { level: 'term', year_level: 1, semester: 1 }, provenance: { kind: 'pdf', page: 1, bbox: expect.any(Array) }, flags: [] },
-      { id: 'm1', source_text: null, text: 'Bridging courses: see the scanned annex.', runs: [{ length: 40, color: null }], scope: { level: 'curriculum' }, provenance: null, flags: ['manual'] },
     ]);
-    expect(sent.metadata.notes).toEqual([text, 'Bridging courses: see the scanned annex.']);
+    expect(sent.metadata.notes).toEqual([text]);
   }, 20_000);
 
   it('asks what an unread part of the document holds, as a fact rather than a reason, and sends it', async () => {
     const real = extractCurriculumLayout(fixture.pages as never);
-    vi.mocked(extractPdf).mockResolvedValueOnce({ ...real, unread: [{ reason: 'image', page: 1, bbox: [40, 400, 300, 460] }] });
+    const unread: UnreadRegion[] = [
+      { reason: 'image', page: 1, bbox: [40, 400, 300, 460] },
+      { reason: 'unrecognized_text', page: 2, text: 'Scanned annex' },
+    ];
+    vi.mocked(extractPdf).mockResolvedValueOnce({ ...real, unread });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await screen.findByRole('button', { name: /import settings/i });
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
@@ -837,14 +840,20 @@ describe('curriculum import page', () => {
     const choices = screen.getByRole('radiogroup', { name: 'What part 1 of the document holds' });
     expect(choices.querySelectorAll('input[type="radio"]')).toHaveLength(2);
     expect(screen.queryByPlaceholderText(/reason/i)).toBeNull();
-    fireEvent.click(screen.getByLabelText('It holds no note'));
+    fireEvent.click(within(choices).getByLabelText('It holds no note'));
+    const text = 'Bridging courses: see the scanned annex.';
+    fireEvent.change(screen.getByRole('textbox', { name: 'Transcribe a note' }), { target: { value: text } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add transcription' }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'What part 2 of the document holds' })).getByLabelText('I typed its note in'));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     service.validate.mockResolvedValueOnce(validation(true));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
     fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
     await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(1));
-    expect(service.validate.mock.calls[0][0].source.unread).toEqual([{ reason: 'image', page: 1, bbox: [40, 400, 300, 460], resolution: 'no_note' }]);
+    const sent = service.validate.mock.calls[0][0];
+    expect(sent.source.unread).toEqual([{ ...unread[0], resolution: 'no_note' }, { ...unread[1], resolution: 'transcribed' }]);
+    expect(sent.notes).toContainEqual({ id: 'm1', source_text: null, text, runs: [{ length: [...text].length, color: null }], scope: { level: 'curriculum' }, provenance: null, flags: ['manual'] });
   });
 
   it('rejects unsupported formats without creating a draft', async () => {

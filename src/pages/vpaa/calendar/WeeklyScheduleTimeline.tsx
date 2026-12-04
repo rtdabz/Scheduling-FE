@@ -34,21 +34,23 @@ const GROUP_OPTIONS: { value: GroupBy; label: string }[] = [
 ];
 
 
-function Segmented<T extends string>({ label, value, options, onChange }: {
+interface SegmentedProps<T extends string> {
   label: string;
   value: T;
-  options: { value: T; label: string }[];
+  options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
-}) {
+}
+
+function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
   return (
-    <div role="group" aria-label={label} className="flex items-center rounded-xl border border-gray-200 bg-gray-100 p-0.5">
+    <div role="group" aria-label={label} className="flex flex-wrap items-center rounded-xl border border-gray-200 bg-gray-100 p-0.5">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
-          className={`selection-indicator rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors ${value === option.value ? 'shadow-xs' : 'text-gray-600 hover:text-gray-900'}`}
+          className={`selection-indicator whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors ${value === option.value ? 'shadow-xs' : 'text-gray-600 hover:text-gray-900'}`}
         >
           {option.label}
         </button>
@@ -57,14 +59,19 @@ function Segmented<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-function ToolButton({ onClick, label, children }: { onClick: () => void; label: string; children: ReactNode }) {
+function ToolButton({ onClick, label, children, className = '' }: {
+  onClick: () => void;
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       title={label}
       aria-label={label}
-      className="flex h-9 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2.5 text-[11px] font-bold text-gray-600 shadow-xs transition-colors hover:border-gray-300 hover:text-[#5A1220]"
+      className={`flex h-9 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2.5 text-[11px] font-bold text-gray-600 shadow-xs transition-colors hover:border-gray-300 hover:text-[#5A1220] ${className}`}
     >
       {children}
     </button>
@@ -81,6 +88,7 @@ interface WeeklyScheduleTimelineProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   filterControls?: ReactNode;
+  modeFilter?: Omit<SegmentedProps<string>, 'label'>;
   clearScopeFilters?: () => void;
   showRowGrouping?: boolean;
   notices?: ReactNode;
@@ -100,6 +108,7 @@ export default function WeeklyScheduleTimeline({
   searchQuery,
   onSearchChange,
   filterControls,
+  modeFilter,
   clearScopeFilters,
   showRowGrouping = false,
   notices,
@@ -253,15 +262,21 @@ export default function WeeklyScheduleTimeline({
         >
           <Printer className="h-3.5 w-3.5" />{isPrinting ? 'Preparing…' : 'Print'}
         </button>
-        {hasFilters && <ToolButton onClick={resetFilters} label="Clear filters"><RotateCcw className="h-3.5 w-3.5" />Clear</ToolButton>}
       </div>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 print:hidden">
-        <div className="space-y-1">
+        {modeFilter && (
+          <div className="min-w-0 space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Modes</p>
+            <Segmented label="Mode" {...modeFilter} />
+          </div>
+        )}
+        <div className="min-w-0 space-y-1">
           <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Sessions</p>
           <Segmented label="Session type" value={sessionType} onChange={setSessionType} options={[{ value: 'all', label: 'All sessions' }, { value: 'lecture', label: 'Lecture' }, { value: 'laboratory', label: 'Laboratory' }]} />
         </div>
         <span className="flex items-center gap-1 text-[11px] text-slate-500"><Clock className="h-3 w-3" />Standard hours {standardHoursLabel}</span>
+        {hasFilters && <ToolButton onClick={resetFilters} label="Clear filters" className="ml-auto shrink-0"><RotateCcw className="h-3.5 w-3.5" />Clear</ToolButton>}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 print:hidden">

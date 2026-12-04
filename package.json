@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@tanstack/react-table": "^8.21.3",
-    "axios": "^1.17.0",
+    "axios": "^1.22.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "leaflet": "^1.9.4",
@@ -50,6 +50,6 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.59.2",
     "vite": "^8.0.12",
-    "vitest": "3.2.4"
+    "vitest": "3.2.7"
   }
 }

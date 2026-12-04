@@ -244,7 +244,7 @@ const MIN_EMPTY_H = 7;
 const MAX_EMPTY_H = 20;
 
 const WATERMARK_OPACITY = 0.06;
-const WATERMARK_MAX = 62;
+const WATERMARK_MAX = 130;
 
 export async function buildInstructorTimetablePdf({
   title = "",
@@ -460,9 +460,9 @@ export async function buildInstructorTimetablePdf({
     doc.rect(timelineX, day.y, timelineW, day.height, "F");
   });
 
-  // Watermark: small, faint, behind every line and card.
+  // Keep the faint watermark inside the timetable rows, behind lines and cards.
   if (tccLogoImg) {
-    const wmSize = Math.min(WATERMARK_MAX, (rowsBottomY - rowsTopY) * 0.6);
+    const wmSize = Math.min(WATERMARK_MAX, (rowsBottomY - rowsTopY) * 0.9);
     const wmX = timelineX + (timelineW - wmSize) / 2;
     const wmY = rowsTopY + (rowsBottomY - rowsTopY - wmSize) / 2;
     const transparentWmUrl = createTransparentWatermarkDataUrl(tccLogoImg, WATERMARK_OPACITY);

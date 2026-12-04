@@ -207,14 +207,14 @@ export default function ImportCurriculumDetailsModal({ metadata, detected, progr
                   </li>
                 ))}
               </ul>
+              <div className="mt-3">
+                <label htmlFor="import-details-new-note" className={label}>Transcribe a note</label>
+                <span className="block text-xs text-muted">Type the note exactly as printed.</span>
+                <textarea id="import-details-new-note" value={transcription} onChange={(event) => setTranscription(event.target.value)} rows={2} maxLength={2000} className="mt-1 w-full rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-text focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" />
+                <button type="button" onClick={addNote} disabled={!transcription.trim()} className="mt-1 inline-flex h-8 items-center rounded-lg border border-primary bg-white px-3 text-xs font-bold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50">Add transcription</button>
+              </div>
             </fieldset>
           )}
-          <div className="mt-3">
-            <label htmlFor="import-details-new-note" className={label}>Add a note the extractor could not read</label>
-            <span className="block text-xs text-muted">For example text in an image. Type it exactly as printed.</span>
-            <textarea id="import-details-new-note" value={transcription} onChange={(event) => setTranscription(event.target.value)} rows={2} maxLength={2000} className="mt-1 w-full rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-text focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" />
-            <button type="button" onClick={addNote} disabled={!transcription.trim()} className="mt-1 inline-flex h-8 items-center rounded-lg border border-primary bg-white px-3 text-xs font-bold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50">Add note</button>
-          </div>
         </section>
       </div>
     </Modal>

@@ -219,7 +219,12 @@ describe('RoomRequests', () => {
     expect(get).toHaveBeenCalledWith('/room-requests', expect.objectContaining({
       params: isActive ? { expected_active_semester_id: period.id } : { semester_id: period.id },
     }));
-    if (!isActive) expect(get.mock.calls.some(([url]) => url.endsWith('/occupancy'))).toBe(false);
+    if (!isActive) {
+      expect(get.mock.calls.some(([url]) => url.endsWith('/occupancy'))).toBe(false);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      const history = screen.getByRole('dialog', { name: 'Room Request History' });
+      expect(within(history).queryByRole('button', { name: 'Back' })).toBeNull();
+    }
   });
 
   it.each(['secretary', 'director'])('refreshes an open %s request form and blocks a target that gains a head', async role => {
@@ -278,15 +283,19 @@ describe('RoomRequests', () => {
     await waitFor(() => expect(requestsBtn.textContent).toContain('1'));
   });
 
-  it('labels the list tabs Requester and Requestee and shows room, semester, window, and status', async () => {
+  it('labels the list tabs and supports arrow-key navigation across them', async () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Room Requests' });
     expect(within(dialog).queryByText(/Pending and approved requests/)).toBeNull();
     const tabs = within(within(dialog).getByRole('tablist'));
-    expect(tabs.getAllByRole('tab')).toHaveLength(2);
-    for (const [name, caption] of [[/Requester/, 'Sends a request'], [/Requestee/, 'Receives a request']] as const) {
+    expect(tabs.getAllByRole('tab')).toHaveLength(3);
+    for (const [name, caption] of [
+      [/Requester/, 'Sends a request'],
+      [/Requestee/, 'Receives a request'],
+      [/Rejected/, 'Declined requests from your department'],
+    ] as const) {
       const tab = tabs.getByRole('tab', { name });
       const description = within(dialog).getByText(caption);
       expect(within(tab).queryByText(caption)).toBeNull();
@@ -308,7 +317,14 @@ describe('RoomRequests', () => {
     expect(within(dialog).getByText('7:00 AM – 8:30 AM')).toBeDefined();
     expect(within(dialog).queryByText('BUILDING 9-101')).toBeNull();
 
-    fireEvent.click(within(dialog).getByRole('tab', { name: /Requester/ }));
+    const rejectedTab = tabs.getByRole('tab', { name: /Rejected/ });
+    const requesterTab = tabs.getByRole('tab', { name: /Requester/ });
+    fireEvent.keyDown(tabs.getByRole('tab', { name: /Requestee/ }), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(rejectedTab);
+    expect(rejectedTab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(rejectedTab, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(requesterTab);
+    expect(requesterTab.getAttribute('aria-selected')).toBe('true');
     expect(within(dialog).getByText('BUILDING 9-101')).toBeDefined();
     expect(within(dialog).queryByText('NEE 201')).toBeNull();
   });
@@ -318,6 +334,45 @@ describe('RoomRequests', () => {
     await screen.findByRole('button', { name: /Requests/i });
 
     await waitFor(() => expect(get).toHaveBeenCalledWith('/room-requests', { params: { expected_active_semester_id: 7 } }));
+  });
+
+  it('shows only rejected outgoing requests in the Rejected tab and updates it live', async () => {
+    const [incoming, outgoing] = requestList;
+    requestList = [
+      { ...incoming, status: 'rejected' },
+      outgoing,
+      { ...outgoing, id: 3, status: 'approved' },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Room Requests' });
+    expect(await within(dialog).findByText('pending')).toBeDefined();
+    const rejectedTab = within(dialog).getByRole('tab', { name: 'Rejected 0' });
+    fireEvent.click(rejectedTab);
+    expect(within(dialog).getByText('No rejected requests')).toBeDefined();
+
+    const reason = 'Room reserved for exams.';
+    requestList = [requestList[0], { ...outgoing, status: 'rejected', review_remarks: reason }, requestList[2]];
+    act(() => publishLiveTopics(['rooms']));
+
+    const status = await within(dialog).findByText('rejected');
+    expect(within(dialog).getByRole('tab', { name: 'Rejected 1' })).toBe(rejectedTab);
+    expect(within(dialog).getByRole('columnheader', { name: /Room Owner/ })).toBeDefined();
+    expect(within(dialog).queryByText('approved')).toBeNull();
+    expect(within(dialog).queryByText('NEE 201')).toBeNull();
+    const row = within(status.closest('tr')!);
+    expect(row.getByText('BUILDING 9-101')).toBeDefined();
+    expect(row.queryByRole('button', { name: /Cancel request|Give back/i })).toBeNull();
+    fireEvent.click(row.getByRole('button', { name: 'View request for BUILDING 9-101' }));
+    const preview = await screen.findByRole('dialog', { name: 'Room Request' });
+    expect(within(preview).getByText(reason)).toBeDefined();
+
+    fireEvent.click(within(preview).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: /Requester/ }));
+    expect(within(dialog).getByText('rejected')).toBeDefined();
+    fireEvent.click(within(dialog).getByRole('tab', { name: /Requestee/ }));
+    expect(within(dialog).queryByText('rejected')).toBeNull();
   });
 
   it('keeps previous requests in read-only history when the active semester changes', async () => {
@@ -343,8 +398,57 @@ describe('RoomRequests', () => {
     const history = await screen.findByRole('dialog', { name: 'Room Request History' });
     fireEvent.change(await within(history).findByRole('combobox', { name: 'Academic period' }), { target: { value: '7' } });
     fireEvent.click(await within(history).findByRole('button', { name: 'View request for NEE 201' }));
-    expect(await screen.findByRole('dialog', { name: 'Room Request' })).toBeTruthy();
+    const historicalRequest = await screen.findByRole('dialog', { name: 'Room Request' });
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    fireEvent.click(within(historicalRequest).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(history).getByRole('button', { name: 'Back' }));
+    expect(screen.queryByRole('dialog', { name: 'Room Request History' })).toBeNull();
+    const activeRequests = await screen.findByRole('dialog', { name: 'Room Requests' });
+    expect(within(activeRequests).getByText('No active requests')).toBeTruthy();
+  });
+
+  it('filters rejected outgoing requests by academic period in history', async () => {
+    const previousPeriod = { ...SEMESTER, id: 6, semester: '2nd', academic_year: '2025-2026', is_active: false };
+    const earlierPeriod = { ...previousPeriod, id: 5, semester: '1st' };
+    const [incoming, outgoing] = requestList;
+    const reason = 'Room reserved for exams.';
+    const previousRequests: RoomRequest[] = [
+      { ...incoming, academic_semester: previousPeriod, status: 'rejected' },
+      { ...outgoing, academic_semester: previousPeriod, status: 'rejected', review_remarks: reason },
+      { ...outgoing, id: 3, academic_semester: previousPeriod, status: 'approved' },
+    ];
+    const base = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => {
+      if (url === '/room-requests/periods') return Promise.resolve({ data: [previousPeriod, earlierPeriod] });
+      if (url === '/room-requests' && config?.params?.semester_id === previousPeriod.id) {
+        return Promise.resolve({ data: previousRequests });
+      }
+      if (url === '/room-requests' && config?.params?.semester_id === earlierPeriod.id) {
+        return Promise.resolve({ data: [{ ...outgoing, academic_semester: earlierPeriod, status: 'approved' }] });
+      }
+      return base(url, config);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Requests/i }));
+    const requestsDialog = await screen.findByRole('dialog', { name: 'Room Requests' });
+    fireEvent.click(within(requestsDialog).getByRole('button', { name: 'View history' }));
+
+    const history = within(await screen.findByRole('dialog', { name: 'Room Request History' }));
+    const periodSelect = await history.findByRole('combobox', { name: 'Academic period' });
+    fireEvent.change(periodSelect, { target: { value: String(previousPeriod.id) } });
+    fireEvent.click(await history.findByRole('tab', { name: 'Rejected 1' }));
+    expect(history.getByText('rejected')).toBeDefined();
+    expect(history.queryByText('approved')).toBeNull();
+    expect(history.queryByText('NEE 201')).toBeNull();
+    fireEvent.click(history.getByRole('button', { name: 'View request for BUILDING 9-101' }));
+    const preview = within(await screen.findByRole('dialog', { name: 'Room Request' }));
+    expect(preview.getByText(reason)).toBeDefined();
+    fireEvent.click(preview.getByRole('button', { name: 'Close' }));
+
+    fireEvent.change(periodSelect, { target: { value: String(earlierPeriod.id) } });
+    expect(await history.findByText('No rejected requests')).toBeDefined();
+    expect(history.getByRole('tab', { name: 'Rejected 0' }).getAttribute('aria-selected')).toBe('true');
+    expect(history.queryByText('BUILDING 9-101')).toBeNull();
   });
 
   it('shows an empty worklist when there is no active semester', async () => {

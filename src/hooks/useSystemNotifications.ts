@@ -74,6 +74,14 @@ const formatTimestamp = (value: string | null): string => {
   });
 };
 
+const notificationWording = (notification: SystemNotification, text: string): string => (
+  notification.type.startsWith('schedule_amendment_')
+    ? text.replace(/\bschedule amendments?\b/gi, (word) => word.toLowerCase().endsWith('s') ? 'Schedule Additions' : 'Schedule Addition')
+      .replace(/\ban (?=amendment\b)/gi, 'a ')
+      .replace(/\bamendment\b/gi, 'Course Addition')
+    : text
+);
+
 const buildActionText = (notification: SystemNotification): string => {
   const departmentName = notification.department?.department_name ?? 'the department schedule';
   const departmentCode = notification.department?.department_code;
@@ -250,8 +258,8 @@ export function useSystemNotifications(limit = 8, pollMs = 15000, unreadOnly = f
     return feed.notifications.map((notification) => ({
       id: notification.id,
       type: notification.type,
-      title: notification.title,
-      action: buildActionText(notification),
+      title: notificationWording(notification, notification.title),
+      action: notificationWording(notification, buildActionText(notification)),
       timestamp: formatTimestamp(notification.created_at),
       remarks: notification.remarks ?? undefined,
       isUnread: notification.read_at === null || notification.read_at === undefined,

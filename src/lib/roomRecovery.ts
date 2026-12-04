@@ -65,6 +65,9 @@ export const ROOM_TRANSFER_STATUS_LABELS = {
   rejected_by_dean: 'Rejected by Dean', rejected_by_vpaa: 'Rejected by VPAA',
 };
 export const roomTransferStatusClass = (status: RoomTransferRequest['status']) => status.startsWith('pending_') ? 'bg-amber-50 text-amber-900' : status.startsWith('rejected_') ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800';
+export type HistoryStatusGroup = 'pending' | 'approved' | 'rejected' | 'legacy';
+export const historyStatusGroupOf = (status: RoomTransferRequest['status']): HistoryStatusGroup =>
+  status === 'applied' ? 'legacy' : status === 'approved' ? 'approved' : status.startsWith('rejected_') ? 'rejected' : 'pending';
 
 // Rooms with a reassignment in progress, keyed by room code: classes that still need a replacement room
 // (counted on the room they left) and classes in a transfer awaiting Dean or VPAA approval (source and destination).

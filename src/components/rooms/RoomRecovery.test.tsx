@@ -261,7 +261,7 @@ describe('Room recovery workflow', () => {
   it('opens a linked transfer in its verified historical semester', async () => {
     vi.mocked(api.get).mockImplementation(async (url, options) => {
       if (url === '/room-recovery/transfers') return { data: { transfers: [pendingTransfer] } };
-      const historical = options?.params.semester_id === 1;
+      const historical = (options?.params as { semester_id?: number } | undefined)?.semester_id === 1;
       return { data: { ...data, cases: [], semester_id: historical ? 1 : 2,
         semesters: [{ ...data.semesters[0], is_active: false }, { id: 2, academic_year: '2026-2027', semester: '2nd', is_active: true }],
         transfers: historical ? [pendingTransfer] : [], schedules: historical ? [{ ...data.schedules[0], pending_transfer_id: 'plan-1' }] : [] } };
@@ -287,7 +287,9 @@ describe('Room recovery workflow', () => {
     const history = screen.getByRole('dialog', { name: 'Room Reassignment History' });
     await within(history).findByRole('option', { name: '1st Semester, AY 2026-2027' });
     fireEvent.change(within(history).getByRole('combobox', { name: 'Academic period' }), { target: { value: '1' } });
-    expect(await within(history).findByText(/Pending Dean Approval.*Science/)).toBeTruthy();
+    const historyCard = (await within(history).findByRole('article', { name: 'Science room reassignment request' }));
+    expect(within(historyCard).getByText('Pending Dean Approval')).toBeTruthy();
+    expect(within(historyCard).getByText('Science')).toBeTruthy();
     expect(within(history).queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
@@ -377,7 +379,7 @@ describe('Room recovery workflow', () => {
 
   it('automatically resolves an older incident semester and labels it without a selector', async () => {
     vi.mocked(api.get).mockImplementation(async (_url, options) => {
-      const semester = Number(options?.params.semester_id) || 2;
+      const semester = Number((options?.params as { semester_id?: number } | undefined)?.semester_id) || 2;
       return { data: { ...data, cases: semester === 1 ? data.cases : [], semester_id: semester, pending_count: semester === 2 ? 9 : 1,
         semesters: [{ ...data.semesters[0], is_active: 0 }, { id: 2, academic_year: '2026-2027', semester: '2nd', is_active: 1 }],
         schedules: [{ ...data.schedules[0], id: semester === 1 ? 11 : 22, course: semester === 1 ? 'SCI101' : 'SCI202' }],

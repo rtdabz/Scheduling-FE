@@ -21,6 +21,7 @@ import TruncatedDataNotice from '../../components/ui/TruncatedDataNotice';
 import ScheduleApprovalPreviewModal from '../../components/scheduling/ScheduleApprovalPreviewModal';
 import ScheduleRejectionModal from '../../components/scheduling/ScheduleRejectionModal';
 import ScheduleApprovalDetailsModal from '../../components/scheduling/ScheduleApprovalDetailsModal';
+import OriginalScheduleContext from '../../components/scheduling/OriginalScheduleContext';
 import { PreApprovalCheckResults } from '../../components/scheduling/PreApprovalCheck';
 import { usePreApprovalCheck } from '../../components/scheduling/usePreApprovalCheck';
 import RevisionChangesPanel from '../../components/scheduling/RevisionChangesPanel';
@@ -60,7 +61,8 @@ export type ApprovalStage = 'dean' | 'vpaa';
 
 type Mode = 'on-site' | 'online' | 'field';
 type QueueTab = 'pending' | 'approved' | 'withdrawn' | 'rejected';
-type RequestType = 'approval' | 'withdrawal' | 'revision' | 'room_transfer';
+type RequestType = 'approval' | 'withdrawal' | 'revision' | 'room_transfer' | 'course_addition';
+type RequestTypeFilter = 'all' | 'schedule' | 'room_transfer' | 'course_addition';
 
 interface ScheduleApproval {
   id: number;
@@ -85,6 +87,7 @@ interface ScheduleApproval {
   /** Sections recalled from the submission; kept on its record, excluded from its approval. */
   recalledSections: Array<{ id: string; name: string }>;
   transfer?: RoomTransferRequest;
+  addition?: RawCourseAddition;
   /** Officials recorded on the submission; its print never uses whoever holds the office later. */
   signatories?: ScheduleSignatories | null;
 }
@@ -134,12 +137,39 @@ interface RawScheduleSubmission {
   signatories?: ScheduleSignatories | null;
 }
 
+interface RawCourseAddition {
+  id: number;
+  original_submission_id: number;
+  semester_id: number;
+  department_id: number;
+  section_id: number;
+  status: QueueSubmissionStatus;
+  actor_snapshots?: { submitted_by?: { name?: string } } | null;
+  course_snapshot: { course_code: string; course_name: string };
+  submitted_at: string | null;
+  dean_reviewed_at: string | null;
+  section: RawSection | null;
+  section_proposals?: CourseAdditionSection[];
+  department: RawDepartment | null;
+}
+
+interface CourseAdditionSection {
+  section_id: number;
+  original_submission_id: number;
+  section: RawSection | null;
+}
+
+const additionSections = (addition: RawCourseAddition): CourseAdditionSection[] => (
+  addition.section_proposals?.length ? addition.section_proposals : [addition]
+);
+
 interface ApprovalPayload {
   active_semester: { id: number | string } | null;
   departments?: RawDepartment[];
   sections: RawSection[];
   schedules: RawSchedule[];
   schedule_submissions: RawScheduleSubmission[];
+  schedule_additions?: RawCourseAddition[];
   schedules_truncated?: boolean;
 }
 
@@ -165,6 +195,9 @@ interface ReviewPackage {
   schedules: ApiScheduleRecord[];
   review_token: string | null;
   signatories: ScheduleSignatories | null;
+  violations?: string[];
+  reason?: string;
+  decision_notes?: string | null;
 }
 
 const RESOLVED_MEETING_STATUS: Record<string, string> = {
@@ -201,6 +234,11 @@ const STATUS_BADGES: Record<ApprovalDisplayStatus, string> = {
   revision: 'bg-orange-100 text-orange-800 border-orange-200/60',
 };
 
+const entryStatusLabel = (entry: ScheduleApproval) => (
+  entry.addition && entry.status === 'rejected_by_dean' ? 'Returned by Dean'
+    : entry.addition && entry.status === 'rejected' ? 'Returned by VPAA'
+      : STATUS_LABELS[entry.status]
+);
 
 const QUEUE_TABS: Array<{ id: QueueTab; label: string }> = [
   { id: 'pending', label: 'Pending Approval' },
@@ -213,9 +251,21 @@ const isPendingFor = (stage: ApprovalStage, status: ApprovalDisplayStatus) => (s
   ? status === 'submitted'
   : status === 'approved_by_dean' || status === 'conditionally_approved');
 
+const isScheduleReview = (entry: ScheduleApproval) => entry.requestType === 'approval' || entry.requestType === 'course_addition';
+
+const filterRequestType = (entry: ScheduleApproval): Exclude<RequestTypeFilter, 'all'> => (
+  entry.addition ? 'course_addition' : entry.transfer ? 'room_transfer' : 'schedule'
+);
+
+const REQUEST_LABELS = {
+  schedule: 'Schedule Approval',
+  room_transfer: 'Room Schedule Reassignment',
+  course_addition: 'Course Addition',
+};
+
 const matchesQueueTab = (stage: ApprovalStage, entry: ScheduleApproval, tab: QueueTab): boolean => {
   if (tab === 'withdrawn') return entry.requestType === 'withdrawal';
-  if (tab === 'pending') return (entry.requestType === 'approval' || entry.requestType === 'room_transfer') && isPendingFor(stage, entry.status);
+  if (tab === 'pending') return (isScheduleReview(entry) || entry.requestType === 'room_transfer') && isPendingFor(stage, entry.status);
   if (tab === 'approved') {
     return stage === 'dean'
       ? ['approved_by_dean', 'conditionally_approved', 'approved'].includes(entry.status)
@@ -265,6 +315,8 @@ const formatDate = (value: string | null) => {
   return `${date.toLocaleDateString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })}`;
 };
 
+const submittedTime = (entry: ScheduleApproval) => parseApiDate(entry.submittedAt).getTime() || 0;
+
 /** Where a recalled section is now, read from its current meetings (a resubmission moves them on). */
 const recalledSectionDetail = (section: { id: string; name: string }, statuses: string[]): RecalledSectionDetail => {
   const stage = stageOfScheduleStatuses(statuses);
@@ -282,6 +334,7 @@ const countLabel = (count: number, noun: string) => `${count} ${noun}${count ===
 
 /** One line describing which sections an entry's review covers; recalled history says so instead. */
 const detailsScope = (entry: ScheduleApproval): { summary: string; exclusionNote: string | null } => {
+  if (entry.addition) return { summary: `All proposed meetings in ${countLabel(entry.sectionCount, 'section')} are reviewed together.`, exclusionNote: null };
   const original = entry.originalSectionCount;
   const recalled = entry.recalledSections.length;
   if (entry.requestType === 'withdrawal') {
@@ -338,6 +391,10 @@ const errorCodeOf = (error: unknown): string | undefined => (
   (error as { response?: { data?: { error_code?: string } } })?.response?.data?.error_code
 );
 
+const additionViolationOf = (error: unknown): string | undefined => (
+  (error as { response?: { data?: { violations?: { message: string }[] } } })?.response?.data?.violations?.[0]?.message
+);
+
 const SCHEDULE_CHANGED_MESSAGE = 'This schedule changed while you were reviewing it. Open it again to review the current version.';
 const QUEUE_REFRESHING_MESSAGE = 'The approval queue is refreshing. Confirm again once it has loaded.';
 
@@ -374,7 +431,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab>('pending');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState<'all' | ApprovalDisplayStatus>('all');
-  const [selectedRequestType, setSelectedRequestType] = useState<'all' | 'schedule' | 'room_transfer'>('all');
+  const [selectedRequestType, setSelectedRequestType] = useState<RequestTypeFilter>('all');
   const [sorting, setSorting] = useState<SortingState>([]);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
 
@@ -387,6 +444,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [packageResult, setPackageResult] = useState<{ key: string; data: ReviewPackage } | { key: string; error: string } | null>(null);
   const [approval, setApproval] = useState<{ intent: ReviewIntent; roomTba: boolean } | null>(null);
   const [tbaReason, setTbaReason] = useState('');
+  const [approvalNotes, setApprovalNotes] = useState('');
   const [approvalError, setApprovalError] = useState('');
   const [isApproving, setIsApproving] = useState(false);
   const [rejectIntent, setRejectIntent] = useState<ReviewIntent | null>(null);
@@ -445,7 +503,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       setLoadError(null);
       try {
         const { data } = await api.get<ApprovalPayload>('/initial-data', {
-          params: { schedule_limit: SCHEDULE_LIMIT, ...(stage === 'vpaa' ? { approval_queue: 1 } : {}) },
+          params: { schedule_limit: SCHEDULE_LIMIT, include_course_additions: 1, ...(stage === 'vpaa' ? { approval_queue: 1 } : {}) },
         });
         if (!active) return;
 
@@ -519,6 +577,36 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
             };
           });
 
+        const additions = (data.schedule_additions ?? [])
+          .filter((addition) => inSemester(addition.semester_id) && inScope(addition.department_id))
+          .map((addition): ScheduleApproval => {
+            const affected = additionSections(addition);
+            const sectionIds = affected.map(({ section_id }) => String(section_id));
+            const sectionRecords = affected.flatMap(({ section }) => section ? [section] : []);
+            return {
+              id: addition.department_id,
+              submissionId: addition.id,
+              semesterId: addition.semester_id,
+              entryKey: `course-addition:${addition.id}`,
+              department: addition.department?.department_name ?? departmentNames.get(String(addition.department_id)) ?? '',
+              program: formatProgramSummary(addition.section ? [addition.section] : sectionRecords, sectionIds),
+              section: formatSectionSummary(sectionRecords, sectionIds),
+              subjectsScheduled: 1,
+              submittedBy: addition.actor_snapshots?.submitted_by?.name ?? 'Submitter unavailable',
+              submittedAt: addition.submitted_at ?? '',
+              deanReviewedAt: addition.dean_reviewed_at,
+              status: submissionDisplayStatus(addition),
+              submissionStatus: addition.status,
+              requestType: 'course_addition',
+              revisionStatus: 'initial',
+              workflowSectionIds: sectionIds,
+              sectionCount: sectionIds.length,
+              originalSectionCount: sectionIds.length,
+              recalledSections: [],
+              addition,
+            };
+          });
+        const nextEntries = [...mapped, ...additions];
         const nextPrintSource = mapInitialData(data as unknown as InitialDataResponse, {
           isVpaa: stage === 'vpaa',
           userDepartmentId: scopeDepartmentId,
@@ -526,11 +614,11 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         setPrintSource(nextPrintSource);
         setDepartments(data.departments ?? []);
         setRawSchedules(schedules);
-        setEntries(mapped);
+        setEntries(nextEntries);
         setIsTruncated(data.schedules_truncated === true);
         setLoadedKey(requestKey);
         setCachedData<ApprovalQueueCache>(cacheKey, {
-          entries: mapped,
+          entries: nextEntries,
           rawSchedules: schedules,
           departments: data.departments ?? [],
           printSource: nextPrintSource,
@@ -595,10 +683,10 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     resetPage();
   };
 
-  const tabEntries = useMemo(
-    () => queueEntries.filter((entry) => matchesQueueTab(stage, entry, selectedQueueTab)),
-    [queueEntries, selectedQueueTab, stage],
-  );
+  const tabEntries = useMemo(() => {
+    const matching = queueEntries.filter((entry) => matchesQueueTab(stage, entry, selectedQueueTab));
+    return selectedQueueTab === 'pending' ? matching.sort((left, right) => submittedTime(right) - submittedTime(left)) : matching;
+  }, [queueEntries, selectedQueueTab, stage]);
 
   const statusOptions = useMemo(
     () => Array.from(new Set(tabEntries.map((entry) => entry.status))),
@@ -608,8 +696,10 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const filteredData = useMemo(() => tabEntries.filter((entry) => (
     (selectedDepartmentId === 'all' || String(entry.id) === selectedDepartmentId)
     && (selectedStatus === 'all' || entry.status === selectedStatus)
-    && (selectedRequestType === 'all' || (selectedRequestType === 'room_transfer' ? !!entry.transfer : !entry.transfer))
+    && (selectedRequestType === 'all' || filterRequestType(entry) === selectedRequestType)
   )), [selectedDepartmentId, selectedStatus, selectedRequestType, tabEntries]);
+  const waitingForTransfers = transfersLoading && filteredData.length === 0
+    && (selectedRequestType === 'all' || selectedRequestType === 'room_transfer');
 
   useEffect(() => {
     const lastPage = Math.max(0, Math.ceil(filteredData.length / pagination.pageSize) - 1);
@@ -636,17 +726,25 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     setDetailsOpen(false);
   }
 
-  const viewPending = viewEntry !== null && !viewEntry.transfer && viewEntry.requestType === 'approval' && isPendingFor(stage, viewEntry.status);
+  const viewAddition = viewEntry?.addition ?? null;
+  const originalApprovals = useMemo(() => (viewAddition ? additionSections(viewAddition).map((entry) => ({
+    submissionId: entry.original_submission_id,
+    sectionId: String(entry.section_id),
+    sectionName: entry.section?.section_name ?? `Section #${entry.section_id}`,
+  })) : []), [viewAddition]);
+  const viewPending = viewEntry !== null && isScheduleReview(viewEntry) && isPendingFor(stage, viewEntry.status);
   const packageStage = viewEntry && !viewEntry.transfer ? PACKAGE_STAGE[viewEntry.submissionStatus] ?? null : null;
-  const packageId = packageStage === null ? null : viewEntry?.submissionId ?? null;
+  const packageId = viewAddition || packageStage !== null ? viewEntry?.submissionId ?? null : null;
   const packageSemester = viewEntry?.semesterId ?? null;
   const packageScope = viewEntry ? sectionScopeOf(viewEntry.workflowSectionIds) : '';
-  const packageKey = packageId === null ? null : JSON.stringify([requestKey, packageId, packageStage, packageSemester, packageScope]);
+  const packagePath = packageId === null ? null
+    : `/${viewAddition ? 'schedule-amendments' : 'schedule-submissions'}/${packageId}/review-package`;
+  const packageKey = packagePath === null ? null : JSON.stringify([requestKey, packagePath, packageStage, packageSemester, packageScope]);
 
   useEffect(() => {
-    if (packageKey === null || packageId === null) return;
+    if (packageKey === null || packagePath === null) return;
     const controller = new AbortController();
-    void api.get<{ data: ReviewPackage }>(`/schedule-submissions/${packageId}/review-package`, {
+    void api.get<{ data: ReviewPackage }>(packagePath, {
       params: { stage: packageStage }, signal: controller.signal,
     }).then(({ data: { data } }) => {
       if (controller.signal.aborted) return;
@@ -666,14 +764,15 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       }
     });
     return () => controller.abort();
-  }, [packageId, packageKey, packageScope, packageSemester, packageStage, viewPending]);
+  }, [packageId, packageKey, packagePath, packageScope, packageSemester, packageStage, viewPending]);
 
   const activePackage = packageResult?.key === packageKey ? packageResult : null;
   const loadedPackage = activePackage && 'data' in activePackage ? activePackage.data : null;
   const packageError = activePackage && 'error' in activePackage ? activePackage.error : null;
   const packageLoading = packageKey !== null && activePackage === null;
 
-  const snapshotSubmissionId = viewEntry && !viewEntry.transfer && CLOSED_SUBMISSION_STATUSES.has(viewEntry.submissionStatus)
+  const viewIsClosed = viewEntry !== null && !viewEntry.transfer && !viewAddition && CLOSED_SUBMISSION_STATUSES.has(viewEntry.submissionStatus);
+  const snapshotSubmissionId = viewIsClosed
     ? viewEntry.submissionId
     : null;
   useEffect(() => {
@@ -696,7 +795,6 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     return () => { active = false; };
   }, [toast, snapshotSubmissionId]);
 
-  const viewIsClosed = viewEntry !== null && !viewEntry.transfer && CLOSED_SUBMISSION_STATUSES.has(viewEntry.submissionStatus);
   const viewSnapshotLoaded = viewSnapshot !== null && viewSnapshot.submissionId === viewEntry?.submissionId;
   const viewSnapshotLoading = viewIsClosed && !viewSnapshotLoaded;
   const viewSnapshotSchedules = useMemo(() => {
@@ -720,6 +818,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         users: printSource.users,
         activeSemester: printSource.activeSemester,
         signatories: loadedPackage.signatories,
+        ...(viewEntry.addition ? { courseAddition: true } : {}),
       };
     }
     const allowed = new Set(scheduleStatusesForSubmission(viewEntry.submissionStatus));
@@ -761,18 +860,19 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const viewCheck = usePreApprovalCheck({
     departmentId: viewEntry && !viewEntry.transfer ? viewEntry.id : null,
     sectionIds: viewEntry?.workflowSectionIds ?? [],
-    enabled: viewPending,
+    enabled: viewPending && !viewAddition,
   });
   // The details table may say "No conflict" only after this package's check succeeded.
   const detailsConflicts = useMemo<ScheduleConflictState>(() => {
-    if (!viewPending) return { status: 'not-checked' };
+    if (!viewPending || viewAddition) return { status: 'not-checked' };
     if (viewCheck.status === 'ready') return { status: 'ready', flags: conflictFlagsBySchedule(viewCheck.result.open) };
     return { status: viewCheck.status === 'failed' ? 'failed' : 'loading' };
-  }, [viewCheck, viewPending]);
+  }, [viewAddition, viewCheck, viewPending]);
   const viewOpenConflicts = viewCheck.status === 'ready' ? viewCheck.result.open.length : 0;
-  const approveBlockedReason = viewOpenConflicts > 0
+  const additionViolations = viewAddition ? loadedPackage?.violations ?? [] : [];
+  const approveBlockedReason = additionViolations[0] ?? (viewOpenConflicts > 0
     ? `This schedule has ${viewOpenConflicts} open conflict${viewOpenConflicts === 1 ? '' : 's'}. Return it for revision.`
-    : null;
+    : null);
 
   const openView = useCallback((entry: ScheduleApproval, withDetails = false) => {
     setPackageResult(null);
@@ -787,6 +887,33 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   }, []);
   const closeDetails = useCallback(() => setDetailsOpen(false), []);
 
+  const linkedAddition = params.get('course_addition');
+  const additionFilterLink = params.get('request_type') === 'course_addition' || params.get('amendments') === '1';
+  useEffect(() => {
+    if (!queueFresh || (!linkedAddition && !additionFilterLink)) return;
+    setSelectedRequestType('course_addition');
+    setPagination((current) => ({ ...current, pageIndex: 0 }));
+    if (linkedAddition) {
+      const entry = queueEntries.find((item) => String(item.addition?.id) === linkedAddition);
+      const tab = entry && QUEUE_TABS.find(({ id }) => matchesQueueTab(stage, entry, id));
+      if (entry && tab) {
+        setSelectedQueueTab(tab.id);
+        setSelectedDepartmentId('all');
+        setSelectedStatus('all');
+        openView(entry);
+      } else {
+        toast.warning('Course Addition Unavailable', 'This request is unavailable in your current approval queue.');
+      }
+    }
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('course_addition');
+      next.delete('request_type');
+      next.delete('amendments');
+      return next;
+    }, { replace: true });
+  }, [additionFilterLink, linkedAddition, openView, queueEntries, queueFresh, setParams, stage, toast]);
+
   // Details can open straight from the queue's Modified badge; however they opened, closing them returns
   // focus to View details in the preview rather than to the control behind the preview.
   const detailsWasOpen = useRef(false);
@@ -799,7 +926,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const intentTarget = useCallback((intent: ReviewIntent, queue: ScheduleApproval[]): ScheduleApproval | null => {
     const entry = queue.find((candidate) => selectionKeyOf(candidate) === intent.key);
     return entry
-      && entry.requestType === 'approval'
+      && isScheduleReview(entry)
       && isPendingFor(stage, entry.status)
       && entry.status === intent.status
       && entry.submissionId === intent.submissionId
@@ -841,15 +968,17 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     const { queueEntries: queue, queueFresh: fresh, packageKey: currentKey, loadedPackage: currentPackage } = latest.current;
     const entry = queue.find((candidate) => selectionKeyOf(candidate) === key);
     if (!fresh || currentKey !== reviewedPackageKey || !currentPackage?.review_token
-      || mutationRunning.current || !entry || entry.requestType !== 'approval' || !isPendingFor(stage, entry.status)) {
+      || mutationRunning.current || !entry || !isScheduleReview(entry) || !isPendingFor(stage, entry.status)) {
       toast.warning('Schedule Changed', fresh ? SCHEDULE_CHANGED_MESSAGE : QUEUE_REFRESHING_MESSAGE);
       return false;
     }
     const intent = intentFor(entry, currentPackage.review_token);
     if (kind === 'approve') {
+      if (entry.addition && currentPackage.violations?.length) return false;
       setTbaReason('');
+      setApprovalNotes('');
       setApprovalError('');
-      const roomTba = stage === 'dean' && currentPackage.schedules.some(schedule => schedule.mode === 'on-site' && schedule.room_id == null);
+      const roomTba = !entry.addition && stage === 'dean' && currentPackage.schedules.some(schedule => schedule.mode === 'on-site' && schedule.room_id == null);
       setApproval({ intent, roomTba });
     } else {
       setRejectReason('');
@@ -892,15 +1021,25 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     mutationRunning.current = true;
     setIsApproving(true);
     try {
-      await api.post(`/departments/${entry.id}/${STAGE_ENDPOINT[stage].approve}`, {
-        schedule_submission_id: intent.submissionId,
+      const review = {
         expected_active_semester_id: intent.semesterId,
         review_token: intent.reviewToken,
-        ...(roomTba ? { override_room_tba: true, override_reason: reason } : {}),
-      });
+      };
+      if (entry.addition) {
+        await api.post(`/schedule-amendments/${entry.addition.id}/${stage}`, {
+          ...review, decision: 'approve', ...(approvalNotes.trim() ? { notes: approvalNotes.trim() } : {}),
+        });
+      } else {
+        await api.post(`/departments/${entry.id}/${STAGE_ENDPOINT[stage].approve}`, {
+          ...review, schedule_submission_id: intent.submissionId,
+          ...(roomTba ? { override_room_tba: true, override_reason: reason } : {}),
+        });
+      }
       setApproval((current) => (current?.intent === intent ? null : current));
       setTbaReason('');
-      toast.success('Approved', `${entryLabel(entry)} schedule has been approved.`);
+      toast.success('Approved', entry.addition
+        ? (stage === 'dean' ? 'Course Addition sent to VPAA for approval.' : 'Course Addition approved and added to the timetable.')
+        : `${entryLabel(entry)} schedule has been approved.`);
       publishLiveTopics(['approvals']);
     } catch (error) {
       if (errorCodeOf(error) === 'submission_stage_changed') {
@@ -910,8 +1049,9 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         setApproval((current) => (current?.intent === intent ? { intent, roomTba: true } : current));
         setApprovalError('This schedule now has Room TBA classes. Give a reason to approve it conditionally.');
       } else {
-        setApprovalError(apiErrorMessage(error, 'Failed to approve schedule.'));
-        toast.error('Approval Failed', apiErrorMessage(error, 'Failed to approve schedule.'));
+        const message = (entry.addition && additionViolationOf(error)) || apiErrorMessage(error, 'Failed to approve schedule.');
+        setApprovalError(message);
+        toast.error('Approval Failed', message);
       }
     } finally {
       mutationRunning.current = false;
@@ -935,15 +1075,22 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
     mutationRunning.current = true;
     setIsRejecting(true);
     try {
-      await api.post(`/departments/${entry.id}/${STAGE_ENDPOINT[stage].reject}`, {
-        schedule_submission_id: intent.submissionId,
+      const review = {
         expected_active_semester_id: intent.semesterId,
         review_token: intent.reviewToken,
-        rejection_reason: reason,
-      });
+      };
+      if (entry.addition) {
+        await api.post(`/schedule-amendments/${entry.addition.id}/${stage}`, { ...review, decision: 'reject', notes: reason });
+      } else {
+        await api.post(`/departments/${entry.id}/${STAGE_ENDPOINT[stage].reject}`, {
+          ...review, schedule_submission_id: intent.submissionId, rejection_reason: reason,
+        });
+      }
       setRejectIntent((current) => (current === intent ? null : current));
       setRejectReason('');
-      toast.success('Returned for Revision', `${entryLabel(entry)} schedule has been returned for revision.`);
+      toast.success('Returned for Revision', entry.addition
+        ? 'The entire Course Addition request was returned to the requesting department.'
+        : `${entryLabel(entry)} schedule has been returned for revision.`);
       publishLiveTopics(['approvals']);
     } catch (error) {
       if (errorCodeOf(error) === 'submission_stage_changed') {
@@ -963,12 +1110,19 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const approvalNeedsTba = approval?.roomTba ?? false;
   const rejectEntry = rejectIntent ? queueEntries.find((entry) => selectionKeyOf(entry) === rejectIntent.key) ?? null : null;
   const reviewWaiting = !queueFresh;
+  const viewTitle = viewEntry && (viewAddition
+    ? `${viewEntry.section} · ${viewAddition.course_snapshot.course_code} Course Addition`
+    : `${entryLabel(viewEntry)} Schedule${viewSnapshotSchedules ? ' (as submitted)' : ''}`);
 
   const columns = useMemo<ColumnDef<ScheduleApproval>[]>(() => [
     {
       accessorKey: 'requestType',
       header: 'Request Type',
-      cell: ({ row }) => <span className="whitespace-nowrap rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-800">{row.original.transfer ? 'Room Schedule Reassignment' : 'Schedule Approval'}</span>,
+      cell: ({ row }) => (
+        <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${row.original.addition ? 'bg-amber-100 text-amber-900' : 'bg-gray-100 text-gray-800'}`}>
+          {REQUEST_LABELS[filterRequestType(row.original)]}
+        </span>
+      ),
     },
     {
       accessorKey: 'department',
@@ -985,6 +1139,9 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       accessorFn: (entry) => entry.sectionCount,
       header: () => <div className="text-center">Sections</div>,
       cell: ({ row }) => {
+        if (row.original.addition) {
+          return <div className="text-center font-semibold text-gray-700">{row.original.section}</div>;
+        }
         const count = row.original.sectionCount;
         const recalled = row.original.recalledSections.length;
         // A partly recalled package shows what is still in review against what was sent.
@@ -1032,7 +1189,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         const status = info.getValue() as ApprovalDisplayStatus;
         return (
           <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border uppercase tracking-wider ${STATUS_BADGES[status]}`}>
-            {STATUS_LABELS[status]}
+            {entryStatusLabel(info.row.original)}
           </span>
         );
       },
@@ -1041,6 +1198,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       accessorKey: 'revisionStatus',
       header: 'Revision',
       cell: (info) => {
+        if (info.row.original.addition) return null;
         const revision = info.getValue() as RevisionStatus;
         const badgeClass = `px-2.5 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset uppercase tracking-wider ${REVISION_STATUS_BADGE[revision]}`;
         return revision === 'modified' ? (
@@ -1116,7 +1274,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       <FilterBar id="schedule-approval-filters" breakpoint="sm" className="mb-6">
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap flex-1">
           <select aria-label="Request Type" value={selectedRequestType} onChange={event => { setSelectedRequestType(event.target.value as typeof selectedRequestType); resetPage(); }} className={selectClass}>
-            <option value="all">All Request Types</option><option value="schedule">Schedule Approval</option><option value="room_transfer">Room Schedule Reassignment</option>
+            <option value="all">All Request Types</option>
+            {Object.entries(REQUEST_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           {stage === 'vpaa' && (
             <select
@@ -1168,7 +1327,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       <div id="schedule-approval-list">
         <DataTable
           table={table}
-          isLoading={isLoading || transfersLoading}
+          isLoading={isLoading || waitingForTransfers}
           totalLabel="requests"
           ariaLabel="Schedule submissions"
           onRowClick={(entry) => openView(entry)}
@@ -1183,15 +1342,20 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       {viewTransfer && <RoomTransferRequests key={viewTransfer.id} transfers={[viewTransfer]} stage={stage}
         readOnly={!viewEntry && !liveLinkedTransfer} onClose={closeTransfer} onReviewed={transferReviewed} />}
       {transferHistoryOpen && <RoomReassignmentHistory onClose={() => setTransferHistoryOpen(false)} />}
-      {viewEntry && !viewEntry.transfer && (
+      {viewEntry && viewTitle && !viewEntry.transfer && (
         <>
           <ScheduleApprovalPreviewModal
             open
-            title={`${entryLabel(viewEntry)} Schedule${viewSnapshotSchedules ? ' (as submitted)' : ''}`}
+            title={viewTitle}
             printInput={printInput}
             isLoading={viewSnapshotLoading || packageLoading}
             canAct={viewPending && Boolean(loadedPackage?.review_token) && printInput !== null && queueFresh && !isApproving && !isRejecting}
-            checks={packageError ? <LoadErrorBanner message={packageError} onRetry={refresh} /> : undefined}
+            checks={packageError ? <LoadErrorBanner message={packageError} onRetry={refresh} />
+              : !detailsOpen && additionViolations.length > 0 && (
+                <p role="alert" className="bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
+                  {additionViolations[0]}
+                </p>
+              )}
             emptyMessage={historicalExportUnavailable
               ? 'The historical PDF is unavailable because the submitted version could not be loaded in full. Open View details to inspect the available records.'
               : packageError ? 'Schedule preview unavailable.' : undefined}
@@ -1210,6 +1374,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
               </button>
             )}
             approveBlockedReason={approveBlockedReason}
+            rejectLabel={viewAddition ? 'Return' : undefined}
             onApprove={() => { if (openReview(selectionKeyOf(viewEntry), packageKey, 'approve')) closeView(); }}
             onReject={() => { if (openReview(selectionKeyOf(viewEntry), packageKey, 'reject')) closeView(); }}
             onClose={closeView}
@@ -1217,17 +1382,33 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
           <ScheduleApprovalDetailsModal
             isOpen={detailsOpen}
             onClose={closeDetails}
-            scheduleTitle={`${entryLabel(viewEntry)} Schedule${viewSnapshotSchedules ? ' (as submitted)' : ''}`}
-            status={{ label: STATUS_LABELS[viewEntry.status], badgeClassName: STATUS_BADGES[viewEntry.status] }}
+            scheduleTitle={viewTitle}
+            status={{ label: entryStatusLabel(viewEntry), badgeClassName: STATUS_BADGES[viewEntry.status] }}
             facts={[
               { label: 'Term', value: termLabel },
               { label: 'Submitted by', value: `${viewEntry.submittedBy} · ${formatDate(viewEntry.submittedAt || null)}` },
+              ...(viewAddition ? [
+                { label: 'Request Type', value: REQUEST_LABELS.course_addition },
+                { label: 'Department', value: viewEntry.department },
+                { label: viewEntry.sectionCount === 1 ? 'Section' : 'Sections', value: viewEntry.section },
+                { label: 'Course', value: `${viewAddition.course_snapshot.course_code} · ${viewAddition.course_snapshot.course_name}` },
+                { label: originalApprovals.length === 1 ? 'Original approval' : 'Original approvals',
+                  value: [...new Set(originalApprovals.map((entry) => `#${entry.submissionId}`))].join(', ') },
+              ] : []),
+              ...(loadedPackage?.reason ? [{ label: 'Reason', value: loadedPackage.reason }] : []),
+              ...(loadedPackage?.decision_notes ? [{ label: 'Decision notes', value: loadedPackage.decision_notes }] : []),
             ]}
-            versionLabel={!viewIsClosed && viewEntry.revisionStatus !== 'modified'
+            versionLabel={!viewAddition && !viewIsClosed && viewEntry.revisionStatus !== 'modified'
               ? (viewEntry.revisionStatus === 'reset' ? 'Reset version' : 'First submission')
               : null}
             scope={{ ...detailsScope(viewEntry), recalled: viewRecalled }}
-            checks={viewPending ? <PreApprovalCheckResults state={viewCheck} variant="summary" className="" /> : null}
+            checks={viewPending && viewAddition
+              ? additionViolations.length > 0 && (
+                <ul role="alert" className="list-disc space-y-1 rounded-lg border border-amber-200 bg-amber-50 py-2 pl-7 pr-3 text-xs font-semibold text-amber-900">
+                  {additionViolations.map((message) => <li key={message}>{message}</li>)}
+                </ul>
+              )
+              : viewPending && <PreApprovalCheckResults state={viewCheck} variant="summary" className="" />}
             notices={(viewSnapshotFellBack || (isTruncated && packageKey === null) || packageError) && (
               <>
                 {viewSnapshotFellBack && (
@@ -1245,9 +1426,16 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
               schedules: detailsInput ? detailsInput.allSchedules : null,
               sections: (detailsInput?.sections ?? []).map((section) => ({ id: section.id, name: section.name })),
               conflicts: detailsConflicts,
-              sourceLabel: viewSnapshotSchedules ? 'As submitted' : viewSnapshotFellBack ? 'Current working copy' : 'Current schedule',
+              sourceLabel: viewAddition
+                ? (viewEntry.status === 'approved' ? 'Approved Course Addition meetings' : 'Proposed Course Addition meetings')
+                : viewSnapshotSchedules ? 'As submitted' : viewSnapshotFellBack ? 'Current working copy' : 'Current schedule',
             }}
-            changes={viewIsClosed
+            changes={viewAddition
+              ? {
+                label: 'Original VPAA-approved timetable (read-only)',
+                content: detailsOpen && <OriginalScheduleContext key={viewAddition.id} approvals={originalApprovals} />,
+              }
+              : viewIsClosed
               ? { label: 'Changes since this submission', content: <RevisionChangesPanel submissionId={viewEntry.submissionId} />, defaultOpen: changesFirst }
               : viewEntry.revisionStatus === 'modified'
                 ? { label: 'Changes from the previous version', content: <RevisionDiffPanel submissionId={viewEntry.submissionId} />, defaultOpen: changesFirst }
@@ -1258,9 +1446,11 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
 
       <ConfirmModal
         isOpen={approval !== null && approvalEntry !== null}
-        title="Approve Schedule"
+        title={approvalEntry?.addition ? 'Approve Course Addition' : 'Approve Schedule'}
         eyebrow={approvalNeedsTba ? 'Conditional Approval' : 'Approval Required'}
-        message={approvalNeedsTba
+        message={approvalEntry?.addition
+          ? `Approve all proposed meetings for ${approvalEntry.addition.course_snapshot.course_code} in ${approvalEntry.section}?`
+          : approvalNeedsTba
           ? `Are you sure you want to approve the complete department schedule for ${approvalEntry?.department ?? ''}?`
           : `Are you sure you want to approve the complete schedule for ${approvalEntry ? entryLabel(approvalEntry) : ''}?`}
         confirmLabel="Confirm Approve"
@@ -1270,8 +1460,20 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         onCancel={() => { if (!isApproving) setApproval(null); }}
         onConfirm={() => { void confirmApproval(); }}
       >
-        {(approvalNeedsTba || approvalError || reviewWaiting) && (
+        {(approvalNeedsTba || approvalEntry?.addition || approvalError || reviewWaiting) && (
           <div className="space-y-2 text-left">
+            {approvalEntry?.addition && (
+              <label className="block text-xs font-semibold text-slate-700">
+                Decision notes (optional)
+                <textarea
+                  value={approvalNotes}
+                  onChange={(event) => setApprovalNotes(event.target.value)}
+                  maxLength={2000}
+                  rows={3}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                />
+              </label>
+            )}
             {approvalNeedsTba && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
                 <p className="text-xs font-bold text-amber-800">Room TBA entries detected</p>
@@ -1293,8 +1495,11 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       </ConfirmModal>
 
       {rejectIntent && rejectEntry && (
-        <ScheduleRejectionModal open title="Return Schedule for Revision"
-          description={<>Please provide a reason for returning the schedule for <strong>{entryLabel(rejectEntry)}</strong>.{reviewWaiting ? ' Refreshing the approval queue…' : ''}</>}
+        <ScheduleRejectionModal open title={rejectEntry.addition ? 'Return Course Addition' : 'Return Schedule for Revision'}
+          description={<>{rejectEntry.addition
+            ? <>Give a reason for returning all proposed meetings for <strong>{rejectEntry.addition.course_snapshot.course_code}</strong>.</>
+            : <>Please provide a reason for returning the schedule for <strong>{entryLabel(rejectEntry)}</strong>.</>}
+          {reviewWaiting ? ' Refreshing the approval queue…' : ''}</>}
           reason={rejectReason} error={rejectError} isSubmitting={isRejecting} confirmDisabled={reviewWaiting}
           onReasonChange={value => { setRejectReason(value); setRejectError(''); }}
           onClose={() => { if (!isRejecting) setRejectIntent(null); }} onConfirm={() => { void confirmReject(); }} />

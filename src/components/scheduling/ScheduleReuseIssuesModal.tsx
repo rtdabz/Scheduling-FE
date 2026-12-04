@@ -12,9 +12,11 @@ export type ReuseIssue = {
 const CATEGORIES: Record<string, { label: string; guidance: string }> = {
   already_scheduled: {
     label: 'Already scheduled',
-    guidance: 'Remove or reset the existing draft classes in Schedule Builder, then reuse this schedule.',
+    guidance: 'These courses already have classes in the destination semester. Review them in Schedule Builder, or reuse this schedule in another compatible academic period.',
   },
   department: { label: 'Department', guidance: 'Check that the department is active and available to your account.' },
+  program: { label: 'Program ownership', guidance: 'Reuse requires permission to manage every program in the saved schedule and its destination.' },
+  workflow: { label: 'Locked sections', guidance: 'Use another compatible academic period when the destination sections already have a submitted or approved timetable.' },
   semester: { label: 'Semester', guidance: 'Check the active semester and the semester of the saved schedule.' },
   sections: { label: 'Sections', guidance: 'Review the listed sections in the active semester.' },
   curriculum: { label: 'Curriculum', guidance: 'Check that each listed course is available in the section’s active curriculum.' },

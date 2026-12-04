@@ -894,7 +894,15 @@ export default function Faculty() {
               const deptLogo = f.department?.logo || departments.find(d => d.id === f.department_id)?.logo || null;
 
               return (
-                <div key={f.id} className={`grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 shadow-sm hover:shadow-md flex flex-col justify-between font-sans group transition-shadow ${GRID_CARD_HOVER} ${f.id === highlightedId ? 'ring-2 ring-[#C9952A] ring-offset-2' : ''}`}>
+                <div
+                  key={f.id}
+                  onClick={(event) => {
+                    const target = event.target as Element;
+                    if (!event.currentTarget.contains(target) || target.closest('button, a') || window.getSelection()?.toString()) return;
+                    void handleViewDetails(f);
+                  }}
+                  className={`grid-card-accent bg-white rounded-2xl border border-gray-200 p-6 shadow-sm hover:shadow-md flex flex-col justify-between font-sans group transition-shadow cursor-pointer ${GRID_CARD_HOVER} ${f.id === highlightedId ? 'ring-2 ring-[#C9952A] ring-offset-2' : ''}`}
+                >
                   {deptLogo && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 p-4 overflow-hidden">
                       <img
@@ -1022,7 +1030,8 @@ export default function Faculty() {
                   <div className="flex items-center justify-between gap-2 pt-4 border-t border-gray-100 mt-4 relative z-10">
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => handleViewDetails(f)}
+                        type="button"
+                        onClick={() => { void handleViewDetails(f); }}
                         data-tour="view-details"
                         className="text-xs font-bold text-[#5A1220] hover:text-[#410b15] hover:underline cursor-pointer"
                       >

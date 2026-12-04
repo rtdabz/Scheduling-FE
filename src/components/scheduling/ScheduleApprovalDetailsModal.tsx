@@ -67,7 +67,7 @@ const TONE_CLASSES: Record<RecalledSectionTone, string> = {
 const disclosureSummary = 'cursor-pointer select-none rounded text-xs font-bold text-[#4e0a10] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C9952A]';
 
 /** The meeting list for one entry: the shared Dean schedules table with search, section filter, and paging. */
-function DetailsMeetingsTable({ meetings }: { meetings: ScheduleDetailsMeetings }) {
+export function DetailsMeetingsTable({ meetings }: { meetings: ScheduleDetailsMeetings }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sectionId, setSectionId] = useState('All');
   const [sorting, setSorting] = useState<SortingState>([]);

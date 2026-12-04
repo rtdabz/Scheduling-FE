@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { NavSection, NavItem } from '../../navigation/types';
-import Skeleton from '../ui/Skeleton';
 import { NavLink, useLocation } from 'react-router-dom';
 import logo from '../../assets/logo.jpg';
 import campusBg from '../../assets/campus-bg.webp';
@@ -14,6 +13,7 @@ import { useLiveRevision } from '../../hooks/useLiveRefresh';
 import { programLabel, programName } from '../../lib/programLabel';
 import { prefetchPage } from '../../lib/pagePrefetch';
 import { isDepartmentOfficeRole, reassignsRoomSchedulesFromFacilities } from '../../lib/roles';
+import { isLiveConnected } from '../../lib/liveSocket';
 import { getRecovery } from '../../lib/roomRecovery';
 
 interface SidebarProps {
@@ -56,6 +56,18 @@ interface StoredUser {
 
 interface PendingDepartmentCountResponse {
   count: number;
+  approval_badge_count?: number;
+}
+
+const approvalBadgeLabel = (count: number) => `${count} pending schedule approval${count === 1 ? '' : 's'}`;
+
+function ApprovalCountBadge({ count }: { count: number }) {
+  return (
+    <span className="ml-auto shrink-0 rounded-full bg-[#C9952A] px-1.5 text-[10px] font-bold leading-4 text-[#4e0a10]" title={approvalBadgeLabel(count)}>
+      <span aria-hidden="true">{count > 9 ? '9+' : count}</span>
+      <span className="sr-only">{approvalBadgeLabel(count)}</span>
+    </span>
+  );
 }
 
 const getStoredUser = (): StoredUser | null => {
@@ -98,7 +110,6 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
   const sidebarProgramLabel = programName(user?.program, '') || user?.program?.code || null;
   const programTitle = user?.program ? programLabel(user.program, '') || undefined : undefined;
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
-  const [isCountLoading, setIsCountLoading] = useState(false);
   const badgeScope = `${user?.id}:${role}:${user?.department_id}`;
   const periodRevision = useLiveRevision(['settings', 'academic-period'], true);
   const approvalBadgeScope = `${badgeScope}:${periodRevision}`;
@@ -232,30 +243,33 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
     }
 
     const controller = new AbortController();
+    let inFlight = false;
 
     const loadPendingCount = async () => {
-      if (approvalsRevision === 0) setIsCountLoading(true);
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const response = await api.get<PendingDepartmentCountResponse>(
+        const { data } = await api.get<PendingDepartmentCountResponse>(
           '/schedules/pending-department-count',
           { signal: controller.signal }
         );
-        if (!controller.signal.aborted) setApprovalBadge({ scope: approvalBadgeScope, count: response.data.count });
+        if (!controller.signal.aborted) {
+          setApprovalBadge({ scope: approvalBadgeScope, count: data.approval_badge_count ?? data.count });
+        }
       } catch {
-        if (!controller.signal.aborted) {
-          setApprovalBadge({ scope: approvalBadgeScope, count: 0 });
-        }
+        // Keep the last confirmed count until the next refresh succeeds.
       } finally {
-        if (!controller.signal.aborted) {
-          setIsCountLoading(false);
-        }
+        inFlight = false;
       }
     };
 
-    const timeoutId = window.setTimeout(loadPendingCount, 0);
+    void loadPendingCount();
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !isLiveConnected()) void loadPendingCount();
+    }, 15000);
 
     return () => {
-      window.clearTimeout(timeoutId);
+      window.clearInterval(poll);
       controller.abort();
     };
   }, [role, approvalsRevision, approvalBadgeScope]);
@@ -387,6 +401,8 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
                   const hasActiveChild = isChildActive(item);
                   const currentChildPath = activeChildPath(item);
                   const notifCount = getItemNotificationCount(item);
+                  const approvalChild = item.children.find((child) => child.id === 'sidebar-schedule-approval');
+                  const approvalCount = !item.isLocked && approvalChild ? getChildNotificationCount(approvalChild) : 0;
                   const hasChildBadge = (item.children ?? []).some((c) => Boolean(c.badge) && !c.isLocked);
                   const showNotif = notifCount > 0 || hasChildBadge;
 
@@ -420,7 +436,8 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
                           ${item.isLocked ? 'opacity-50' : ''}
                         `}
                         aria-expanded={expanded}
-                        title={item.isLocked ? (item.lockedMessage ?? `Locked: Requires permission`) : item.label}
+                        title={item.isLocked ? (item.lockedMessage ?? 'Locked: Requires permission')
+                          : approvalCount > 0 ? `${item.label} · ${approvalBadgeLabel(approvalCount)}` : item.label}
                       >
                         <div className="relative flex h-5 w-5 shrink-0 items-center justify-center">
                           {item.icon && <item.icon size={18} strokeWidth={1.85} className="flex-shrink-0" aria-hidden="true" />}
@@ -432,7 +449,8 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
                           {item.label}
                         </span>
                         <div className={`flex items-center gap-2 overflow-hidden transition-all duration-300 ease-in-out ${isOpen ? 'ml-auto max-w-[70px] pl-2 opacity-100' : 'pointer-events-none ml-0 max-w-0 opacity-0'}`}>
-                          {showNotif && (
+                          {!expanded && approvalCount > 0 && <ApprovalCountBadge count={approvalCount} />}
+                          {(notifCount > approvalCount || hasChildBadge) && (
                             <span
                               className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C9952A]"
                               title={notifCount > 0 ? `${notifCount} pending notification${notifCount === 1 ? '' : 's'}` : 'New activity'}
@@ -496,14 +514,8 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
                                 {child.isLocked && (
                                   <Lock size={12} className="ml-auto shrink-0 text-[#E8D5C4]/50" />
                                 )}
-                                {child.id === 'sidebar-schedule-approval' && (pendingCount > 0 || isCountLoading) && !child.isLocked && (
-                                  isCountLoading ? (
-                                    <Skeleton className="ml-auto h-4 w-6 rounded-full bg-white/20" />
-                                  ) : (
-                                    <span className="ml-auto shrink-0 rounded-full bg-[#C9952A] px-1.5 text-[10px] font-bold leading-4 text-[#4e0a10]">
-                                      {pendingCount > 9 ? '9+' : pendingCount}
-                                    </span>
-                                  )
+                                {child.id === 'sidebar-schedule-approval' && pendingCount > 0 && !child.isLocked && (
+                                  <ApprovalCountBadge count={pendingCount} />
                                 )}
                                 {child.id === 'sidebar-cross-department-assignments' && crossDepartmentPending > 0 && !child.isLocked && (
                                   <span className="ml-auto shrink-0 rounded-full bg-[#C9952A] px-1.5 text-[10px] font-bold leading-4 text-[#4e0a10]">

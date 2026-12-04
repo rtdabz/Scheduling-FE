@@ -2,6 +2,8 @@ interface ApiErrorBody {
   message?: unknown;
   error?: unknown;
   errors?: unknown;
+  error_code?: unknown;
+  affected_sections?: unknown;
 }
 
 const firstFieldError = (errors: unknown): string | null => {
@@ -42,6 +44,15 @@ export const apiErrorMessage = (err: unknown, fallback: string): string => {
   const data = response.data ?? {};
   const message = asText(data.message) ?? asText(data.error);
   const field = firstFieldError(data.errors);
+
+  if (message && data.error_code === 'approved_course_locked' && Array.isArray(data.affected_sections)) {
+    const sections = data.affected_sections.map((section: unknown) => {
+      const details = section as Record<string, unknown> | null;
+      return [details?.section_name, details?.academic_year, details?.semester, details?.approval_status]
+        .map(asText).filter(Boolean).join(' · ');
+    }).filter(Boolean);
+    return sections.length ? `${message} Affected sections include ${sections.join(', ')}.` : message;
+  }
 
   if (field && (!message || response.status === 422)) {
     return message && message !== field && response.status !== 422

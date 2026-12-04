@@ -10,7 +10,7 @@ import { useToast } from '../../../context/ToastContext';
 import { invalidateCacheGroups } from '../../../lib/cacheGroups';
 import ArchiveRecordDialog from './ArchiveRecordDialog';
 import ArchiveStatusBadge from './ArchiveStatusBadge';
-import { useArchiveRecords, type ArchiveSort } from './useArchiveRecords';
+import { useArchiveRecords } from './useArchiveRecords';
 import {
   ARCHIVE_MODULES,
   ARCHIVE_PARAM_PREFIX,
@@ -173,10 +173,6 @@ export default function ArchivePanel({ module, onRestored }: ArchivePanelProps) 
 
   const table = useDataTable({ data: records, columns, pageSize: false, enableSorting: false, getRowId: (record) => record.key });
 
-  const typeSelectOptions = moduleTypes.map((type: ArchiveType) => (
-    <option key={type} value={type}>{ARCHIVE_TYPE_LABELS[type]} ({page?.counts[type] ?? 0})</option>
-  ));
-
   const resultSummary = !meta ? '' : meta.total === 0
     ? (hasFilters ? 'No records match these filters.' : `No ${moduleLabel.toLowerCase()}.`)
     : `Showing ${meta.from}–${meta.to} of ${meta.total} ${hasFilters ? 'matching ' : ''}record${meta.total === 1 ? '' : 's'}`;
@@ -210,8 +206,8 @@ export default function ArchivePanel({ module, onRestored }: ArchivePanelProps) 
           {moduleTypes.length > 1 && <div className="col-span-2 flex flex-col gap-1 sm:col-span-1">
             <label htmlFor="archive-type" className={labelClass}>Record type</label>
             <select id="archive-type" value={query.type} onChange={(event) => update({ type: event.target.value as ArchiveType | '' })} className={controlClass}>
-              <option value="">All {moduleLabel.replace(/^Archived /, '')} ({page ? Object.values(page.counts).reduce((sum, count) => sum + count, 0) : 0})</option>
-              {typeSelectOptions}
+              <option value="">All {moduleLabel.replace(/^Archived /, '')}</option>
+              {moduleTypes.map((type) => <option key={type} value={type}>{ARCHIVE_TYPE_LABELS[type]}</option>)}
             </select>
           </div>}
           {showDepartment && <div className="flex flex-col gap-1">
@@ -246,14 +242,6 @@ export default function ArchivePanel({ module, onRestored }: ArchivePanelProps) 
           <div className="flex flex-col gap-1">
             <label htmlFor="archive-to" className={labelClass}>Archived to</label>
             <input id="archive-to" type="date" value={query.to} min={query.from || undefined} onChange={(event) => update({ to: event.target.value })} className={controlClass} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="archive-sort" className={labelClass}>Sort</label>
-            <select id="archive-sort" value={query.sort} onChange={(event) => update({ sort: event.target.value as ArchiveSort })} className={controlClass}>
-              <option value="newest">Newest archived</option>
-              <option value="oldest">Oldest archived</option>
-              <option value="type">Record type</option>
-            </select>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3">

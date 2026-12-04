@@ -34,6 +34,21 @@ afterEach(() => {
 });
 
 describe('useSystemNotifications', () => {
+  it('displays Schedule Addition wording for an existing notification', async () => {
+    const notice = response(10, 1, 'schedule_amendment_submitted');
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { ...notice.data, data: [{
+      ...notice.data.data[0], title: 'Schedule amendment submitted to Dean',
+      message: 'IT-1A has an amendment for IT 102.', metadata: { schedule_amendment_id: 7 },
+    }] } });
+    const { result } = renderHook(() => useSystemNotifications());
+    await start();
+    expect(result.current.feedItems[0]).toMatchObject({
+      title: 'Schedule Addition submitted to Dean',
+      action: expect.stringContaining('IT-1A has a Course Addition for IT 102.'),
+      href: '/dean/schedules/approval?course_addition=7',
+    });
+  });
+
   it('loads older unread notifications and refreshes consecutive pages after a new arrival', async () => {
     const firstPage = (id: number, unread: number, next: string) => ({
       data: { ...response(id, unread).data, next_cursor: next },

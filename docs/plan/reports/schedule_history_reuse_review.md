@@ -1,5 +1,52 @@
 # Schedule History: Reuse Schedule and Export JSON
 
+## Comprehensive review · 2026-12-03
+
+An authorized schedule builder can reuse a VPAA-approved timetable in a separate active academic period with the same semester term. For example, a first-semester timetable from A.Y. 2025–2026 can seed first semester in A.Y. 2026–2027. Activate the destination period, prepare the matching sections, and select **Reuse schedule** from the approval or semester snapshot. The result is a new draft in Schedule Builder. Schedule History retains the source approval and its snapshots.
+
+The clearing instruction came from the reuse issue dialog. The dialog showed the same draft-reset instruction for every duplicate, regardless of the destination class's status. The backend already created new rows and scoped conflicts to the active semester. Preventing a duplicate or overwrite in the destination remains necessary. Semester activation and reuse require no deletion of the approved source.
+
+### Findings and fixes
+
+| Priority | Finding and root cause | Components and implementation |
+|---|---|---|
+| High | Reuse could add draft meetings to a section claimed by a pending or approved submission when the proposed course and times differed. The planner checked duplicates and overlaps but skipped the submission lock applied by manual creation. | `ScheduleReuseService`, `ScheduleSubmission`, and `ScheduleController` share the included-submission rule. Reuse also rejects protected timetable row statuses, including legacy rows without a submission record. The same guards apply to preview and save. |
+| High | A reuse request could target the source academic period if the original rows were absent. The service compared semester labels but allowed the same period ID and directly reused the source section ID. | `ScheduleReuseService` rejects the source period as a destination and maps the saved section to the destination period. It refuses inconsistent period references, missing section IDs, ambiguous mappings, and destination sections without a program. The History confirmation names the destination and the server rechecks it under the academic-period lock. |
+| Medium | The duplicate query checked the Cartesian product of destination section IDs and course IDs. An existing course in section B could block reuse of that course into section A even when the snapshot proposed a different course for section B. | `ScheduleReuseService` checks exact section/course pairs. Existing classes in editable sections can coexist with the proposed draft when the remaining scheduling rules pass. |
+| Medium | The reuse validator passed one meeting at a time to the duration rule. A Consecutive Days run could pass per-meeting checks while exceeding its combined duration allowance. | `ScheduleReuseService` passes the other proposed meetings for the same section and course to the existing rule engine. It memoizes delegation checks per program and course within the plan. |
+| Medium | Users saw a reset instruction for destination classes at every workflow stage. Semester snapshots were reachable through the API but the page always requested VPAA approvals. | `ScheduleReuseIssuesModal` names the destination conflict, uses separate guidance for locked sections, and directs users to review the affected classes. `ScheduleHistory` adds an event filter with **VPAA approvals** as the default, a distinct **Semester snapshot** label, and the academic year in the compact table. |
+| Medium | Approval versions relied on the linked semester for period labels. Reuse lineage was available in the creation audit, but absent from later historical approvals and exports. | `ScheduleHistoryRecorder` stamps the period. New approvals and semester snapshots record the source history IDs for reused meetings that still have their copied row IDs. The list, preview, and JSON export show the recorded origin. |
+| Low | A filter change could temporarily leave the old page's actions visible, and the detail adapter treated every meeting as finalized. A missing timestamp or snapshot could also break display. | `ScheduleHistory` scopes cached pages to the account, filter, and page. Reuse requires current list permissions. The preview uses saved approved-stage statuses, and the table and preview handle missing dates and missing meeting payloads. |
+| Low | The planner resolved the same source sections more than once and searched the destination collection repeatedly. Read-only list requests also resolved write permissions. | Reuse indexes section mappings once, the history list skips write-permission queries for read-only roles, and class details continue to load only when requested. |
+
+### Lifecycle and integrity
+
+| Stage | Behavior reviewed |
+|---|---|
+| Draft and generated schedules | Working timetables live in the active Schedule Builder. A reused timetable begins at `draft` with new meeting IDs and split groups. Creation records source history and destination IDs in the audit. |
+| Submitted and Dean-approved | Submission revisions and included section membership control review and editing. Dean approval advances its cohort to VPAA review. A separate historical approval appears after VPAA approval. |
+| Returned, recalled, and resubmitted | Approval history and revision records retain those decisions. A partial recall keeps the remaining included sections claimed. Resubmission creates a new submission revision for the affected cohort. |
+| VPAA-approved and finalized | VPAA approval captures the frozen signatories and timetable. The destination stages govern instructor assignment, reassignment, and finalization. Instructors and approvals from the source are excluded from the draft. |
+| Semester snapshot | Activation records the outgoing approved rows and preserves both terms' workspaces. The initial approval and the later semester snapshot are separate events. The snapshot can contain subsequent instructor assignments or finalized statuses. |
+
+### Boundaries and follow-up
+
+- Reuse requires an active destination in a different academic year for the same semester term. Sections, curriculum, room availability and access, program ownership, course placement, and conflicts are checked against that destination. The complete request is atomic and retrying it cannot create duplicate section/course records.
+- History uses the existing department viewing scope, with write access checked on source and destination programs. Mixed-program entries remain all-or-nothing. A future scoped reuse action would need explicit section selection and the same server-side ownership and compatibility checks.
+- The History page reports room incompatibilities. The API supports reviewed room replacements through preview and reuse, and the page has no replacement picker. A future picker can build on those endpoints.
+- Origin labels are captured in newly written approvals and semester snapshots from existing audit evidence. Older snapshots retain their recorded data. A regenerated meeting with a fresh ID has its own creation history.
+- Large copies still run the shared overlap and batch-validation pipeline while the write is protected. Production latency and database lock contention need measurement before changing that pipeline.
+
+### Verification
+
+- Focused Schedule History reuse suite passed with 32 tests and 275 assertions. It covered retained source rows, editing the copy, Dean and VPAA approval, semester snapshot lineage, program ownership, destination claims, duplicates, room conflicts, stale destinations, and linked meeting duration.
+- The broader backend regression run passed with 280 tests and 2,921 assertions across history, signatories, approval and recall, activation, reset, year-level generation, and consecutive-day scheduling.
+- Frontend regression coverage passed with 103 tests across Schedule History, schedule approvals, navigation access, and modal focus. TypeScript, the production build, scoped ESLint, and diff whitespace checks also passed.
+- Scoped PHP Pint passed for the history and shared model changes. The existing formatting findings in `ScheduleController` also reproduce on the starting revision.
+- Backend tests used an isolated SQLite database. Live data, MySQL/MariaDB lock contention, and rendered desktop and mobile layouts were outside verification.
+
+## Prior review · 2026-11-10 to 2026-11-11
+
 Date: 2026-11-10. Rechecked: 2026-11-11. Scope: Schedule History listing, Reuse Schedule, Export JSON (backend `backend/` + `wicars-ui/`).
 
 ## 1. How approved schedules are identified (as found)

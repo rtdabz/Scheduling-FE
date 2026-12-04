@@ -10,6 +10,7 @@ import {
   UserX,
 } from "lucide-react";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
+import { NEUTRAL_TINT_COLORS } from "../../components/ui/buttonStyles";
 import { instructorOptionLabel } from "./SchedulerPanel/employmentLabel";
 import { meetingPatterns } from "./meetingPatterns";
 
@@ -259,7 +260,10 @@ function WorklistRow({
               disabled={isBusy || !isAssigned}
               title="Remove this instructor"
               aria-label={`Remove instructor from ${item.courseCode} ${item.sectionName}`}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-red-300 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5A1220]/20 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors
+                ${NEUTRAL_TINT_COLORS}
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5A1220]/20
+                disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-40`}
             >
               <UserX className="h-4 w-4" />
             </button>

@@ -404,9 +404,8 @@ describe("drawSheet designations", () => {
     expect(texts.filter((text) => text === "Deload")).toHaveLength(1);
     expect(texts).toContain("9");
     expect(texts).toContain("7.5");
-    // Only the figures are red; the heading and the designations stay black.
-    expect(colourOf("9")).toBe(CONFLICT_TEXT);
-    expect(colourOf("7.5")).toBe(CONFLICT_TEXT);
+    expect(colourOf("9")).toBe("0,0,0");
+    expect(colourOf("7.5")).toBe("0,0,0");
     expect(colourOf("Deload")).not.toBe(CONFLICT_TEXT);
     expect(colourOf("Director · Networking Dev't")).not.toBe(CONFLICT_TEXT);
   });

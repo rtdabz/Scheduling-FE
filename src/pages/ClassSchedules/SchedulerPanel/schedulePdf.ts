@@ -24,6 +24,7 @@ export interface SchedulePdfInput {
   users: UserSummary[];
   activeSemester: Semester | null;
   printAllSections?: boolean;
+  courseAddition?: boolean;
   /**
    * The officials recorded for this exact document (a submission or a history entry). When omitted, each
    * printed row signs with the officials recorded on its own submission, and unsigned drafts with the
@@ -45,7 +46,7 @@ export const getSchedulePdfFilename = (input: SchedulePdfInput): string => {
   const department = departmentIds.length === 1
     ? input.departments.find((entry) => Number(entry.id) === Number(departmentIds[0]))
     : null;
-  return buildExportFilename('pdf', 'class-schedule',
+  return buildExportFilename('pdf', input.courseAddition ? 'course-addition' : 'class-schedule',
     department?.department_code || department?.department_name || (departmentIds.length > 1 ? 'all-departments' : 'department'),
     input.activeSemester?.academic_year, input.activeSemester?.semester);
 };
@@ -124,8 +125,7 @@ function orderedTargetSections({ sections, selectedSectionId, activeSemester, pr
 
 /**
  * Several schedule documents in one PDF, e.g. one per department. Every section starts on a new page
- * with its own letterhead, table and signatories; pages are numbered per document ("Page 1 of 3" per
- * department).
+ * with its own letterhead and table. Each document ends with one signature block and has its own page numbering.
  */
 export async function buildSchedulesPdf(inputs: SchedulePdfInput[]): Promise<Blob> {
   const [{ default: PdfDocument }, { default: table }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
@@ -135,14 +135,15 @@ export async function buildSchedulesPdf(inputs: SchedulePdfInput[]): Promise<Blo
   const ranges: Array<[number, number]> = [];
   let drawnAny = false;
   for (const input of inputs) {
-    const sectionIds: Array<string | undefined> = orderedTargetSections(input).map((section) => section.id);
+    const documentSections = orderedTargetSections(input);
+    const sectionIds: Array<string | undefined> = documentSections.map((section) => section.id);
     if (sectionIds.length === 0) sectionIds.push(undefined);
     let first = 0;
-    for (const sectionId of sectionIds) {
+    for (const [index, sectionId] of sectionIds.entries()) {
       if (drawnAny) doc.addPage();
       drawnAny = true;
       if (!first) first = pageCount();
-      await drawSchedule(doc, table, fonts, input, sectionId);
+      await drawSchedule(doc, table, fonts, input, sectionId, index === sectionIds.length - 1 ? documentSections : null);
     }
     ranges.push([first, pageCount()]);
   }
@@ -152,8 +153,8 @@ export async function buildSchedulesPdf(inputs: SchedulePdfInput[]): Promise<Blo
   return doc.output("blob");
 }
 
-/** Draws one section's page (letterhead, table, signatories), or the whole document when no section is given. */
-async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay }: PdfFonts, input: SchedulePdfInput, pageSectionId?: string): Promise<void> {
+async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay }: PdfFonts, input: SchedulePdfInput,
+  pageSectionId: string | undefined, signatureSections: Section[] | null): Promise<void> {
   const {
     sections,
     allSchedules,
@@ -165,13 +166,10 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
     historicalDocument = false,
   } = input;
   const pageSection = pageSectionId ? sections.find((section) => section.id === pageSectionId) : undefined;
-  // A section's page names its own department and is signed by that department's dean.
+  // Each section's letterhead names its own department.
   const printAllSections = !pageSection && (input.printAllSections ?? false);
   const activeSection = pageSection ?? sections.find((section) => section.id === selectedSectionId);
   const activeDepartment = departments.find((department) => Number(department.id) === Number(activeSection?.departmentId));
-  const departmentId = activeSection?.departmentId?.toString();
-  const byRole = (role: string) =>
-    users.find((user) => user.is_active !== false && user.is_active !== 0 && user.role?.toLowerCase() === role && user.department_id?.toString() === departmentId);
 
   const targetSections = pageSection ? [pageSection] : orderedTargetSections(input);
 
@@ -188,7 +186,7 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
   // Signatories of a submitted schedule are the officials recorded by the approval workflow, so replacing
   // an official or renaming their account never rewrites a past schedule. Only rows not yet submitted
   // (drafts, or a recalled schedule back in revision) sign with the officials in office now.
-  const sectionProgramIds = new Map(targetSections.map((section) => [section.id, section.programId ?? null]));
+  const sectionProgramIds = new Map((signatureSections ?? []).map((section) => [section.id, section.programId ?? null]));
   const printedSchedules = allSchedules.filter((schedule) => sectionProgramIds.has(schedule.sectionId));
   const recordedFor = (schedule: ScheduleItem): ScheduleSignatories | null => recordedSignatories ?? schedule.signatories ?? null;
   const unsignedSchedules = historicalDocument ? [] : printedSchedules.filter((schedule) => !recordedFor(schedule) && ["draft", "completed", "revision"].includes(schedule.status));
@@ -198,7 +196,7 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
     ? [recordedSignatories]
     : [...new Set(printedSchedules.map(recordedFor).filter((set): set is ScheduleSignatories => Boolean(set)))];
   // Current officials stand in only when something printed has no recorded signatories.
-  const needsCurrentOfficials = !historicalDocument && (printedSchedules.length === 0 || unsignedSchedules.length > 0);
+  const needsCurrentOfficials = signatureSections !== null && !historicalDocument && (printedSchedules.length === 0 || unsignedSchedules.length > 0);
   // Creation snapshots remain usable after the creator is deactivated or changes roles.
   const currentPreparersOf = (programId: number | null): string[] => {
     return unsignedSchedules
@@ -209,7 +207,7 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
     const forProgram = set.prepared.filter((entry) => (entry.program_id ?? null) === programId);
     return (forProgram.length ? forProgram : recordedSignatories ? set.prepared : []).map((entry) => entry.name);
   });
-  const preparedByName = joinNames(printedProgramIds.flatMap((programId) => {
+  const preparedByName = joinNames([...new Set(sectionProgramIds.values())].flatMap((programId) => {
     const recorded = recordedPreparersOf(programId);
     if (printedSchedules.some((schedule) => sectionProgramIds.get(schedule.sectionId) === programId && !recordedFor(schedule) && !unsignedSchedules.includes(schedule))) recorded.push("Not recorded");
     const hasUnsigned = unsignedSchedules.some((schedule) => sectionProgramIds.get(schedule.sectionId) === programId);
@@ -234,7 +232,9 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
     needsCurrentOfficials ? fetchInstitutionSettings() : Promise.resolve<InstitutionSettings | null>(null),
   ]);
 
-  const currentDean = byRole("dean")?.name?.trim();
+  const signatureDepartments = new Set((signatureSections ?? []).map((section) => Number(section.departmentId)));
+  const currentDean = joinNames(users.filter((user) => user.is_active !== false && user.is_active !== 0
+    && user.role?.toLowerCase() === "dean" && signatureDepartments.has(Number(user.department_id))).map((user) => user.name ?? ""));
   const currentVpaa = users.find((user) => user.is_active !== false && user.is_active !== 0 && user.role?.toLowerCase() === "vpaa")?.name?.trim();
   const current = (name: string | null | undefined, title: string): SignatorySlot | null =>
     needsCurrentOfficials && name ? { name, title } : null;
@@ -407,6 +407,14 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
   doc.text(buildPrintSemesterTitle(activeSemester), 148.5, currentY + 4.5, { align: "center" });
 
   currentY += 6;
+
+  if (input.courseAddition) {
+    setFont("bold", "sans");
+    doc.setFontSize(10);
+    doc.setTextColor(123, 12, 23);
+    doc.text("COURSE ADDITION", 148.5, currentY + 4.5, { align: "center" });
+    currentY += 6;
+  }
 
   let previousProgramId: number | null | undefined;
   targetSections.forEach((section) => {
@@ -583,6 +591,8 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
 
     currentY = (doc as AutoTableDocument).lastAutoTable.finalY + 4;
   });
+
+  if (signatureSections === null) return;
 
   const sigWidth = 267 / 4;
   // Names sit on the signature line, which is as wide as the text area. A long name is shrunk to

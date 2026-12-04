@@ -75,16 +75,30 @@ describe('Dean Schedules table (shared with approval Schedule details)', () => {
     await screen.findByRole('button', { name: 'Gantt class 1' });
     expect(screen.getByRole('heading', { name: 'Weekly timeline' })).toBeTruthy();
     expect(screen.getByText('2nd Semester · AY 2025-2026')).toBeTruthy();
-    expect(screen.getByText('Standard hours 7:30 AM – 6 PM')).toBeTruthy();
+    const standardHours = screen.getByText('Standard hours 7:30 AM – 6 PM');
     expect(screen.queryByRole('combobox', { name: /rows|department/i })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Day only' })).toBeNull();
+
+    const modes = screen.getByRole('group', { name: 'Mode' });
+    const sessions = screen.getByRole('group', { name: 'Session type' });
+    expect(modes.compareDocumentPosition(sessions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Mode' })).toBeNull();
+    expect(within(modes).getAllByRole('button').map((button) => button.textContent)).toEqual(['All Modes', 'On-Site', 'Online', 'Field']);
+    fireEvent.click(within(modes).getByRole('button', { name: 'Online' }));
+    expect(screen.getAllByRole('button', { name: /^Gantt class/ }).map((button) => button.textContent)).toEqual(['Gantt class 2']);
+    fireEvent.click(within(sessions).getByRole('button', { name: 'Laboratory' }));
+    expect(screen.getByRole('status').textContent).toBe('0 classes in view');
+    const clearFilters = screen.getByRole('button', { name: 'Clear filters' });
+    expect(standardHours.nextElementSibling).toBe(clearFilters);
+    fireEvent.click(clearFilters);
+    expect(within(modes).getByRole('button', { name: 'All Modes' }).getAttribute('aria-pressed')).toBe('true');
 
     const days = screen.getByRole('group', { name: 'Days shown' });
     expect(within(days).getByRole('button', { name: 'Sun' })).toBeTruthy();
     fireEvent.click(within(days).getByRole('button', { name: 'Tue' }));
     expect(screen.getByRole('status').textContent).toBe('1 class in view');
     fireEvent.click(within(days).getByRole('button', { name: 'All days' }));
-    fireEvent.click(within(screen.getByRole('group', { name: 'Session type' })).getByRole('button', { name: 'Laboratory' }));
+    fireEvent.click(within(sessions).getByRole('button', { name: 'Laboratory' }));
     expect(screen.getAllByRole('button', { name: /^Gantt class/ }).map((button) => button.textContent)).toEqual(['Gantt class 1']);
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));

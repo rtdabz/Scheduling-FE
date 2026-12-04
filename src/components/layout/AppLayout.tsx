@@ -104,8 +104,9 @@ function AuthenticatedLayout() {
     }
   }, [sidebarOverlay])
 
+  // Keep the frame fixed when scrollIntoView scrolls the page content to a target.
   return (
-    <div className="fixed inset-0 flex overflow-hidden bg-[#F7F5F2] print:static print:h-auto print:w-full print:overflow-visible print:bg-white">
+    <div className="fixed inset-0 flex overflow-clip bg-[#F7F5F2] print:static print:h-auto print:w-full print:overflow-visible print:bg-white">
 
       <SessionTimeoutGuard />
 

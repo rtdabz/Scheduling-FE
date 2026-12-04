@@ -29,7 +29,7 @@ beforeEach(() => {
   show.mockResolvedValue(undefined);
   vi.mocked(buildInstructorTimetablePdf).mockResolvedValue(new Blob(['pdf']));
   vi.mocked(api.get).mockImplementation(async (url, config) => ({ data: url === '/departments'
-    ? [] : url === '/semesters/active' ? activeSemester : [schedule(config?.params.faculty_id)] }));
+    ? [] : url === '/semesters/active' ? activeSemester : [schedule((config?.params as { faculty_id: number }).faculty_id)] }));
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -52,7 +52,7 @@ describe('instructor timetable printing', () => {
   it('passes the active semester so the printed timetable shows the academic year', async () => {
     const semester = { id: 7, academic_year: '2026-2027', semester: '1st' };
     vi.mocked(api.get).mockImplementation(async (url, config) => ({ data: url === '/departments'
-      ? [] : url === '/semesters/active' ? semester : [{ ...schedule(config?.params.faculty_id), semester_id: 7 }] }));
+      ? [] : url === '/semesters/active' ? semester : [{ ...schedule((config?.params as { faculty_id: number }).faculty_id), semester_id: 7 }] }));
     render(<InstructorTimetableModal {...props} />);
     await screen.findByText('1 Assigned Class');
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/semesters/active'));

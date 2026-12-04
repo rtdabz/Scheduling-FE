@@ -92,6 +92,13 @@ export const notificationLink = (
   metadata?: Record<string, unknown> | null,
   semesterId?: number | null,
 ): string | undefined => {
+  if ((type === 'schedule_amendment_submitted' && role === 'dean') || (type === 'schedule_amendment_pending_vpaa' && role === 'vpaa')) {
+    const id = Number(metadata?.schedule_amendment_id);
+    const query = Number.isSafeInteger(id) && id > 0 ? `course_addition=${id}` : 'request_type=course_addition';
+    return `${role === 'dean' ? '/dean' : ''}/schedules/approval?${query}`;
+  }
+  if ((type === 'schedule_amendment_approved' || type.startsWith('schedule_amendment_rejected_by_'))
+    && (isDepartmentOfficeRole(role) || role === 'program_head')) return `/${role}/schedule-management`;
   if (metadata?.awaiting_vpaa_approval === true
     && (type === 'incoming_cross_department_course' || type === 'incoming_cross_department_courses')) return undefined;
   if (type === 'schedule_attention_required' && (role === 'dean' || role === 'vpaa')) {

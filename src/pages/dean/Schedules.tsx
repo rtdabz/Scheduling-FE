@@ -194,6 +194,12 @@ const toCalendarSchedule = (schedule: Schedule): CalendarSchedule => {
 };
 
 const filterClass = "h-9 min-w-0 max-w-full cursor-pointer rounded-xl border border-gray-300 bg-white px-2.5 text-xs font-bold text-gray-800 outline-none focus:border-[#5A1220]";
+const MODE_OPTIONS = [
+  { value: "All", label: "All Modes" },
+  { value: "on-site", label: "On-Site" },
+  { value: "online", label: "Online" },
+  { value: "field", label: "Field" },
+] as const;
 
 export default function DeanScheduleViewer() {
   const [selectedSectionId, setSelectedSectionId] = useState("All");
@@ -371,6 +377,10 @@ export default function DeanScheduleViewer() {
     setSearchTerm(query);
     resetPage();
   };
+  const changeMode = (mode: string) => {
+    setSelectedMode(mode);
+    resetPage();
+  };
   const showGrid = viewMode === "grid";
   const selectedSchedule = schedules
     .find((schedule) => schedule.id === selectedScheduleRecord?.id) ?? null;
@@ -413,17 +423,16 @@ export default function DeanScheduleViewer() {
           <option key={section.id} value={section.id}>{section.name}</option>
         ))}
       </select>
-      <select
-        aria-label="Mode"
-        value={selectedMode}
-        onChange={(event) => { setSelectedMode(event.target.value); resetPage(); }}
-        className={filterClass}
-      >
-        <option value="All">All Modes</option>
-        <option value="on-site">On-Site</option>
-        <option value="online">Online</option>
-        <option value="field">Field</option>
-      </select>
+      {!showGrid && (
+        <select
+          aria-label="Mode"
+          value={selectedMode}
+          onChange={(event) => changeMode(event.target.value)}
+          className={filterClass}
+        >
+          {MODE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      )}
       <div className="inline-flex h-9 shrink-0 rounded-xl border border-slate-200 bg-white p-0.5 shadow-sm" role="group" aria-label="View">
         {([
           { value: "table", label: "Table", icon: List },
@@ -469,6 +478,7 @@ export default function DeanScheduleViewer() {
             searchQuery={searchTerm}
             onSearchChange={changeSearch}
             filterControls={filterControls}
+            modeFilter={{ value: selectedMode, options: MODE_OPTIONS, onChange: changeMode }}
             clearScopeFilters={selectedSectionId !== "All" || selectedMode !== "All" ? resetScopeFilters : undefined}
             notices={notices}
             onPrint={() => { void printSchedule(); }}

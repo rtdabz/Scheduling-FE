@@ -57,7 +57,7 @@ const yearNames: Record<number, string> = {
   4: '4th Year',
 };
 
-const ROW_GRID = 'md:grid-cols-[1.5rem_7.5rem_minmax(0,1fr)_6.5rem_4rem_4rem_3rem_3.5rem]';
+const ROW_GRID = 'md:grid-cols-[1.5rem_7.5rem_minmax(0,1fr)_8rem_4rem_4rem_3rem_3.5rem]';
 
 const MOBILE_LABEL = 'mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500 md:sr-only';
 
@@ -192,6 +192,7 @@ export default function AddCourseModal({
       description={`${yearNames[yearLevel] || `Year ${yearLevel}`} · ${semesterNames[semester] || `Semester ${semester}`}`}
       icon={<BookOpen size={18} />}
       size="wide"
+      className="sm:max-w-[67rem]"
       busy={isSaving}
       closeLabel="Close"
       closeOnOverlayClick={false}

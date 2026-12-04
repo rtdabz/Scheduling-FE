@@ -98,6 +98,11 @@ const EVENT_LABELS: Record<string, string> = {
   schedule_returned_by_vpaa: 'Schedule Returned by VPAA',
   schedule_approved_by_dean: 'Schedule Approved by Dean',
   schedule_approved_by_vpaa: 'Schedule Approved by VPAA',
+  schedule_amendment_submitted: 'Course Addition Submitted',
+  schedule_amendment_pending_vpaa: 'Course Addition Forwarded to VPAA',
+  schedule_amendment_approved: 'Course Addition Approved by VPAA',
+  schedule_amendment_rejected_by_dean: 'Course Addition Returned by Dean',
+  schedule_amendment_rejected_by_vpaa: 'Course Addition Returned by VPAA',
   instructor_assignment_released: 'Assignment Released',
   room_grant_ended: 'Room Grant Ended',
 };

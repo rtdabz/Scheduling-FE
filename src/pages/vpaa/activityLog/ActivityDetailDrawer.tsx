@@ -288,7 +288,7 @@ export default function ActivityDetailDrawer({ entry, departments, semesters, on
           {additional.length > 0 && (
             <Section title="Additional details">
               <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-                {additional.map(([key, value]) => <Field key={key} label={humanize(key)}>{formatValue(value)}</Field>)}
+                {additional.map(([key, value]) => <Field key={key} label={key === 'schedule_amendment_id' ? 'Course Addition ID' : humanize(key)}>{formatValue(value)}</Field>)}
               </dl>
             </Section>
           )}

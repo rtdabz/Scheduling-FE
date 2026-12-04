@@ -43,7 +43,7 @@ describe('room timetable data readiness', () => {
 
   it('discards a delayed timetable when the semester changes for the same room', async () => {
     let complete!: (value: unknown) => void;
-    vi.mocked(api.get).mockImplementation((_, config) => config?.params.semester_id === 1
+    vi.mocked(api.get).mockImplementation((_, config) => (config?.params as { semester_id?: number } | undefined)?.semester_id === 1
       ? new Promise(resolve => { complete = resolve; })
       : Promise.resolve({ data: [{ ...meeting(20), semester_id: 2 }, meeting(10)] }));
     const close = vi.fn();
@@ -69,7 +69,7 @@ describe('room timetable data readiness', () => {
     vi.mocked(api.get).mockImplementation((url, config) => {
       if (url === '/rooms/1') return new Promise((resolve) => { oldRoom = resolve; });
       return Promise.resolve({ data: url === '/rooms/2' ? room(2)
-        : [meeting(config?.params.room_id * 10)] });
+        : [meeting((config?.params as { room_id: number }).room_id * 10)] });
     });
     const close = vi.fn();
     const { rerender } = render(<RoomDetailModal isOpen semesterId={1} roomId={1} onClose={close} />);

@@ -21,6 +21,7 @@ interface Props {
   /** Controls beside the close button, such as a View Details button. */
   headerActions?: ReactNode;
   approveBlockedReason?: string | null;
+  rejectLabel?: string;
   onApprove: () => void;
   onReject: () => void;
   onClose: () => void;
@@ -33,7 +34,7 @@ type PdfState = { url: string | null; failed: boolean };
 
 export default function ScheduleApprovalPreviewModal({
   open, title, status = 'pending', statusLabel, printInput, isLoading = false, canAct, checks, headerActions, approveBlockedReason = null, onApprove, onReject, onClose,
-  inert = false, closeOnEscape = false, emptyMessage = 'This department has no schedule entries.',
+  inert = false, closeOnEscape = false, emptyMessage = 'This department has no schedule entries.', rejectLabel = 'Reject',
 }: Props) {
   const [pdf, setPdf] = useState<PdfState>({ url: null, failed: false });
   // Live queue refreshes hand over a new printInput object even when nothing printed changed. Keying the
@@ -86,7 +87,7 @@ export default function ScheduleApprovalPreviewModal({
         <div className="flex flex-wrap gap-2.5">
           {canAct && <>
             <ModalButton variant="primary" onClick={onApprove} disabled={approveBlockedReason !== null} title={approveBlockedReason ?? undefined}><Check size={16} /> Approve</ModalButton>
-            <ModalButton variant="dangerOutline" onClick={onReject}>Reject</ModalButton>
+            <ModalButton variant="dangerOutline" onClick={onReject}>{rejectLabel}</ModalButton>
           </>}
         </div>
         <ModalButton onClick={onClose}>Close</ModalButton>

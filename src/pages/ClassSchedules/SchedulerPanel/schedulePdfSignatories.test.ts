@@ -141,21 +141,29 @@ describe('schedule PDF signatories', () => {
     expect(pdf.match(/\(TAGOLOAN COMMUNITY COLLEGE\)/g)).toHaveLength(2);
     expect(pdf).toContain('(COLLEGE OF SCIENCE)');
     expect(pdf).toContain('(COLLEGE OF ARTS)');
+    expect(pdf.match(/\(Prepared by:\)/g)).toHaveLength(2);
     expect(pdf.match(/\(Page No\. {2}1 of 1\)/g)).toHaveLength(2);
   });
 
-  it('prints every section on its own page with its own signatories', async () => {
+  it('prints one signature block after the final section with recorded signatories from the whole document', async () => {
     const source = input();
     const [section] = source.sections;
     source.sections = [section, { ...section, id: 'sec-b', name: 'B' }];
-    source.allSchedules = [...source.allSchedules, ...source.allSchedules.map((schedule) => ({ ...schedule, id: 'sched-b', sectionId: 'sec-b' }))];
+    source.allSchedules = [
+      ...source.allSchedules.map((schedule) => ({ ...schedule, signatories: recorded })),
+      ...source.allSchedules.map((schedule) => ({ ...schedule, id: 'sched-b', sectionId: 'sec-b', signatories: {
+        ...recorded, reviewed: { ...recorded.reviewed!, name: 'Second Dean' },
+      } })),
+    ];
 
-    const pdf = await pdfText({ ...source, signatories: recorded });
+    const pdf = await pdfText(source);
 
     expect(pdf.match(/\/Type \/Page\n/g)).toHaveLength(2);
     expect(pdf.match(/\(TAGOLOAN COMMUNITY COLLEGE\)/g)).toHaveLength(2);
-    expect(pdf.match(/\(Prepared by:\)/g)).toHaveLength(2);
-    expect(pdf.match(/\(DIEGO DEAN\)/g)).toHaveLength(2);
+    expect(pdf.match(/\(Prepared by:\)/g)).toHaveLength(1);
+    expect(pdf).toContain('DIEGO DEAN');
+    expect(pdf).toContain('SECOND DEAN');
+    expect(pdf.indexOf('(Prepared by:)')).toBeGreaterThan(pdf.lastIndexOf('(SCI101)'));
     expect(pdf).toContain('(Page No.  1 of 2)');
     expect(pdf).toContain('(Page No.  2 of 2)');
   });

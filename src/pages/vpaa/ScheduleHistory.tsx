@@ -13,7 +13,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import api from "../../lib/api";
-import { getCachedData, hasCachedData, setCachedData } from "../../lib/dataCache";
+import { getCachedData, setCachedData } from "../../lib/dataCache";
 import { WEEK_DAYS } from "../../components/scheduling/WeeklyTimetableGrid";
 import { formatTime12h, timeToSlot } from "../../lib/timeGrid";
 import { scheduleLocationLabel } from "../../lib/scheduleLocation";
@@ -27,7 +27,6 @@ import type {
   ScheduleSignatories,
   UserSummary,
   Section,
-  Subject,
   Semester,
 } from "../ClassSchedules/SchedulerPanel/types";
 import PrintSchedule from "../ClassSchedules/SchedulerPanel/PrintSchedule";
@@ -42,6 +41,7 @@ import { officeManagesNoProgram, PROGRAM_HEAD_MANAGED_MESSAGE } from "../../lib/
 import { useProgramAccess } from "../../hooks/useProgramAccess";
 import { useLiveRevision } from "../../hooks/useLiveRefresh";
 import { invalidateCacheGroups } from "../../lib/cacheGroups";
+import { VPAA_APPROVED_STATUSES } from "../../lib/scheduleStatus";
 
 type Snapshot = {
   id: number;
@@ -61,10 +61,15 @@ type Snapshot = {
   department_name?: string | null;
   department_code?: string | null;
   department_logo?: string | null;
-  snapshot: Record<string, unknown> & { signatories?: ScheduleSignatories | null };
+  snapshot: (Record<string, unknown> & { signatories?: ScheduleSignatories | null }) | null;
 };
 type Entry = {
   id: number;
+  action: string;
+  reuse_source_version_ids?: number[];
+  schedule_amendment_id?: number | null;
+  original_submission_id?: number | null;
+  original_approvals?: { section_id: number; original_submission_id: number }[];
   can_reuse?: boolean;
   group_id?: string | null;
   schedule_id: number | null;
@@ -83,7 +88,7 @@ type Entry = {
   signatories?: ScheduleSignatories | null;
   snapshot: Record<string, unknown> | null;
   actor: { name: string | null; username: string | null; role: string | null } | null;
-  created_at: string;
+  created_at: string | null;
 };
 /**
  * The list is a summary. Class snapshots are loaded from
@@ -107,6 +112,11 @@ type Response = {
 };
 
 const APPROVAL_LABEL = "Approved by VPAA";
+const ARCHIVE_LABEL = "Semester snapshot";
+const EMPTY_ENTRIES: Entry[] = [];
+type HistoryType = "approved" | "archived";
+const archived = (entry: Entry) => entry.action === "schedule_semester_archived";
+const eventLabel = (entry: Entry) => archived(entry) ? ARCHIVE_LABEL : APPROVAL_LABEL;
 const apiMessage = (e: unknown, fallback: string): string =>
   axios.isAxiosError<{ message?: string }>(e) && typeof e.response?.data?.message === "string"
     ? e.response.data.message
@@ -115,86 +125,76 @@ const filenameFrom = (header: unknown, fallback: string): string => {
   const match = typeof header === "string" ? /filename="?([^";]+)"?/i.exec(header) : null;
   return match?.[1] ?? fallback;
 };
-const date = (value: string) =>
-  new Intl.DateTimeFormat("en-PH", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Manila",
-  }).format(new Date(value));
+const dateFormat = new Intl.DateTimeFormat("en-PH", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Asia/Manila",
+});
+const date = (value: string | null) => {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isNaN(timestamp) ? "Date unavailable" : dateFormat.format(timestamp);
+};
 const value = (s: Record<string, unknown>, key: string) => String(s[key] ?? "");
 const number = (s: Record<string, unknown>, key: string) => Number(s[key] ?? 0);
 const mode = (v: string): DeliveryMode =>
   v === "online" || v === "field" ? v : "on-site";
 const bool = (v: unknown) => v === true || v === 1 || v === "1";
 const noop = () => undefined;
-const location = (item: Snapshot): string =>
-  scheduleLocationLabel(mode(value(item.snapshot, "mode")), item.room_name);
+type SavedMeeting = Snapshot & { snapshot: NonNullable<Snapshot["snapshot"]> };
 
-const gridCard = (
-  item: Snapshot,
-): { schedule: ScheduleItem; subject: Subject } => {
-  const start = timeToSlot(value(item.snapshot, "start_time"));
-  const end = Math.max(start + 1, timeToSlot(value(item.snapshot, "end_time")));
-  const day = value(item.snapshot, "day");
-  const category = item.course_category === "minor" ? "minor" : "major";
-  const units = Number(item.units ?? 0);
+const historyMeeting = (item: SavedMeeting): ScheduleItem => {
+  const { snapshot } = item;
+  const start = timeToSlot(value(snapshot, "start_time"));
+  const end = Math.max(start + 1, timeToSlot(value(snapshot, "end_time")));
+  const day = value(snapshot, "day");
   const courseId = String(
-    number(item.snapshot, "course_id") || item.schedule_id || item.id,
+    number(snapshot, "course_id") || item.schedule_id || item.id,
   );
+  const courseCode = item.course_code || "Course";
+  const courseName = item.course_name || "Untitled course";
+  const meetingMode = mode(value(snapshot, "mode"));
+  const savedStatus = value(snapshot, "status");
   return {
-    schedule: {
-      id: String(item.schedule_id ?? item.id),
-      semesterId: number(item.snapshot, "semester_id"),
-      departmentId: number(item.snapshot, "department_id"),
-      courseId,
-      courseCode: item.course_code || "Course",
-      courseName: item.course_name || "Untitled course",
-      courseType: category,
-      lectureUnits: Number(item.lecture_hours ?? 0),
-      laboratoryUnits: Number(item.lab_hours ?? 0),
-      totalUnits: units,
-      sectionName: item.section_name || "Section",
-      roomName: location(item),
-      day,
-      startTime: formatTime12h(value(item.snapshot, "start_time")),
-      endTime: formatTime12h(value(item.snapshot, "end_time")),
-      mode: mode(value(item.snapshot, "mode")),
-      facultyName: item.faculty_name || null,
-      facultyId: value(item.snapshot, "faculty_id") || null,
-      status: "finalized",
-      dayIndex: WEEK_DAYS.indexOf(day as (typeof WEEK_DAYS)[number]),
-      startSlot: start,
-      durationSlots: end - start,
-      sectionId: String(item.section_id ?? number(item.snapshot, "section_id")),
-      roomId: value(item.snapshot, "room_id"),
-      isHybrid: bool(item.snapshot.is_hybrid),
-      createdById: number(item.snapshot, "created_by") || null,
-      signatories: item.snapshot.signatories ?? null,
-    },
-    subject: {
-      id: courseId,
-      code: item.course_code || "Course",
-      name: item.course_name || "Untitled course",
-      units,
-      lectureHours: Number(item.lecture_hours ?? 0),
-      labHours: Number(item.lab_hours ?? 0),
-      category,
-      semester: "1st",
-      departmentId: number(item.snapshot, "department_id") || null,
-      yearLevel: 1,
-      roomTypeRequired: "lecture",
-      status: "active",
-    },
+    id: String(item.schedule_id ?? item.id),
+    semesterId: number(snapshot, "semester_id"),
+    departmentId: number(snapshot, "department_id"),
+    courseId,
+    courseCode,
+    subjectCode: courseCode,
+    courseName,
+    subjectName: courseName,
+    courseType: item.course_category === "minor" ? "minor" : "major",
+    lectureUnits: Number(item.lecture_hours ?? 0),
+    laboratoryUnits: Number(item.lab_hours ?? 0),
+    totalUnits: Number(item.units ?? 0),
+    sectionName: item.section_name || "Section",
+    roomName: scheduleLocationLabel(meetingMode, item.room_name),
+    day,
+    startTime: formatTime12h(value(snapshot, "start_time")),
+    endTime: formatTime12h(value(snapshot, "end_time")),
+    mode: meetingMode,
+    facultyName: item.faculty_name || null,
+    facultyId: value(snapshot, "faculty_id") || null,
+    status: VPAA_APPROVED_STATUSES.find((status) => status === savedStatus) ?? "approved",
+    dayIndex: WEEK_DAYS.indexOf(day as (typeof WEEK_DAYS)[number]),
+    startSlot: start,
+    durationSlots: end - start,
+    sectionId: String(item.section_id ?? number(snapshot, "section_id")),
+    roomId: value(snapshot, "room_id"),
+    isHybrid: bool(snapshot.is_hybrid),
+    createdById: number(snapshot, "created_by") || null,
+    signatories: snapshot.signatories ?? null,
   };
 };
 
 const pdfInputFor = (entry: EntryDetail): SchedulePdfInput => {
-  const departmentOf = (item: Snapshot) => Number(item.snapshot.department_id ?? entry.department_id ?? 0);
+  const meetings = entry.snapshots.filter((item): item is SavedMeeting => item.snapshot != null);
+  const departmentOf = (item: SavedMeeting) => Number(item.snapshot.department_id ?? entry.department_id ?? 0);
   const sections: Section[] = Array.from(
-    new Map(entry.snapshots.map((item) => [String(item.section_id ?? ""), item])).values(),
+    new Map(meetings.map((item) => [String(item.section_id ?? number(item.snapshot, "section_id")), item])).entries(),
   )
-    .map((item) => ({
-      id: String(item.section_id ?? ""),
+    .map(([id, item]) => ({
+      id,
       name: item.section_name || "Section",
       yearLevel: Math.min(4, Math.max(1, Number(item.section_year_level ?? 1))) as Section["yearLevel"],
       semester: (item.section_semester || entry.semester || "1st") as Section["semester"],
@@ -205,7 +205,7 @@ const pdfInputFor = (entry: EntryDetail): SchedulePdfInput => {
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
   const departments: ApiDepartmentRecord[] = Array.from(
-    new Map(entry.snapshots.map((item) => [departmentOf(item), {
+    new Map(meetings.map((item) => [departmentOf(item), {
       id: departmentOf(item),
       department_name: item.department_name || entry.department?.department_name || "Department",
       department_code: item.department_code || entry.department?.department_code || "",
@@ -214,15 +214,13 @@ const pdfInputFor = (entry: EntryDetail): SchedulePdfInput => {
   );
   return {
     sections,
-    allSchedules: entry.snapshots.map((item) => {
-      const mapped = gridCard(item);
-      return { ...mapped.schedule, subjectCode: mapped.subject.code, subjectName: mapped.subject.name };
-    }),
+    allSchedules: meetings.map(historyMeeting),
     selectedSectionId: sections[0]?.id ?? "",
     departments,
     users: entry.users ?? [],
     signatories: entry.signatories ?? null,
     historicalDocument: true,
+    ...(entry.schedule_amendment_id ? { courseAddition: true } : {}),
     activeSemester: {
       id: entry.semester_id ?? 0,
       academic_year: entry.academic_year || "",
@@ -232,79 +230,78 @@ const pdfInputFor = (entry: EntryDetail): SchedulePdfInput => {
   };
 };
 
-const historyCacheKey = (page: number, departmentId?: number): string =>
-  `page:schedule-overview:history:${page}:approved${departmentId === undefined ? "" : `:department:${departmentId}`}`;
-
 export default function ScheduleHistory() {
+  const access = useProgramAccess();
+  const scope = `${access.user?.id}:${access.user?.role}:${access.user?.department_id}:${access.user?.program_id}`;
+  return <ScheduleHistoryWorkspace key={scope} scope={scope} access={access} />;
+}
+
+function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof useProgramAccess>; scope: string }) {
   const { toast } = useToast();
   const confirm = usePeriodConfirmation();
   const { signal, revision: activePeriodRevision } = useActiveSemester();
-  const access = useProgramAccess();
   const isVpaa = access.user?.role === "vpaa";
   const canReuse = (access.user?.permissions ?? []).includes("schedule.create");
   const lookupRevision = useLiveRevision(['users', 'departments']);
   const historyRevision = useLiveRevision(['schedules', 'approvals', 'settings', 'academic-period'], true);
-  const permissionKey = `${access.user?.id}:${access.user?.department_id}:${access.user?.can_edit_program_ids?.join(',')}`;
-  const revision = `${historyRevision}:${lookupRevision}:${permissionKey}`;
+  const permissionKey = access.user?.can_edit_program_ids?.join(',');
   const [loadedRevision, setLoadedRevision] = useState('');
   const loadVersion = useRef(0);
   const discardLoad = useCallback(() => { loadVersion.current++; }, []);
-  const mayReuse = (entry: Entry) => access.ready && loadedRevision === revision
-    && !officeManagesNoProgram(access.user) && entry.can_reuse === true;
   const [busy, setBusy] = useState<{ id: number; action: "reuse" | "export" | "view" | "print" } | null>(null);
   const details = useRef(new Map<number, EntryDetail>());
   const [reuseIssues, setReuseIssues] = useState<{ revision: number; issues: ReuseIssue[]; scheduleLabel: string; period: string; returnFocusTo: HTMLElement | null } | null>(null);
-  const [cached] = useState(() => getCachedData<Response>(historyCacheKey(1)));
-  const [entries, setEntries] = useState<Entry[]>(cached?.data ?? []);
   const [selected, setSelected] = useState<EntryDetail | null>(null);
   const [printingEntry, setPrintingEntry] = useState<EntryDetail | null>(null);
   const [isPrintOpen, setIsPrintOpen] = useState(false);
   const [page, setPage] = useState(1);
+  const [type, setType] = useState<HistoryType>("approved");
   const [department, setDepartment] = useState<ApiDepartmentRecord>();
   const departmentId = isVpaa ? department?.id : undefined;
+  const cacheKey = `page:schedule-overview:history:${scope}:${type}:${departmentId ?? "all"}:${page}`;
+  const revision = `${cacheKey}:${historyRevision}:${lookupRevision}:${permissionKey}:${canReuse}`;
+  const mayReuse = (entry: Entry) => access.ready && loadedRevision === revision
+    && !officeManagesNoProgram(access.user) && entry.can_reuse === true;
   const [departments, setDepartments] = useState<ApiDepartmentRecord[]>([]);
   const [departmentLoadError, setDepartmentLoadError] = useState(false);
   const [departmentRefresh, setDepartmentRefresh] = useState(0);
   const departmentOptions = department && !departments.some(({ id }) => id === department.id)
     ? [...departments, department]
     : departments;
-  const [loading, setLoading] = useState(!cached);
+  const [result, setResult] = useState(() => ({ key: cacheKey, response: getCachedData<Response>(cacheKey) }));
+  const [loading, setLoading] = useState(!result.response);
   const [error, setError] = useState("");
-  const [meta, setMeta] = useState<Response["meta"]>(cached?.meta ?? {
-    current_page: 1,
-    per_page: 10,
-    total: 0,
-    last_page: 1,
-    from: null,
-    to: null,
-  });
+  const current = result.key === cacheKey ? result.response : undefined;
+  const meta = current?.meta;
+  const isLoading = loading || result.key !== cacheKey;
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
-    const cacheKey = historyCacheKey(page, departmentId);
     const cachedPage = getCachedData<Response>(cacheKey);
-    if (cachedPage) {
-      setEntries(cachedPage.data);
-      setMeta(cachedPage.meta);
-    }
-    if (!hasCachedData(cacheKey)) setLoading(true);
+    if (cachedPage) setResult({ key: cacheKey, response: cachedPage });
+    if (!cachedPage) setLoading(true);
+    setLoadedRevision("");
     setError("");
     try {
       const response = await api.get<Response>("/schedule-history", {
         params: {
           page,
           per_page: 10,
-          type: "approved",
+          type,
           ...(departmentId === undefined ? {} : { department_id: departmentId }),
         },
       });
       if (version !== loadVersion.current) return;
-      setEntries(response.data.data);
+      if (page > response.data.meta.last_page) {
+        setPage(response.data.meta.last_page);
+        return;
+      }
+      setResult({ key: cacheKey, response: response.data });
       setLoadedRevision(revision);
-      setMeta(response.data.meta);
       setCachedData<Response>(cacheKey, response.data);
     } catch (e: unknown) {
       if (version !== loadVersion.current) return;
+      setResult({ key: cacheKey, response: undefined });
       setError(
         axios.isAxiosError<{ message?: string }>(e)
           ? e.response?.data?.message || "Unable to load schedule history."
@@ -313,7 +310,7 @@ export default function ScheduleHistory() {
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [page, departmentId, revision]);
+  }, [page, departmentId, type, cacheKey, revision]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
@@ -363,6 +360,7 @@ export default function ScheduleHistory() {
     setIsPrintOpen(true);
   };
   const exportJson = async (entry: Entry) => {
+    if (busy !== null) return;
     setBusy({ id: entry.id, action: "export" });
     try {
       const response = await api.get<Blob>(`/schedule-history/${entry.id}/export`, { responseType: "blob" });
@@ -380,18 +378,27 @@ export default function ScheduleHistory() {
     const period = [semesterLabel(entry.semester), entry.academic_year ? `A.Y. ${entry.academic_year}` : ""].filter(Boolean).join(", ");
     setBusy({ id: entry.id, action: "reuse" });
     try {
-      const { data: destination } = await api.get<Semester>("/semesters/active");
+      const { data: destination } = await api.get<Semester | null>("/semesters/active", {
+        validateStatus: (status) => status === 200 || status === 404,
+      });
       if (signal?.aborted) return;
-      if (!destination?.id) throw new Error("The active semester could not be verified.");
       if (version !== loadVersion.current) return;
+      if (!destination?.id) {
+        toast.error("Reuse unavailable", "Activate the destination semester before reusing a schedule.");
+        return;
+      }
+      if (Number(destination.id) === entry.semester_id) {
+        toast.info("This schedule belongs to the active semester", "Activate a different academic year for the same semester term to reuse this schedule.");
+        return;
+      }
       const confirmed = await confirm({
-        title: "Reuse this schedule?",
+        title: "Create a draft from this schedule?",
         eyebrow: "Schedule Reuse",
-        message: `${entry.schedule_label} (${period}) will be checked against the curriculum, rooms and existing classes for ${fullSemesterLabel(destination)}. If the checks pass, it will create a new timetable draft for that period. Assign instructors after approval.`,
+        message: `Copy ${entry.schedule_label} (${period}) into ${fullSemesterLabel(destination)} as a new timetable draft. Schedule History retains the saved schedule. The draft must pass compatibility checks and go through approval before instructor assignment.`,
         confirmLabel: "Reuse schedule",
         variant: "info",
       });
-      if (!confirmed || version !== loadVersion.current) return;
+      if (!confirmed || signal?.aborted || version !== loadVersion.current) return;
       const response = await api.post<{ message: string }>(`/schedule-history/${entry.id}/reuse`, {
         expected_active_semester_id: destination.id,
       });
@@ -416,14 +423,34 @@ export default function ScheduleHistory() {
     {
       id: "decision",
       header: "Event",
-      cell: () => (
-        <span className="inline-flex whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-          {APPROVAL_LABEL}
+      cell: ({ row }) => (
+        <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${archived(row.original) ? "bg-slate-100 text-slate-700" : "bg-emerald-50 text-emerald-700"}`}>
+          {eventLabel(row.original)}
         </span>
       ),
     },
-    { id: "schedule", header: "Schedule", meta: { cellClassName: "text-sm font-semibold text-gray-900" }, cell: ({ row }) => row.original.schedule_label },
-    { id: "semester", header: "Semester", meta: { cellClassName: "text-sm font-semibold text-gray-900" }, cell: ({ row }) => semesterLabel(row.original.semester) },
+    {
+      id: "schedule",
+      header: "Schedule",
+      meta: { cellClassName: "text-sm font-semibold text-gray-900" },
+      cell: ({ row }) => (
+        <>
+          {row.original.schedule_label}
+          {!!row.original.reuse_source_version_ids?.length && <p className="mt-0.5 text-xs font-normal text-gray-600">Includes reused classes</p>}
+        </>
+      ),
+    },
+    {
+      id: "semester",
+      header: "Semester",
+      meta: { cellClassName: "text-sm font-semibold text-gray-900" },
+      cell: ({ row }) => (
+        <>
+          {semesterLabel(row.original.semester)}
+          {row.original.academic_year && <p className="text-xs font-normal text-gray-600 md:hidden">{row.original.academic_year}</p>}
+        </>
+      ),
+    },
     { id: "academic_year", header: "A.Y.", meta: { hideBelow: "md", cellClassName: "text-sm font-semibold text-gray-900" }, cell: ({ row }) => row.original.academic_year || "—" },
     { id: "created_at", header: "Date and time", meta: { cellClassName: "whitespace-nowrap font-medium text-gray-600" }, cell: ({ row }) => date(row.original.created_at) },
     {
@@ -446,7 +473,7 @@ export default function ScheduleHistory() {
           <TableActionButton
             label="View schedule"
             variant="view"
-            disabled={busy?.id === row.original.id}
+            disabled={busy !== null}
             aria-busy={busy?.id === row.original.id && busy.action === "view"}
             onClick={() => void open(row.original)}
           >
@@ -455,7 +482,7 @@ export default function ScheduleHistory() {
           <TableActionButton
             label="Print schedule"
             variant="print"
-            disabled={busy?.id === row.original.id}
+            disabled={busy !== null}
             aria-busy={busy?.id === row.original.id && busy.action === "print"}
             onClick={() => void print(row.original)}
           >
@@ -477,7 +504,7 @@ export default function ScheduleHistory() {
           <TableActionButton
             label="Export JSON"
             variant="neutral"
-            disabled={busy?.id === row.original.id}
+            disabled={busy !== null}
             aria-busy={busy?.id === row.original.id && busy.action === "export"}
             onClick={() => void exportJson(row.original)}
           >
@@ -488,17 +515,29 @@ export default function ScheduleHistory() {
     },
   ];
   const historyTable = useDataTable({
-    data: entries,
+    data: current?.data ?? EMPTY_ENTRIES,
     columns: historyColumns,
     pageSize: false,
     enableSorting: false,
-    getRowId: (entry) => String(entry.group_id || entry.id),
+    getRowId: (entry) => String(entry.id),
   });
 
   return (
     <div id="schedule-history-page" className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-wrap gap-3">
+          <select
+            aria-label="History type"
+            value={type}
+            onChange={(event) => {
+              setType(event.target.value as HistoryType);
+              setPage(1);
+            }}
+            className="max-w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#5A1220]"
+          >
+            <option value="approved">VPAA approvals</option>
+            <option value="archived">Semester snapshots</option>
+          </select>
           {isVpaa && (
             <select
               aria-label="Department"
@@ -524,10 +563,10 @@ export default function ScheduleHistory() {
             setLoading(true);
             void load();
           }}
-          disabled={loading}
+          disabled={isLoading}
           className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
@@ -543,40 +582,40 @@ export default function ScheduleHistory() {
           <DataTable
             table={historyTable}
             variant="embedded"
-            isLoading={loading}
+            isLoading={isLoading}
             ariaLabel="Schedule history"
             onRowClick={(entry) => void open(entry)}
             emptyState={
               <>
                 <History className="mx-auto h-10 w-10 text-gray-300" />
                 <p className="mt-3 font-semibold text-gray-700">
-                  {departmentId === undefined ? "No VPAA-approved schedules yet" : "No approved schedules match these filters"}
+                  {type === "archived" ? "No semester snapshots match these filters" : departmentId === undefined ? "No VPAA-approved schedules yet" : "No approved schedules match these filters"}
                 </p>
               </>
             }
           />
         )}
-        <div className="flex items-center justify-between border-t border-gray-200 px-5 py-3 text-sm text-gray-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-4 py-3 text-sm text-gray-600">
           <span>
-            {meta.from !== null
+            {meta && meta.from !== null
               ? `${meta.from}-${meta.to} of ${meta.total}`
-              : "0 entries"}
+              : meta ? "0 entries" : ""}
           </span>
           <div className="flex items-center gap-2">
             <button
               aria-label="Previous page"
-              disabled={page <= 1 || loading}
+              disabled={page <= 1 || isLoading}
               onClick={() => setPage((v) => v - 1)}
               className="rounded-md border border-gray-300 p-1.5 disabled:opacity-40"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
             <span>
-              Page {meta.current_page} of {meta.last_page}
+              {meta ? `Page ${meta.current_page} of ${meta.last_page}` : `Page ${page}`}
             </span>
             <button
               aria-label="Next page"
-              disabled={page >= meta.last_page || loading}
+              disabled={!meta || page >= meta.last_page || isLoading}
               onClick={() => setPage((v) => v + 1)}
               className="rounded-md border border-gray-300 p-1.5 disabled:opacity-40"
             >
@@ -588,9 +627,9 @@ export default function ScheduleHistory() {
       {selected && (
         <ScheduleApprovalPreviewModal
           open
-          title={`${selected.schedule_label} (${APPROVAL_LABEL})`}
+          title={selected.schedule_label}
           status="approved"
-          statusLabel={APPROVAL_LABEL}
+          statusLabel={eventLabel(selected)}
           printInput={viewInput}
           canAct={false}
           checks={
@@ -599,6 +638,12 @@ export default function ScheduleHistory() {
               {` · by ${selected.actor?.name || "Actor unavailable"}`}
               {" · "}
               {selected.section_count} section{selected.section_count === 1 ? "" : "s"}
+              {selected.original_approvals?.length ? (
+                <p className="mt-1">Original VPAA approvals {[...new Set(selected.original_approvals.map((item) => `#${item.original_submission_id}`))].join(', ')}</p>
+              ) : selected.original_submission_id && <p className="mt-1">Original VPAA approval #{selected.original_submission_id}</p>}
+              {!!selected.reuse_source_version_ids?.length && (
+                <p className="mt-1">Includes classes reused from {selected.reuse_source_version_ids.length === 1 ? "history entry" : "history entries"} {selected.reuse_source_version_ids.map((id) => `#${id}`).join(", ")}.</p>
+              )}
               {selected.rejection_reason && (
                 <p className="mt-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-red-800">
                   <span className="font-semibold">Reason:</span> {selected.rejection_reason}

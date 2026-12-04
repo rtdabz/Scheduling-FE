@@ -38,6 +38,15 @@ describe('notificationLink', () => {
     expect(notificationLink('schedule_approved_by_dean', 'dean')).toBe('/dean/schedules');
   });
 
+  it('opens the Course Addition in the existing approval queue', () => {
+    expect(notificationLink('schedule_amendment_submitted', 'dean', { schedule_amendment_id: 7 }))
+      .toBe('/dean/schedules/approval?course_addition=7');
+    expect(notificationLink('schedule_amendment_pending_vpaa', 'vpaa', { schedule_amendment_id: '7' }))
+      .toBe('/schedules/approval?course_addition=7');
+    expect(notificationLink('schedule_amendment_pending_vpaa', 'vpaa')).toBe('/schedules/approval?request_type=course_addition');
+    expect(notificationLink('schedule_amendment_approved', 'secretary')).toBe('/secretary/schedule-management');
+  });
+
   it('opens the offering department in Cross-Department for receiving-side staffing updates', () => {
     expect(notificationLink('instructor_assigned', 'program_head', { source_department_id: 7 }))
       .toBe('/program_head/cross-department-assignments?department=7');

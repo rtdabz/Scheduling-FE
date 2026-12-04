@@ -23,6 +23,8 @@ vi.mock('recharts', async () => ({
 
 const department = { id: 6, department_name: 'Information Technology', department_code: 'CIT', logo: '/cit-logo.png' };
 const otherDepartment = { id: 7, department_name: 'Business Administration', department_code: 'CBA', logo: '/cba-logo.png' };
+const activeSemester = { id: 1, academic_year: '2026-2027', semester: '1st', status: 'active', is_active: true };
+const programId = 2;
 const schedule = {
   id: 1, semester_id: 1, department_id: 6, section_id: 1, faculty_id: 1, room_id: 1,
   day: 'Monday', start_time: '08:00:00', end_time: '09:30:00', status: 'faculty_assignment', mode: 'on-site',
@@ -34,9 +36,9 @@ const schedule = {
   course: { id: 1, course_code: 'IT 101', course_name: 'Introduction to IT', units: 3 },
 };
 const initialData = {
-  active_semester: { id: 1, status: 'active', is_active: true },
+  active_semester: activeSemester,
   departments: [department, otherDepartment], schedules: [schedule],
-  sections: [{ id: 1, section_name: 'BSIT 1A', department_id: 6, semester_id: 1 }],
+  sections: [{ id: 1, section_name: 'BSIT 1A', department_id: 6, semester_id: 1, program_id: programId }],
   rooms: [schedule.room], faculties: [], courses: [],
 };
 
@@ -62,7 +64,7 @@ const expectLogo = (block: HTMLElement) => {
 
 describe('department logo data reaches each Gantt', () => {
   it.each(['dean', 'secretary', 'program_head'] as const)('joins the department directory on the %s dashboard', async role => {
-    localStorage.setItem('user', JSON.stringify({ id: 9, role, department_id: 6, permissions: ['schedule.view'] }));
+    localStorage.setItem('user', JSON.stringify({ id: 9, role, department_id: 6, program_id: role === 'program_head' ? programId : null, permissions: ['schedule.view'] }));
     render(<MemoryRouter>{role === 'dean' ? <DeanDashboardPage /> : <SecretaryDashboardPage role={role} />}</MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Week' }));
     const block = await findBlock();
@@ -85,7 +87,7 @@ describe('department logo data reaches each Gantt', () => {
       if (url === '/departments/6/schedule-status') return Promise.resolve({ data: { sections: [] } });
       return Promise.resolve({ data: [] });
     });
-    localStorage.setItem('user', JSON.stringify({ id: 9, role, department_id: 6, permissions: ['schedule.view'] }));
+    localStorage.setItem('user', JSON.stringify({ id: 9, role, department_id: 6, program_id: role === 'program_head' ? programId : null, permissions: ['schedule.view'] }));
     render(<MemoryRouter>{role === 'dean' ? <DeanDashboardPage /> : <SecretaryDashboardPage role={role} />}</MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Week' }));
 
@@ -106,10 +108,11 @@ describe('department logo data reaches each Gantt', () => {
   });
 
   it('resolves each instructor meeting by its own department, including cross-department meetings', async () => {
-    get.mockImplementation((url: string) => Promise.resolve({ data: url === '/departments' ? [department, otherDepartment] : [
-      schedule,
-      { ...schedule, id: 2, department_id: 7, department: undefined, day: 'Tuesday' },
-    ] }));
+    get.mockImplementation(async (url: string) => {
+      if (url === '/semesters/active') return { data: activeSemester };
+      if (url === '/departments') return { data: [department, otherDepartment] };
+      return { data: [schedule, { ...schedule, id: 2, department_id: 7, department: undefined, day: 'Tuesday' }] };
+    });
     render(<InstructorTimetableModal isOpen facultyId={1} facultyName="Grace Hopper" onClose={() => undefined} />);
     await screen.findByRole('img', { name: 'Business Administration logo' });
     expect(screen.getByRole('img', { name: 'Information Technology logo' }).getAttribute('src')).toBe(department.logo);
@@ -117,8 +120,11 @@ describe('department logo data reaches each Gantt', () => {
   });
 
   it('keeps the instructor timetable available if the logo directory fails', async () => {
-    get.mockImplementation((url: string) => url === '/departments'
-      ? Promise.reject(new Error('Directory unavailable')) : Promise.resolve({ data: [schedule] }));
+    get.mockImplementation(async (url: string) => {
+      if (url === '/semesters/active') return { data: activeSemester };
+      if (url === '/departments') throw new Error('Directory unavailable');
+      return { data: [schedule] };
+    });
     render(<InstructorTimetableModal isOpen facultyId={1} facultyName="Grace Hopper" onClose={() => undefined} />);
     const block = await findBlock();
     expect(within(block).getByRole('img', { name: /Information Technology.*no logo uploaded/ })).toBeTruthy();

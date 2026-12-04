@@ -76,4 +76,16 @@ describe('Modal focus management', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(opener);
   });
+
+  it('positions the dialog and scrolling body container relatively so sr-only or positioned children do not escape to the overlay', () => {
+    render(
+      <Modal isOpen onClose={vi.fn()} title="Scrolled content">
+        <span className="sr-only">Hidden helper</span>
+      </Modal>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Scrolled content' });
+    expect(dialog.className).toContain('relative');
+    expect(dialog.className).toContain('overflow-hidden');
+    expect(screen.getByText('Hidden helper').parentElement?.className).toContain('relative');
+  });
 });
