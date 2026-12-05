@@ -15,6 +15,7 @@ export interface CalendarSchedule {
   start_time: string;
   end_time: string;
   meeting_type?: string | null;
+  split_group_id?: string | null;
   mode?: 'on-site' | 'online' | 'field' | string | null;
   course_id?: number | null;
   department_id?: number | null;

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Sections from './Sections';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
@@ -30,6 +30,25 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+it('submits sections for multiple year levels in one request for the selected semester and program', async () => {
+  post.mockResolvedValueOnce({ data: { message: '3 sections created', sections: [] } });
+  render(<Sections />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Section' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add year level' }));
+  const secondYear = within(screen.getByRole('group', { name: 'Sections for 2nd Year' }));
+  fireEvent.change(secondYear.getByLabelText(/How many/), { target: { value: '2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save 3 sections' }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith('/sections/batch', {
+    expected_active_semester_id: 1,
+    sections: [
+      { section_name: 'BSIT 1A', year_level: '1', department_id: 1, program_id: 1 },
+      { section_name: 'BSIT 2A', year_level: '2', department_id: 1, program_id: 1 },
+      { section_name: 'BSIT 2B', year_level: '2', department_id: 1, program_id: 1 },
+    ],
+  }));
+});
 
 describe('section help context', () => {
   it('reviews required fields and save without entering or creating a section', async () => {

@@ -76,7 +76,7 @@ const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
 /**
  * The whole curriculum laid out like the printed sheet: each year with its first and second semesters side by
  * side, and a summer term, when the document has one, as its own full-width table after that year. Built from the
- * draft's rows and groups, so any structure the document uses is shown as read. Preview and Configure share this
+ * draft's rows and groups, so any structure the document uses is shown as read. Edit table and Configure share this
  * layout and each draw their own term table.
  */
 export default function ImportCurriculumSheet({ rows, totals, attention, renderTerm, renderTermActions, isVisible, stacked = false, stickyActions, className = '' }: ImportCurriculumSheetProps) {

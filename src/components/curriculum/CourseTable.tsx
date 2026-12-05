@@ -1,10 +1,8 @@
-import { buttonClass } from '../ui/buttonStyles';
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { BookOpen, Pencil, AlertTriangle, X, Clock } from 'lucide-react';
+import { BookOpen, Pencil, Clock } from 'lucide-react';
 import { legacyCourseHours, shortHours, hoursLabel } from '../../lib/curriculumHours';
 import DataTable from '../ui/DataTable';
-import LoadingSpinner from '../ui/LoadingSpinner';
 import TableActionButton from '../ui/TableActionButton';
 import { useDataTable } from '../ui/useDataTable';
 import type { CurriculumCourse } from '../../types/curriculum';
@@ -17,28 +15,18 @@ interface CourseTableProps {
     tu: number;
   };
   highlightedCourseId: number | null;
-  removingCourseId: number | null;
-  isRemoving: boolean;
   canEdit?: boolean;
   onInitiateEdit?: (course: CurriculumCourse) => void;
   onEditHours?: (course: CurriculumCourse) => void;
-  onInitiateRemove: (courseId: number) => void;
-  onCancelRemove: () => void;
-  onConfirmRemove: (courseId: number, courseCode: string) => void;
 }
 
 export default function CourseTable({
   courses,
   totals,
   highlightedCourseId,
-  removingCourseId,
-  isRemoving,
   canEdit = true,
   onInitiateEdit,
   onEditHours,
-  onInitiateRemove,
-  onCancelRemove,
-  onConfirmRemove,
 }: CourseTableProps) {
   const totalWeeklyMinutes = useMemo(
     () => courses.reduce((sum, course) => sum + (course.hours ?? legacyCourseHours(course)).total_minutes, 0),
@@ -124,31 +112,12 @@ export default function CourseTable({
     ...(canEdit ? [{
       id: 'actions',
       header: 'Actions',
-      size: 144,
+      size: 104,
       enableSorting: false,
       meta: { align: 'right' as const },
       cell: ({ row }: { row: { original: CurriculumCourse } }) => {
         const course = row.original;
-        return removingCourseId === course.id ? (
-          <div className="flex items-center justify-end gap-1">
-            <button
-              onClick={() => onConfirmRemove(course.id, course.code)}
-              disabled={isRemoving}
-              title="Confirm removal of this course from the curriculum"
-              className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {isRemoving ? <LoadingSpinner size={10} /> : <AlertTriangle size={10} />}
-              Confirm
-            </button>
-            <button
-              onClick={onCancelRemove}
-              title="Cancel course removal"
-              className={buttonClass({ variant: 'neutralTint', size: 'xs' })}
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
+        return (
           <div className="flex items-center justify-end gap-1">
             {onInitiateEdit && !course.program_head_managed && (
               <TableActionButton label="Edit course details" variant="edit" onClick={() => onInitiateEdit(course)}>
@@ -160,14 +129,11 @@ export default function CourseTable({
                 <Clock size={15} />
               </TableActionButton>
             )}
-            <TableActionButton label="Remove course" variant="remove" onClick={() => onInitiateRemove(course.id)}>
-              <X size={15} />
-            </TableActionButton>
           </div>
         );
       },
     } satisfies ColumnDef<CurriculumCourse>] : []),
-  ], [canEdit, totals, totalWeeklyMinutes, removingCourseId, isRemoving, onConfirmRemove, onCancelRemove, onInitiateEdit, onEditHours, onInitiateRemove]);
+  ], [canEdit, totals, totalWeeklyMinutes, onInitiateEdit, onEditHours]);
 
   const table = useDataTable({
     data: sortedCourses,

@@ -153,6 +153,12 @@
   background: #ffffff;
 }
 
+.transfer-room-timetable {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 .transfer-table {
   width: 100%;
   border-collapse: separate;
@@ -285,17 +291,6 @@
   padding: 10px 14px;
   border-bottom: 1px solid #e2e8f0;
   background: #ffffff;
-}
-
-.transfer-time-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #0f172a;
-  cursor: pointer;
 }
 
 .transfer-button {
@@ -582,6 +577,9 @@
     max-height: none;
     overflow: visible;
     scrollbar-gutter: auto;
+  }
+  .transfer-room-timetable {
+    max-height: 60dvh;
   }
 }
 

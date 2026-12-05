@@ -3,8 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { clearDataCache, getCachedData, isCacheFresh, loadCachedData, setCachedData } from '../../lib/dataCache';
 
-const { get, post, remove, warning } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), remove: vi.fn(), warning: vi.fn() }));
-vi.mock('../../lib/api', () => ({ default: { get, post, delete: remove } }));
+const { get, post, put, remove, warning } = vi.hoisted(() => ({
+  get: vi.fn(), post: vi.fn(), put: vi.fn(), remove: vi.fn(), warning: vi.fn(),
+}));
+vi.mock('../../lib/api', () => ({ default: { get, post, put, delete: remove } }));
 vi.mock('../../context/ToastContext', () => ({ useToast: () => ({
   confirm: async () => true, toast: { success: vi.fn(), error: vi.fn(), warning },
 }) }));
@@ -42,6 +44,22 @@ describe('instructor actions by role', () => {
     fireEvent.click(screen.getByTitle('Edit Instructor'));
     expect(screen.getByRole('dialog', { name: 'Edit Instructor' })).toBeDefined();
     expect(get).not.toHaveBeenCalledWith('/faculties/1');
+  });
+
+  it('lets VPAA save unit changes from Instructor Details', async () => {
+    put.mockResolvedValue({ data: { ...faculty, max_units: 24, overload_units: 3, required_units: 24, unit_ceiling: 27 } });
+    render(<MemoryRouter><Faculty /></MemoryRouter>);
+    fireEvent.click(screen.getByText('Teacher, Dr. Cache, PhD'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit load' }));
+
+    const editor = screen.getByRole('dialog', { name: 'Teaching Load' });
+    fireEvent.change(within(editor).getByLabelText('Basic Load (Max Units)'), { target: { value: '24' } });
+    fireEvent.change(within(editor).getByLabelText('Overload Units'), { target: { value: '3' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save Load' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Teaching Load' })).toBeNull());
+    expect(put).toHaveBeenCalledWith('/faculties/1', { max_units: 24, overload_units: 3 });
+    expect(within(screen.getByRole('dialog', { name: 'Dr. Cache Teacher, PhD' })).getByText('/ 27 units')).toBeDefined();
   });
 
   it.each(['List View', 'Grid View'])('keeps VPAA creation available in %s with no matching instructors', async (view) => {
@@ -109,6 +127,8 @@ describe('instructor actions by role', () => {
     await screen.findByText('Default full-time hours');
     const editButton = screen.queryByRole('button', { name: /Add window|Edit added windows/ });
     expect(Boolean(editButton)).toBe(canEdit);
+    expect(Boolean(screen.queryByRole('button', { name: 'Edit load' }))).toBe(role === 'vpaa');
+    expect(screen.getByRole('button', { name: 'Teaching History' })).toBeDefined();
     if (added) expect(screen.getByText('Added windows')).toBeDefined();
   });
 });

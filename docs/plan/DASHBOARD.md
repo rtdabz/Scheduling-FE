@@ -25,7 +25,7 @@
 - [[decisions]]
 - [Department module locking](department_module_locking_plan.md) — Program-bound locks for Sections, Academic Scheduling, Facilities, Curriculum, Courses, and Schedule History; Cross-Department open without a program; Course Assignment needs a program and final VPAA approval. Prioritized findings, fixes, and open decisions; implemented 2026-11-10.
 - [Dashboard integration plan](dashboard_integration_plan.md) — Role-specific content, metric definitions, and acceptance checks; Phases 1–2 implemented 2026-10-30, authenticated UI checks and backend contract sign-off outstanding.
-- [[curriculum_document_import_plan]] — Implemented reviewed curriculum import (PDF/CSV/XLSX/DOCX), classification rules, and conversion settings; Phase 2 scheduling integration deferred (see section 16).
+- [[curriculum_document_import_plan]] — Reviewed curriculum import for PDF and Excel (.xlsx), classification rules, and conversion settings. See section 16 for deferred scheduling integration.
 - [[scheduling_profile_removal_plan]] ? Completed course-driven replacement of the department Scheduling Profile and verification record.
 - [[room_request_implementation_plan]] — Room Request authorization, scheduling integrity, reliable responses, and frontend correctness; implemented 2026-11-03.
 - [Room Request follow-up review](reports/room_requests_followup_review_2026-11-03.md) — 2026-11-03 recheck and fix pass: nine issues resolved, with test, MariaDB, and browser evidence and remaining limits.

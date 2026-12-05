@@ -437,7 +437,7 @@ export const extractCurriculumLayout = (pages: PdfPageText[]): Extraction => {
   }
 
   if (pages.every((page) => page.items.every((item) => item.str.trim() === ''))) {
-    warnings.push('The PDF has no selectable text. It needs OCR or a structured CSV/XLSX replacement; nothing was imported.');
+    warnings.push('The PDF has no selectable text. Run OCR on the PDF or upload an Excel (.xlsx) workbook.');
   }
 
   return {

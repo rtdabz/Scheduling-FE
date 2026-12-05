@@ -1,9 +1,8 @@
-import type { DraftRow, ImportIssue, ResolvedRow } from './types';
+import type { ClassificationRule, DraftRow, ImportIssue } from './types';
 
-export type ConfigureStatus = 'unchecked' | 'invalid' | 'needs_category' | 'override' | 'manual' | 'rule';
+export type ConfigureStatus = 'invalid' | 'needs_category' | 'override' | 'manual' | 'rule';
 
 export const CONFIGURE_STATUS_LABELS: Record<ConfigureStatus, string> = {
-  unchecked: 'Not checked',
   invalid: 'Has errors',
   needs_category: 'Needs category',
   override: 'Override',
@@ -11,12 +10,9 @@ export const CONFIGURE_STATUS_LABELS: Record<ConfigureStatus, string> = {
   rule: 'By rule',
 };
 
-/** How far a row's classification is settled, from the latest validation plus local edits. */
-export const configureStatus = (row: DraftRow, resolved: ResolvedRow | undefined, issues: ImportIssue[] | undefined, validated: boolean): ConfigureStatus => {
-  if (!validated) return 'unchecked';
-  if ((issues ?? []).some((issue) => issue.severity === 'error' && issue.code !== 'unclassified')) return 'invalid';
-  const rule = resolved?.rule ?? null;
+/** The draft category follows the current rules. Server errors are shown while the last check is current. */
+export const configureStatus = (row: DraftRow, rule?: ClassificationRule, issues?: readonly ImportIssue[]): ConfigureStatus => {
+  if (issues?.some((issue) => issue.severity === 'error' && issue.code !== 'unclassified')) return 'invalid';
   if (row.category === null) return rule ? 'rule' : 'needs_category';
-  if (rule && rule.category !== row.category) return 'override';
-  return rule ? 'rule' : 'manual';
+  return rule && rule.category !== row.category ? 'override' : 'manual';
 };

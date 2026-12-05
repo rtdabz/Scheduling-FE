@@ -8,6 +8,8 @@ import { slotMinutes } from "../../lib/timeGrid";
 
 const BAND_MINUTES = 90;
 
+export const TIMETABLE_PRINT_WATERMARK = { maxSizeMm: 130, heightRatio: 0.9, opacity: 0.06 } as const;
+
 /** True when the slot closes a 1 hour 30 minute band, whose bottom line is drawn stronger. */
 export const endsTimeBand = (slot: number): boolean => {
   const bandSlots = Math.max(1, Math.round(BAND_MINUTES / slotMinutes()));

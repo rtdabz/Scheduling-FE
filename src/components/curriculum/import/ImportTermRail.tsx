@@ -57,6 +57,7 @@ export default function ImportTermRail({ totals, rowCount, unplacedCount, errors
                   );
                 }
                 const differs = totalsDiffer(group);
+                const units = `${group.calculated.tu} ${group.calculated.tu === 1 ? 'unit' : 'units'}`;
                 return (
                   <li key={term}>
                     <button
@@ -64,7 +65,7 @@ export default function ImportTermRail({ totals, rowCount, unplacedCount, errors
                       onClick={() => onSelect({ year, term })}
                       aria-current={active ? 'page' : undefined}
                       data-active={active}
-                      aria-label={`${YEAR_LABELS[year]}, ${TERM_LABELS[term]}: ${group.row_count} courses, ${group.calculated.tu} units${differs ? `, printed total ${group.reported?.tu ?? 'blank'}` : ''}${errors ? `, ${errors} with errors` : ''}`}
+                      aria-label={`${YEAR_LABELS[year]}, ${TERM_LABELS[term]}: ${group.row_count} courses, ${units}${differs ? `, printed total ${group.reported?.tu ?? 'blank'}` : ''}${errors ? `, ${errors} with errors` : ''}`}
                       className={`selection-indicator grid w-full grid-cols-[1fr_auto_auto] items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                         active ? 'font-bold' : 'text-text hover:bg-white'
                       }`}
@@ -74,7 +75,7 @@ export default function ImportTermRail({ totals, rowCount, unplacedCount, errors
                         <span className="selection-indicator-count ml-1.5 rounded-full px-1.5 text-xs font-normal tabular-nums">{group.row_count}</span>
                       </span>
                       <span className={`text-xs tabular-nums ${differs ? 'rounded bg-accent/15 px-1.5 font-bold text-[#7a5410]' : active ? 'text-inherit' : 'text-muted'}`}>
-                        {differs ? `${group.calculated.tu} vs ${group.reported?.tu ?? '?'}` : `${group.calculated.tu} u`}
+                        {differs ? `${group.calculated.tu} vs ${group.reported?.tu ?? '?'}` : units}
                       </span>
                       <span className="flex w-4 justify-end" aria-hidden="true">
                         {errors > 0

@@ -1,6 +1,6 @@
 import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Eye, Undo2 } from 'lucide-react';
 import {
   useReactTable,
@@ -428,7 +428,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [transferHistoryOpen, setTransferHistoryOpen] = useState(false);
   const [transfersError, setTransfersError] = useState('');
 
-  const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab>('pending');
+  const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab>(() => params.get('tab') === 'approved' ? 'approved' : 'pending');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState<'all' | ApprovalDisplayStatus>('all');
   const [selectedRequestType, setSelectedRequestType] = useState<RequestTypeFilter>('all');
@@ -1139,9 +1139,6 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       accessorFn: (entry) => entry.sectionCount,
       header: () => <div className="text-center">Sections</div>,
       cell: ({ row }) => {
-        if (row.original.addition) {
-          return <div className="text-center font-semibold text-gray-700">{row.original.section}</div>;
-        }
         const count = row.original.sectionCount;
         const recalled = row.original.recalledSections.length;
         // A partly recalled package shows what is still in review against what was sent.
@@ -1157,7 +1154,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         }
         return (
           <div className="text-center font-semibold text-gray-700" title={row.original.section}>
-            {count} section{count === 1 ? '' : 's'}
+            {countLabel(count, 'section')}
           </div>
         );
       },
@@ -1220,14 +1217,22 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       header: () => <div className="text-right">Actions</div>,
       enableSorting: false,
       cell: ({ row }) => (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {stage === 'vpaa' && user?.role === 'vpaa' && queueFresh && row.original.submissionStatus === 'approved' && !row.original.addition && !row.original.transfer && (
+            <Link
+              to={`/schedules/approval/${row.original.submissionId}/modify?semester=${row.original.semesterId}`}
+              className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Modify Schedule
+            </Link>
+          )}
           <TableActionButton label="View" variant="view" onClick={() => openView(row.original)}>
             <Eye size={17} />
           </TableActionButton>
         </div>
       ),
     },
-  ], [openView]);
+  ], [openView, queueFresh, stage, user?.role]);
 
   const table = useReactTable<ScheduleApproval>({
     data: filteredData,

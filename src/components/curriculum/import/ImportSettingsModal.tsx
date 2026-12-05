@@ -23,6 +23,9 @@ interface ImportSettingsModalProps {
   draft?: DraftUnitSummary | null;
   onClose: () => void;
   onSaved: (settings: ImportSettings) => void;
+  /** Continue the import when the user accepts the existing settings. */
+  onContinue?: () => void;
+  importRestriction?: string;
 }
 
 type DraftRule = ClassificationRule & { key: string };
@@ -50,7 +53,7 @@ const withKey = (rule: ClassificationRule): DraftRule => ({
   key: rule.id ? `saved-${rule.id}` : `new-${nextKey++}`,
 });
 
-export default function ImportSettingsModal({ settings, draft = null, onClose, onSaved }: ImportSettingsModalProps) {
+export default function ImportSettingsModal({ settings, draft = null, onClose, onSaved, onContinue, importRestriction }: ImportSettingsModalProps) {
   const { confirm } = useToast();
   const [lectureHours, setLectureHours] = useState(() => formatHours(settings.lecture_minutes_per_unit / 60));
   const [laboratoryHours, setLaboratoryHours] = useState(() => formatHours(settings.laboratory_minutes_per_unit / 60));
@@ -100,6 +103,13 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
   const lectureError = rateError(lecture) ?? serverErrors.lecture_minutes_per_unit ?? null;
   const laboratoryError = rateError(laboratory) ?? serverErrors.laboratory_minutes_per_unit ?? null;
   const blocked = ruleErrors.size > 0 || rateError(lecture) !== null || rateError(laboratory) !== null;
+  const changed = lecture !== settings.lecture_minutes_per_unit || laboratory !== settings.laboratory_minutes_per_unit
+    || rules.length !== settings.rules.length || rules.some((rule, index) => {
+      const saved = settings.rules[index];
+      return rule.match_kind !== (saved.match_kind ?? 'prefix') || normalizeCode(rule.match_value) !== normalizeCode(saved.match_value)
+        || rule.category !== saved.category;
+    });
+  const continueWithoutSaving = Boolean(onContinue) && (readOnly || !changed);
 
   const updateRule = (key: string, patch: Partial<ClassificationRule>) => {
     setRules((current) => current.map((rule) => (rule.key === key ? { ...rule, ...patch } : rule)));
@@ -211,39 +221,30 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
     <Modal
       isOpen
       onClose={onClose}
-      title="Curriculum import settings"
-      description="Classification defaults for new courses and credit-to-time conversion for curriculum imports."
+      title={onContinue || importRestriction ? 'Review classification rules' : 'Curriculum import settings'}
+      description={onContinue ? 'Review the department’s Major and Minor rules before uploading the curriculum file.' : 'Classification defaults for new courses and credit-to-time conversion for curriculum imports.'}
       size="lg"
       busy={saving}
       footer={(
         <>
           {!readOnly && blocked && <p className="mr-auto text-xs font-semibold text-red-700" role="status">Fix the highlighted fields to save.</p>}
           <ModalButton onClick={onClose} disabled={saving}>
-            {readOnly ? 'Close' : 'Cancel'}
+            {readOnly && !onContinue ? 'Close' : 'Cancel'}
           </ModalButton>
-          {!readOnly && (
+          {continueWithoutSaving ? (
+            <ModalButton variant="primary" onClick={onContinue}>Continue to import</ModalButton>
+          ) : !readOnly && (
             <ModalButton variant="primary" onClick={() => void save()} disabled={saving || blocked || (needsConfirmation && !acknowledgeOverlaps)}>
-              {saving ? 'Saving…' : 'Save settings'}
+              {saving ? 'Saving…' : onContinue ? 'Save and continue' : 'Save settings'}
             </ModalButton>
           )}
         </>
       )}
     >
       <div className="space-y-6 px-4 py-5 sm:px-5">
+        {importRestriction && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">{importRestriction}</p>}
         {readOnly && <p className="rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-text">Only the department Secretary or Director can change these settings.</p>}
         {message && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">{message}</p>}
-
-        <section aria-labelledby="conversion-heading">
-          <h3 id="conversion-heading" className="text-[15px] font-semibold text-text">Credit-to-time conversion</h3>
-          <p className="mt-0.5 text-[13px] text-muted">How many hours of class each credit unit becomes in future imports.</p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {conversion('lecture_minutes_per_unit', 'Lecture', lectureHours, setLectureHours, lectureError, draftNote('Lecture', lecture, draft?.lectureCourses))}
-            {conversion('laboratory_minutes_per_unit', 'Laboratory', laboratoryHours, setLaboratoryHours, laboratoryError, draftNote('Laboratory', laboratory, draft?.labCourses))}
-          </div>
-          <p className="mt-2 text-xs text-muted tabular-nums">
-            Example: 2 lecture + 1 lab unit = {hoursLabel(exampleLecture)} + {hoursLabel(exampleLab)} = {hoursLabel(exampleLecture + exampleLab)} a week.
-          </p>
-        </section>
 
         <section aria-labelledby="rules-heading">
           <div className="flex flex-wrap items-end justify-between gap-2">
@@ -342,12 +343,24 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
               </ul>
             </div>
           )}
-          {!readOnly && needsConfirmation && (
+          {!readOnly && !continueWithoutSaving && needsConfirmation && (
             <label className="mt-3 flex items-start gap-2 text-xs text-text">
               <input type="checkbox" checked={acknowledgeOverlaps} disabled={saving} onChange={(event) => setAcknowledgeOverlaps(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
               <span>{serverErrors.acknowledge_overlaps ?? 'I confirm the longer prefixes above intentionally override shorter ones.'}</span>
             </label>
           )}
+        </section>
+
+        <section aria-labelledby="conversion-heading">
+          <h3 id="conversion-heading" className="text-[15px] font-semibold text-text">Credit-to-time conversion</h3>
+          <p className="mt-0.5 text-[13px] text-muted">How many hours of class each credit unit becomes in future imports.</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {conversion('lecture_minutes_per_unit', 'Lecture', lectureHours, setLectureHours, lectureError, draftNote('Lecture', lecture, draft?.lectureCourses))}
+            {conversion('laboratory_minutes_per_unit', 'Laboratory', laboratoryHours, setLaboratoryHours, laboratoryError, draftNote('Laboratory', laboratory, draft?.labCourses))}
+          </div>
+          <p className="mt-2 text-xs text-muted tabular-nums">
+            Example: 2 lecture + 1 lab unit = {hoursLabel(exampleLecture)} + {hoursLabel(exampleLab)} = {hoursLabel(exampleLecture + exampleLab)} a week.
+          </p>
         </section>
       </div>
     </Modal>

@@ -18,6 +18,8 @@ import {
   Send,
 } from 'lucide-react';
 import Skeleton from './Skeleton';
+import DepartmentLogo from './DepartmentLogo';
+import tccLogo from '../../assets/logo.jpg';
 import WeeklyTimetableGrid from '../scheduling/WeeklyTimetableGrid';
 import ScheduleCard from '../../pages/ClassSchedules/SchedulerPanel/TimetableGrid/ScheduleCard';
 import { DAYS } from '../../pages/ClassSchedules/SchedulerPanel/constants';
@@ -55,6 +57,7 @@ interface Department {
   id: number;
   department_name: string;
   department_code: string;
+  logo?: string | null;
 }
 
 interface Room {
@@ -496,26 +499,37 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
       )}
 
       <div className="room-detail-print-grid mt-3 flex min-h-0 flex-1 flex-col overflow-clip rounded-xl border border-slate-200 bg-white font-sans">
-        <header className="room-print-title hidden">
-          <div className="flex items-end justify-between gap-6 border-b-2 border-[#4e0a10] pb-2.5">
-            <div className="min-w-0">
-              <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#9a6b14]">Weekly Classroom Schedule</p>
-              <h1 className="mt-0.5 text-[22px] font-extrabold leading-none tracking-tight text-[#4e0a10]">{room.room_code}</h1>
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] font-medium text-slate-600">
-                <span>{room.building || 'No building assigned'}</span>
-                <span aria-hidden="true" className="text-slate-300">|</span>
-                <span className="capitalize">{room.room_type} room</span>
-                <span aria-hidden="true" className="text-slate-300">|</span>
-                <span>{room.department ? `${room.department.department_code} Department` : 'General / All Departments'}</span>
-              </p>
+        <header className="room-print-title hidden shrink-0 rounded-t-lg border-b-4 border-[#c9952a] bg-[#4e0a10] px-5 py-3.5">
+          <div className="flex items-center justify-between gap-6">
+            <div className="flex min-w-0 items-center gap-5">
+              <div className="shrink-0 rounded-full border-2 border-[#c9952a]">
+                <DepartmentLogo
+                  name={room.department?.logo ? room.department.department_name : 'Tagoloan Community College'}
+                  logo={room.department?.logo || tccLogo}
+                  className="size-14"
+                  iconSize={24}
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[9px] font-bold uppercase tracking-[0.24em] text-[#f5c842]">Weekly Classroom Schedule</p>
+                <h1 className="mt-1 text-2xl font-bold leading-none text-white">{room.room_code}</h1>
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] font-medium text-[#ecdccc]">
+                  <span>{room.building || 'No building assigned'}</span>
+                  <span aria-hidden="true">|</span>
+                  <span className="capitalize">{room.room_type} room</span>
+                  <span aria-hidden="true">|</span>
+                  <span>{room.department ? `${room.department.department_code} - ${room.department.department_name}` : 'General / All Departments'}</span>
+                </p>
+              </div>
             </div>
-            <dl className="flex shrink-0 items-stretch gap-0 text-right">
+            <dl className="flex shrink-0 divide-x divide-[#80343c] rounded-md bg-[#661a22] px-2 py-2.5 text-center">
               {[
-                { label: 'Classes', value: String(roomGridCards.length) },
-                { label: 'Weekly Hours', value: formatPrintHours(roomGridCards.reduce((total, { schedule }) => total + schedule.durationSlots * slotMinutes(), 0)) },              ].map(({ label, value }, index) => (
-                <div key={label} className={`px-3.5 ${index > 0 ? 'border-l border-slate-200' : ''} last:pr-0`}>
-                  <dt className="text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-400">{label}</dt>
-                  <dd className="mt-0.5 text-[13px] font-bold tabular-nums leading-tight text-slate-800">{value}</dd>
+                { label: 'Classes', value: roomGridCards.length },
+                { label: 'Hours / Week', value: formatPrintHours(roomGridCards.reduce((total, { schedule }) => total + schedule.durationSlots * slotMinutes(), 0)) },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex min-w-[84px] flex-col-reverse px-3">
+                  <dt className="mt-1 text-[8px] font-bold uppercase tracking-[0.14em] text-[#ecdccc]">{label}</dt>
+                  <dd className="text-lg font-bold tabular-nums leading-none text-[#f5c842]">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -568,6 +582,12 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
               getTimeLabel={slotToTimeLabel}
               getDayCount={(dayIndex) => roomGridCards.filter(({ schedule }) => schedule.dayIndex === dayIndex).length}
             >
+              <img
+                className="room-print-watermark hidden"
+                src={tccLogo}
+                alt=""
+                style={{ gridColumn: '2 / -1', gridRow: '2 / -1' }}
+              />
               {gridBands.map((band) => {
                 const startSlot = timeToSlot(fromMinutes(band.start));
                 const span = Math.max(1, timeToSlot(fromMinutes(band.end)) - startSlot);

@@ -115,11 +115,6 @@ export default function FacultyLoadEditorModal({
       </>}
     >
       <div className={modalBody}>
-        <ModalNotice>
-          Names, department, program and status belong to the VPAA. Your role maintains the
-          unit allowances the scheduler plans against.
-        </ModalNotice>
-
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {FIELDS.map(field => (
             <ModalField

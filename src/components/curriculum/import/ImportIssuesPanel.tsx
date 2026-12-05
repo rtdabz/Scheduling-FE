@@ -30,7 +30,7 @@ const SECTIONS = [
   {
     severity: 'error' as const,
     title: 'Errors to fix',
-    hint: 'Correct these in Preview or Configure. The import stays blocked until they are fixed.',
+    hint: 'Correct these in Edit table or Configure before importing.',
     Icon: AlertOctagon,
     item: 'border-red-200 bg-red-50/60',
     icon: 'text-red-600',

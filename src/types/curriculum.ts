@@ -62,6 +62,7 @@ export interface Curriculum {
   courses_count: number;
   active_sections_count?: number;
   scheduled_sections_count?: number;
+  active_semester_scheduled_sections_count?: number;
   lifecycle?: CurriculumLifecycle | null;
   lifecycle_label?: string | null;
   department?: Department | null;
@@ -107,6 +108,7 @@ export interface ApiCurriculum {
   courses_count: number;
   active_sections_count?: number;
   scheduled_sections_count?: number;
+  active_semester_scheduled_sections_count?: number;
   lifecycle?: CurriculumLifecycle | null;
   lifecycle_label?: string | null;
   department?: Department | null;
@@ -169,12 +171,20 @@ export const mapApiCurriculum = (c: ApiCurriculum): Curriculum => ({
   courses_count: c.courses_count ?? 0,
   active_sections_count: c.active_sections_count ?? 0,
   scheduled_sections_count: c.scheduled_sections_count ?? 0,
+  active_semester_scheduled_sections_count: c.active_semester_scheduled_sections_count ?? 0,
   lifecycle: c.lifecycle ?? null,
   lifecycle_label: c.lifecycle_label ?? null,
   department: c.department,
   created_at: c.created_at,
   updated_at: c.updated_at,
 });
+
+export const curriculumDeactivationBlockReason = (curriculum: Curriculum): string | undefined => {
+  if (curriculum.status === 'active' && (curriculum.active_semester_scheduled_sections_count ?? 0) > 0) {
+    return 'This curriculum has schedules plotted in the active semester.';
+  }
+  return undefined;
+};
 
 export const annotateCurriculumLifecycle = (list: Curriculum[]): Curriculum[] => {
   const ranks = new Map<number, CurriculumLifecycle>();

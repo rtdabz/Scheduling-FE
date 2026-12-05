@@ -154,7 +154,9 @@ export default function ImportReviewSummary({ draft, validation, programName }: 
           <Fact label="Internal code" ariaLabel="Assigned internal code">{validation.metadata.code}</Fact>
           <Fact label="Effective school year"><span className="tabular-nums">{draft.metadata.effective_school_year}</span></Fact>
           <Fact label="CMO">{draft.metadata.cmo_number.trim() ? `CMO ${draft.metadata.cmo_number.trim()}, s. ${draft.metadata.cmo_series.trim()}` : <span className="font-normal text-muted">Not given</span>}</Fact>
-          <Fact label="Status after import"><Badge tone="neutral" dot>Deactivated</Badge></Fact>
+          <Fact label="Status after import">
+            <Badge tone={validation.metadata.status === 'active' ? 'success' : 'neutral'} dot className="capitalize">{validation.metadata.status}</Badge>
+          </Fact>
         </dl>
       </section>
 

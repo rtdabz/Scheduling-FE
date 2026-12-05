@@ -410,8 +410,8 @@ export default function SecretarySections() {
           { id: 'year', element: '#section-edit-year', title: 'Check the year level', description: 'Choose the section’s actual year level.' },
         ] : [
           { id: 'name', element: '#section-base-name', title: 'Enter the program name', description: 'Type the program name only, such as BSIT. It is pre-filled from the selected program. The year number and letters are added automatically (BSIT 3A, BSIT 3B…). You can review these fields without saving anything.' },
-          { id: 'quantity', element: '#section-quantity', title: 'Choose how many sections', description: `Enter how many sections to create (up to 50 at a time). If some already exist, such as BSIT 3A and 3B, naming continues from the next letter.` },
-          { id: 'year', element: '#section-year-level', title: 'Check the year level', description: 'Every generated section gets this year level, and its number is used in the name (3rd Year → BSIT 3A).' },
+          { id: 'quantity', element: '#section-quantity', title: 'Choose how many sections', description: 'Enter the count for this year level. You can save up to 50 sections across all year levels at a time.' },
+          { id: 'year', element: '#section-year-level', title: 'Choose the year level', description: 'The year number is used in each name. Use Add year level to enter a separate count for another year. If BSIT 3A and 3B already exist, 3rd Year starts at BSIT 3C.' },
           { id: 'preview', element: '#section-preview', title: 'Review the preview', description: 'The preview lists every section that will be created and updates as you type. Names already taken in this department and semester are flagged.' },
         ]),
         { id: 'save', element: '#section-save', title: 'Save when the form is ready', description: 'Save creates all previewed sections together, or none if any name is rejected. It may report duplicate names or other errors. Finishing help does not save; Cancel closes the form without saving.' },

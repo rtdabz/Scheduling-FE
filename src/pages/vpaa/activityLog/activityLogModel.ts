@@ -98,6 +98,7 @@ const EVENT_LABELS: Record<string, string> = {
   schedule_returned_by_vpaa: 'Schedule Returned by VPAA',
   schedule_approved_by_dean: 'Schedule Approved by Dean',
   schedule_approved_by_vpaa: 'Schedule Approved by VPAA',
+  schedule_modified_by_vpaa: 'Approved Schedule Modified by VPAA',
   schedule_amendment_submitted: 'Course Addition Submitted',
   schedule_amendment_pending_vpaa: 'Course Addition Forwarded to VPAA',
   schedule_amendment_approved: 'Course Addition Approved by VPAA',

@@ -54,8 +54,6 @@ export function useCurriculumDetail(id: string | undefined) {
   const [allCourses, setAllCourses] = useState<CourseOption[]>([]);
   const [programs, setPrograms] = useState<Program[]>([]);
   const [selectedYear, setSelectedYear] = useState<number>(1);
-  const [removingCourseId, setRemovingCourseId] = useState<number | null>(null);
-  const [isRemoving, setIsRemoving] = useState(false);
   const [highlightedCourseId, setHighlightedCourseId] = useState<number | null>(null);
 
   const fetchCurriculum = useCallback(
@@ -341,49 +339,6 @@ export function useCurriculumDetail(id: string | undefined) {
     [id, cacheKey, allCourses, curriculum, semesters, toast]
   );
 
-  const handleRemoveCourse = useCallback(
-    async (courseId: number, courseCode: string) => {
-      if (!id) return;
-      setIsRemoving(true);
-
-      setSemesters((prev) => {
-        const next = prev
-          .map((t) => {
-            const updatedCourses = t.courses.filter((c) => c.id !== courseId);
-            return {
-              ...t,
-              courses: updatedCourses,
-              totals: {
-                lec: updatedCourses.reduce((sum, c) => sum + c.lec_units, 0),
-                lab: updatedCourses.reduce((sum, c) => sum + c.lab_units, 0),
-                tu: updatedCourses.reduce((sum, c) => sum + c.total_units, 0),
-              },
-            };
-          })
-          .filter((t) => t.courses.length > 0 || t.year_level === selectedYear);
-
-        if (cacheKey && curriculum) {
-          setCachedData(cacheKey, { curriculum, semesters: next });
-        }
-        return next;
-      });
-
-      setRemovingCourseId(null);
-
-      try {
-        await curriculumService.detachCourse(id, courseId);
-        invalidateCacheGroups('curriculum', 'courses', 'schedules', 'dashboards');
-        toast.success('Course Removed', `${courseCode} removed from curriculum.`);
-      } catch (error) {
-        toast.error('Error', apiErrorMessage(error, 'Failed to remove course.'));
-        fetchCurriculum(true);
-      } finally {
-        setIsRemoving(false);
-      }
-    },
-    [id, selectedYear, cacheKey, curriculum, toast, fetchCurriculum]
-  );
-
   const handleEditCourse = useCallback(
     async (data: {
       courseId: number;
@@ -570,9 +525,6 @@ export function useCurriculumDetail(id: string | undefined) {
     programs,
     selectedYear,
     setSelectedYear,
-    removingCourseId,
-    setRemovingCourseId,
-    isRemoving,
     highlightedCourseId,
     overallStats,
     yearLevelStats,
@@ -580,7 +532,6 @@ export function useCurriculumDetail(id: string | undefined) {
     handleActivate,
     handleAddCourseToSemester,
     handleEditCourse,
-    handleRemoveCourse,
     handleCourseHoursSaved,
   };
 }

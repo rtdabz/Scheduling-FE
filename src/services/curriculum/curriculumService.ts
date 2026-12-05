@@ -101,8 +101,4 @@ export const curriculumService = {
     const res = await api.put(`/curriculum/${curriculumId}/courses/${courseId}/hours`, payload);
     return res.data;
   },
-
-  async detachCourse(curriculumId: number | string, courseId: number): Promise<void> {
-    await api.delete(`/curriculum/${curriculumId}/courses/${courseId}`);
-  },
 };

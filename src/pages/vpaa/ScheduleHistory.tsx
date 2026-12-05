@@ -34,6 +34,7 @@ import type { SchedulePdfInput } from "../ClassSchedules/SchedulerPanel/schedule
 import ScheduleApprovalPreviewModal from "../../components/scheduling/ScheduleApprovalPreviewModal";
 import { fullSemesterLabel, semesterLabel } from "../../lib/semesterLabel";
 import TableActionButton from "../../components/ui/TableActionButton";
+import SchedulePlacementComparison, { type SchedulePlacementChange } from "../../components/scheduling/SchedulePlacementComparison";
 import ScheduleReuseIssuesModal, { type ReuseIssue } from "../../components/scheduling/ScheduleReuseIssuesModal";
 import { useToast } from "../../context/ToastContext";
 import { downloadFile } from "../../lib/exportFile";
@@ -83,6 +84,7 @@ type Entry = {
   schedule_count: number;
   section_count: number;
   rejection_reason?: string | null;
+  modification_reason?: string | null;
   department?: ApiDepartmentRecord | null;
   /** Officials recorded when this decision was made. */
   signatories?: ScheduleSignatories | null;
@@ -96,6 +98,8 @@ type Entry = {
  */
 type EntryDetail = Entry & {
   snapshots: Snapshot[];
+  placement_changes?: SchedulePlacementChange[];
+  placement_version?: "before" | null;
   /** Current account data, used only when the entry has no recorded signatories; never historical evidence. */
   users?: UserSummary[];
 };
@@ -116,7 +120,8 @@ const ARCHIVE_LABEL = "Semester snapshot";
 const EMPTY_ENTRIES: Entry[] = [];
 type HistoryType = "approved" | "archived";
 const archived = (entry: Entry) => entry.action === "schedule_semester_archived";
-const eventLabel = (entry: Entry) => archived(entry) ? ARCHIVE_LABEL : APPROVAL_LABEL;
+const modified = (entry: Entry) => entry.action === "schedule_modified_by_vpaa";
+const eventLabel = (entry: Entry) => modified(entry) ? "Modified by VPAA" : archived(entry) ? ARCHIVE_LABEL : APPROVAL_LABEL;
 const apiMessage = (e: unknown, fallback: string): string =>
   axios.isAxiosError<{ message?: string }>(e) && typeof e.response?.data?.message === "string"
     ? e.response.data.message
@@ -220,6 +225,7 @@ const pdfInputFor = (entry: EntryDetail): SchedulePdfInput => {
     users: entry.users ?? [],
     signatories: entry.signatories ?? null,
     historicalDocument: true,
+    historyVersionLabel: `Historical snapshot #${entry.id}${entry.placement_version === "before" ? " (before modification)" : ""}`,
     ...(entry.schedule_amendment_id ? { courseAddition: true } : {}),
     activeSemester: {
       id: entry.semester_id ?? 0,
@@ -249,7 +255,7 @@ function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof
   const loadVersion = useRef(0);
   const discardLoad = useCallback(() => { loadVersion.current++; }, []);
   const [busy, setBusy] = useState<{ id: number; action: "reuse" | "export" | "view" | "print" } | null>(null);
-  const details = useRef(new Map<number, EntryDetail>());
+  const details = useRef(new Map<string, EntryDetail>());
   const [reuseIssues, setReuseIssues] = useState<{ revision: number; issues: ReuseIssue[]; scheduleLabel: string; period: string; returnFocusTo: HTMLElement | null } | null>(null);
   const [selected, setSelected] = useState<EntryDetail | null>(null);
   const [printingEntry, setPrintingEntry] = useState<EntryDetail | null>(null);
@@ -330,13 +336,17 @@ function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof
     return () => { active = false; };
   }, [isVpaa, lookupRevision, departmentRefresh]);
 
-  const detailFor = async (entry: Entry, action: "view" | "print"): Promise<EntryDetail | null> => {
-    const known = details.current.get(entry.id);
+  const detailFor = async (entry: Entry, action: "view" | "print", before = false): Promise<EntryDetail | null> => {
+    const key = `${entry.id}:${before}`;
+    const known = details.current.get(key);
     if (known) return known;
     setBusy({ id: entry.id, action });
     try {
-      const response = await api.get<{ data: EntryDetail }>(`/schedule-history/${entry.id}`);
-      details.current.set(entry.id, response.data.data);
+      const path = `/schedule-history/${entry.id}`;
+      const response = before
+        ? await api.get<{ data: EntryDetail }>(path, { params: { placement_version: "before" } })
+        : await api.get<{ data: EntryDetail }>(path);
+      details.current.set(key, response.data.data);
       return response.data.data;
     } catch (e: unknown) {
       toast.error("Unable to open schedule", apiMessage(e, "Unable to load this schedule's classes."));
@@ -351,6 +361,10 @@ function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof
     if (!detail) return;
     setSelected(detail);
     setIsPrintOpen(false);
+  };
+  const switchPlacementVersion = async (entry: EntryDetail) => {
+    const detail = await detailFor(entry, "view", entry.placement_version !== "before");
+    if (detail) setSelected((current) => current?.id === entry.id ? detail : current);
   };
   const print = async (entry: Entry) => {
     if (busy !== null) return;
@@ -535,7 +549,7 @@ function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof
             }}
             className="max-w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#5A1220]"
           >
-            <option value="approved">VPAA approvals</option>
+          <option value="approved">VPAA approvals and modifications</option>
             <option value="archived">Semester snapshots</option>
           </select>
           {isVpaa && (
@@ -629,11 +643,17 @@ function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof
           open
           title={selected.schedule_label}
           status="approved"
-          statusLabel={eventLabel(selected)}
+          statusLabel={selected.placement_version === "before" ? "Before modification" : eventLabel(selected)}
           printInput={viewInput}
           canAct={false}
+          headerActions={modified(selected) && (
+            <button type="button" disabled={busy !== null} onClick={() => void switchPlacementVersion(selected)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50">
+              {selected.placement_version === "before" ? "View after modification" : "View before modification"}
+            </button>
+          )}
           checks={
             <div className="px-5 py-3 text-sm text-gray-600">
+              <p className="mb-1 font-semibold">Historical snapshot #{selected.id}</p>
               {date(selected.created_at)}
               {` · by ${selected.actor?.name || "Actor unavailable"}`}
               {" · "}
@@ -649,6 +669,8 @@ function ScheduleHistoryWorkspace({ access, scope }: { access: ReturnType<typeof
                   <span className="font-semibold">Reason:</span> {selected.rejection_reason}
                 </p>
               )}
+              {selected.modification_reason && <p className="my-2"><span className="font-semibold">Modification reason</span> {selected.modification_reason}</p>}
+              {Boolean(selected.placement_changes?.length) && <SchedulePlacementComparison changes={selected.placement_changes ?? []} />}
             </div>
           }
           onApprove={noop}

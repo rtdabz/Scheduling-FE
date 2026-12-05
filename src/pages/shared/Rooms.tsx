@@ -1,6 +1,7 @@
 import { buttonClass } from '../../components/ui/buttonStyles';
 import { getPhilippineNowParts } from '../../lib/philippineTime';
 import { buildExportFilename, printWithTitle } from '../../lib/exportFile';
+import { TIMETABLE_PRINT_WATERMARK } from '../../components/scheduling/timetableStyles';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ModalButton, ModalField, ModalNotice } from '../../components/ui/ModalForm';
@@ -52,6 +53,7 @@ interface Department {
   id: number;
   department_name: string;
   department_code: string;
+  logo?: string | null;
 }
 
 interface Room {
@@ -661,6 +663,15 @@ export default function Rooms() {
   const buildingPager = usePagedItems(buildings, GRID_PAGE_SIZES[0]);
   const roomPager = usePagedItems(roomsInSelectedBuilding, GRID_PAGE_SIZES[0], selectedBuilding);
 
+  const detailRoom = useMemo(() => {
+    const room = rooms.find((entry) => entry.id === selectedRoomIdForDetail);
+    if (!room) return null;
+
+    // Initial data sends logo URLs in the department directory.
+    const department = departments.find((entry) => entry.id === room.department_id);
+    return department ? { ...room, department } : room;
+  }, [rooms, selectedRoomIdForDetail, departments]);
+
   const handlePrintRoom = (room: Room) => {
     setSelectedRoomIdForDetail(room.id);
     setPrintOrigin('table');
@@ -673,8 +684,11 @@ export default function Rooms() {
     const startedAt = performance.now();
     let frameId = 0;
     const printWhenReady = () => {
-      const grid = document.querySelector('.room-timetable-modal .timetable-grid-root');
-      if (grid) {
+      const modal = document.querySelector('.room-timetable-modal');
+      const grid = modal?.querySelector('.timetable-grid-root');
+      const logo = modal?.querySelector<HTMLImageElement>('.room-print-title img');
+      const watermark = grid?.querySelector<HTMLImageElement>('.room-print-watermark');
+      if (grid && (!logo || (logo.complete && logo.naturalWidth > 0)) && watermark?.complete !== false) {
         document.body.classList.add('room-timetable-printing');
         const room = rooms.find((entry) => entry.id === selectedRoomIdForDetail);
         try {
@@ -1389,7 +1403,7 @@ export default function Rooms() {
         onPrint={() => setPrintOrigin('details')}
         isPrinting={printOrigin !== null}
         className="room-timetable-modal"
-        initialRoom={rooms.find(room => room.id === selectedRoomIdForDetail) ?? null}
+        initialRoom={detailRoom}
         initialSchedules={schedules}
         initialSchedulesComplete={!isLoading && loadedSemesterId === activeSemesterId && !schedulesTruncated}
       />
@@ -1410,7 +1424,19 @@ export default function Rooms() {
         body.room-timetable-printing .room-print-footer { display: flex !important; }
         body.room-timetable-printing .room-screen-card { display: none !important; }
         body.room-timetable-printing .room-print-card { display: flex !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-        body.room-timetable-printing .room-detail-print-grid .timetable-grid-root { border-radius: 8px 8px 0 0 !important; overflow: hidden !important; }        body.room-timetable-printing .room-print-legend { border: 1px solid #cbd5e1 !important; border-top: 0 !important; border-radius: 0 0 8px 8px !important; background: #faf7f3 !important; padding: 6px 12px !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        body.room-timetable-printing .room-detail-print-grid .timetable-grid-root { border-radius: 8px 8px 0 0 !important; overflow: hidden !important; isolation: isolate; }
+        body.room-timetable-printing .timetable-grid-cell { background-color: transparent !important; }
+        body.room-timetable-printing .room-print-watermark {
+          display: block !important;
+          place-self: center;
+          width: auto;
+          height: min(${TIMETABLE_PRINT_WATERMARK.maxSizeMm}mm, ${TIMETABLE_PRINT_WATERMARK.heightRatio * 100}%);
+          object-fit: contain;
+          opacity: ${TIMETABLE_PRINT_WATERMARK.opacity};
+          z-index: -1;
+          pointer-events: none;
+        }
+        body.room-timetable-printing .room-print-legend { border: 1px solid #cbd5e1 !important; border-top: 0 !important; border-radius: 0 0 8px 8px !important; background: #faf7f3 !important; padding: 6px 12px !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         body.room-timetable-printing > div[role="presentation"],
         body.room-timetable-printing > div[role="presentation"] > section.room-timetable-modal,
         body.room-timetable-printing section.room-timetable-modal > div,

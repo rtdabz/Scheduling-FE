@@ -26,16 +26,12 @@ export default function CurriculumDetailPage() {
     programs,
     selectedYear,
     setSelectedYear,
-    removingCourseId,
-    setRemovingCourseId,
-    isRemoving,
     highlightedCourseId,
     yearLevelStats,
     currentYearSemesters,
     handleActivate,
     handleAddCourseToSemester,
     handleEditCourse,
-    handleRemoveCourse,
     handleCourseHoursSaved,
   } = useCurriculumDetail(id);
 
@@ -100,14 +96,9 @@ export default function CurriculumDetailPage() {
               }}
               onSelectSemester={setSelectedSemester}
               highlightedCourseId={highlightedCourseId}
-              removingCourseId={removingCourseId}
-              isRemoving={isRemoving}
               canEdit={canEditCourses}
               programs={programs}
               classificationRules={curriculum.classification_rules}
-              onInitiateRemove={(cId) => setRemovingCourseId(cId)}
-              onCancelRemove={() => setRemovingCourseId(null)}
-              onConfirmRemove={handleRemoveCourse}
               onAddCourseToSemester={handleAddCourseToSemester}
               onEditCourse={handleEditCourse}
               curriculumId={curriculum.id}

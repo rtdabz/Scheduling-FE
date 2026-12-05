@@ -16,6 +16,7 @@ interface PrintScheduleProps {
   printAllSections?: boolean;
   signatories?: ScheduleSignatories | null;
   historicalDocument?: boolean;
+  historyVersionLabel?: string;
   onPdfReady?: (delivery: PdfDelivery) => void;
 }
 
@@ -31,6 +32,7 @@ export default function PrintSchedule({
   printAllSections = false,
   signatories = null,
   historicalDocument = false,
+  historyVersionLabel,
   onPdfReady,
 }: PrintScheduleProps) {
   const { toast } = useToast();
@@ -50,6 +52,7 @@ export default function PrintSchedule({
         printAllSections,
         signatories,
         historicalDocument,
+        historyVersionLabel,
       };
       void buildSchedulePdf(input).then(async (blob) => {
         const delivery = await preview.show(blob, getSchedulePdfFilename(input));

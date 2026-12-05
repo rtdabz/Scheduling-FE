@@ -66,7 +66,7 @@ export default function VpaaCalendarPage() {
   const scopeLoading = isLoading || (data.semester !== null && data.departmentId !== departmentId);
   const semester = scopeLoading ? null : data.semester;
   const { isPrinting, printSchedule } = useCalendarPrint({
-    isVpaa: true, departmentId, semesterId: data.semester?.id ?? null, meetings: data.schedules,
+    isVpaa: true, departmentId, semesterId: data.semester?.id ?? null,
   });
 
   const fetchData = useCallback(async (verify = true, reuseCampus = false) => {

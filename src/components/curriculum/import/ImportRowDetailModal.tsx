@@ -1,15 +1,18 @@
 import type { ReactNode } from 'react';
-import { AlertOctagon, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { AlertOctagon, AlertTriangle, Check, CheckCircle2 } from 'lucide-react';
 import Modal from '../../ui/Modal';
 import SourceCropPreview from './SourceCropPreview';
+import { COURSE_CATEGORY_LABELS } from '../courseCategoryStyles';
+import { matchingClassificationRule } from '../../../lib/curriculumImport/classification';
 import { TERM_LABELS } from '../../../lib/curriculumImport/normalize';
-import type { DraftRow, ImportIssue, PlacementTerm } from '../../../lib/curriculumImport/types';
+import type { ClassificationRule, DraftRow, ImportIssue, PlacementTerm } from '../../../lib/curriculumImport/types';
 import { ModalButton } from '../../ui/ModalForm';
 
 interface ImportRowDetailModalProps {
   row: DraftRow | null;
   issues: ImportIssue[];
   bytes: ArrayBuffer | null;
+  classificationRules?: readonly ClassificationRule[];
   onClose: () => void;
   onChange: (rowId: string, patch: Partial<DraftRow>) => void;
 }
@@ -31,10 +34,13 @@ function FieldLabel({ htmlFor, children, edited }: { htmlFor?: string; children:
   );
 }
 
-export default function ImportRowDetailModal({ row, issues, bytes, onClose, onChange }: ImportRowDetailModalProps) {
+export default function ImportRowDetailModal({ row, issues, bytes, classificationRules, onClose, onChange }: ImportRowDetailModalProps) {
   if (!row) return null;
 
   const id = row.row_id;
+  const rule = classificationRules && matchingClassificationRule(row.code, classificationRules);
+  const selectedCategory = row.category ?? rule?.category;
+  const needsCategory = !rule && row.category === null;
   const { lecture_units: lec, lab_units: lab, total_units: tu, source } = row;
   const sum = lec !== null && lab !== null ? lec + lab : null;
   const mismatch = sum !== null && tu !== null && sum !== tu;
@@ -67,7 +73,7 @@ export default function ImportRowDetailModal({ row, issues, bytes, onClose, onCh
     <Modal
       isOpen
       onClose={onClose}
-      title={`Edit ${row.code || 'course'}`}
+      title={`Edit course${row.code.trim() ? ` ${row.code.trim()}` : ''}`}
       description="Compare with the document and correct what was read. The original values stay on record."
       size="lg"
       footer={(
@@ -101,7 +107,7 @@ export default function ImportRowDetailModal({ row, issues, bytes, onClose, onCh
           <div className="mt-3 grid gap-4 sm:grid-cols-[11rem_minmax(0,1fr)]">
             <div>
               <FieldLabel htmlFor={`code-${id}`} edited={row.code !== source.code}>Course code</FieldLabel>
-              <input id={`code-${id}`} autoFocus value={row.code} onChange={(event) => onChange(id, { code: event.target.value })} className={`${field} w-full font-semibold ${row.code.trim() ? okBorder : badBorder}`} />
+              <input id={`code-${id}`} data-autofocus={!classificationRules || undefined} value={row.code} onChange={(event) => onChange(id, { code: event.target.value })} className={`${field} w-full font-semibold ${row.code.trim() ? okBorder : badBorder}`} />
               <p className="mt-1 truncate text-xs text-muted">Document: {source.code || 'blank'}</p>
             </div>
             <div>
@@ -110,6 +116,41 @@ export default function ImportRowDetailModal({ row, issues, bytes, onClose, onCh
               <p className="mt-1 truncate text-xs text-muted">Document: {source.title || 'blank'}</p>
             </div>
           </div>
+
+          {classificationRules && (
+            <fieldset className="mt-4 max-w-sm" aria-describedby={rule || needsCategory ? `category-note-${id}` : undefined}>
+              <legend className="mb-1 text-[13px] font-semibold text-text">Category</legend>
+              <div className="flex gap-2">
+                {(['major', 'minor'] as const).map((category) => {
+                  const selected = selectedCategory === category;
+                  return (
+                    <ModalButton
+                      key={category}
+                      variant={selected ? 'primary' : 'secondary'}
+                      className="min-w-24"
+                      aria-pressed={selected}
+                      data-autofocus={(selected || (!selectedCategory && category === 'major')) || undefined}
+                      onClick={() => {
+                        const next = category === rule?.category ? null : category;
+                        if (row.category !== next) onChange(id, { category: next });
+                      }}
+                    >
+                      {selected && <Check size={15} aria-hidden="true" />}
+                      {COURSE_CATEGORY_LABELS[category]}
+                    </ModalButton>
+                  );
+                })}
+              </div>
+              {rule && (
+                <p id={`category-note-${id}`} className="mt-1 text-xs text-muted">
+                  {row.category === null
+                    ? `Department rule selects ${COURSE_CATEGORY_LABELS[rule.category]}.`
+                    : `Choose ${COURSE_CATEGORY_LABELS[rule.category]} to follow the department rule.`}
+                </p>
+              )}
+              {needsCategory && <p id={`category-note-${id}`} className="mt-1 text-xs font-semibold text-red-700">No department rule matched. Choose Major or Minor.</p>}
+            </fieldset>
+          )}
 
           {row.code_suggestion && row.code !== row.code_suggestion && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/40 bg-accent/[0.07] px-3 py-2 text-[13px] text-text">

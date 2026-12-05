@@ -5,10 +5,10 @@ import type { ApiDepartmentRecord, ApiScheduleRecord, ApiSectionRecord, Semester
 import { normalizeRole } from './roles';
 
 export interface RecoveryCase { id: number; room_code: string; reason: string; trigger: string; semester_id: number; semester_label: string; meeting_count: number; schedule_ids: number[] }
-export interface RecoveryRoom { id: number; room_code: string; room_type: string; status: string; capacity?: number | null }
+export interface RecoveryRoom { id: number; room_code: string; room_type: string; status: string; department_id?: number | null; capacity?: number | null }
 // temporarily_online: a face-to-face class awaiting room reassignment after closure or revoked borrowing access.
 export interface RecoveryMeeting { id: number; course: string; section: string; room: string; day: string; start_time: string; end_time: string; mode?: string; temporarily_online?: boolean }
-export interface RecoverySchedule extends RecoveryMeeting { meeting_type: string | null; status: string; needs_attention: boolean; room_status?: string | null; attention_reason?: string | null; required_room_type?: string | null; revision_required?: boolean; original_room?: string | null; displaced_at?: string | null; pending_transfer_id?: string | null; pending_transfer_status?: 'pending_dean' | 'pending_vpaa' | null; /** Program ownership: the Program Head's program, or for the office programs without one. */ can_reassign?: boolean }
+export interface RecoverySchedule extends RecoveryMeeting { meeting_type: string | null; status: string; needs_attention: boolean; department_id?: number | null; room_status?: string | null; attention_reason?: string | null; required_room_type?: string | null; revision_required?: boolean; original_room?: string | null; displaced_at?: string | null; pending_transfer_id?: string | null; pending_transfer_status?: 'pending_dean' | 'pending_vpaa' | null; /** Program ownership: the Program Head's program, or for the office programs without one. */ can_reassign?: boolean }
 export interface RecoveryData {
   cases: RecoveryCase[];
   semester_id: number;

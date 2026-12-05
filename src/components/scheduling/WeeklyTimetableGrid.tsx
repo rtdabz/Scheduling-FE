@@ -164,7 +164,7 @@ export default function WeeklyTimetableGrid({
               <React.Fragment key={`cell-${dayIndex}-${slot}`}>
                 {renderCell ? renderCell(dayIndex, slot) : (
                   <div
-                    className={`${timetableCellBorderClass(slot)} ${
+                    className={`timetable-grid-cell ${timetableCellBorderClass(slot)} ${
                       isLoading ? "animate-pulse bg-slate-50/80" : disabledDays.has(dayIndex) ? "bg-slate-100/80" : TIMETABLE_CELL_STATE.idle
                     }`}
                     style={{ gridColumn: dayIndex + 2, gridRow: slotOffset + 2 }}

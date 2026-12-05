@@ -162,16 +162,17 @@ describe('VpaaCalendarPage Gantt timeline', () => {
     expect(screen.getByRole('button', { name: 'Full screen' })).toBeTruthy();
   });
 
-  it('prints all pages of the selected department from the same published meetings as the timeline', async () => {
+  it('prints all pages of the current published timetable for the selected department', async () => {
     const sameRoom = { ...defaultSchedules[1], day: 'Monday', room_id: 1 };
     mockApi([defaultSchedules[0], sameRoom]);
     const lookup = get.getMockImplementation()!;
     const laterPage = schedule({ id: 2053, day: 'Wednesday', course: { course_code: 'TAIL 101' } });
+    let publishedRoom = defaultSchedules[0].room;
     get.mockImplementation((url: string, options?: { params?: { cursor?: string; department_id?: number } }) => {
       if (url !== '/schedules' || !options?.params?.department_id) return lookup(url, options);
       return Promise.resolve(options.params.cursor === 'tail'
         ? page([laterPage, schedule({ id: 2054, status: 'draft' })])
-        : page([defaultSchedules[0]], 'tail'));
+        : page([{ ...defaultSchedules[0], room: publishedRoom }], 'tail'));
     });
     render(<VpaaCalendarPage />);
     await waitForChart();
@@ -181,12 +182,13 @@ describe('VpaaCalendarPage Gantt timeline', () => {
     expect(() => block('ACCT 1')).toThrow();
     expect(get).toHaveBeenCalledWith('/schedules', expect.objectContaining({ params: expect.objectContaining({ department_id: 1, semester_id: 1, cursor: 'tail' }) }));
     const meetingRequests = get.mock.calls.filter(([url]) => url === '/schedules').length;
+    publishedRoom = { ...publishedRoom, room_code: 'Updated room' };
     fireEvent.click(screen.getByRole('button', { name: 'Print calendar' }));
     await waitFor(() => expect(buildPdf).toHaveBeenCalledOnce());
     expect(get).toHaveBeenCalledWith('/initial-data', { params: { include: 'departments,users' } });
-    expect(get.mock.calls.filter(([url]) => url === '/schedules')).toHaveLength(meetingRequests);
+    expect(get.mock.calls.filter(([url]) => url === '/schedules')).toHaveLength(meetingRequests + 2);
     expect(buildPdf.mock.calls[0][0]).toEqual([expect.objectContaining({ allSchedules: [
-      expect.objectContaining({ id: '1', status: 'faculty_assignment' }),
+      expect.objectContaining({ id: '1', status: 'faculty_assignment', roomName: 'Updated room' }),
       expect.objectContaining({ id: '2053', status: 'faculty_assignment' }),
     ] })]);
     await waitFor(() => expect(preview.show).toHaveBeenCalled());

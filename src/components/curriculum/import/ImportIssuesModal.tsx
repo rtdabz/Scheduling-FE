@@ -23,16 +23,13 @@ export default function ImportIssuesModal({ status, onClose, ...panel }: ImportI
       size="lg"
       footer={(
         <>
-          <p className="mr-auto text-xs text-muted">Corrections are made in Preview and Configure. Closing changes nothing; validate again after editing.</p>
+          <p className="mr-auto text-xs text-muted">Step 4 checks the draft again after corrections.</p>
           <ModalButton variant="primary" onClick={onClose}>Done</ModalButton>
         </>
       )}
     >
       <div className="px-4 py-4 sm:px-5">
         <ImportIssuesPanel {...panel} />
-        {!panel.checked && (panel.localIssues ?? []).length === 0 && (
-          <p className="text-[13px] text-muted">Not validated yet. Validate to run the server checks: existing courses, categories, totals, and class time.</p>
-        )}
       </div>
     </Modal>
   );

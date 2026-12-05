@@ -322,12 +322,14 @@ describe('ScheduleApprovalPage', () => {
     });
     render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
     const table = within(await screen.findByRole('table', { name: 'Schedule submissions' }));
-    expect(await table.findByText('IT-1A, IT-1B')).toBeTruthy();
+    expect(await table.findByText('2 sections')).toBeTruthy();
+    expect(table.queryByText('IT-1A, IT-1B')).toBeNull();
     expect(table.getAllByText('Course Addition')).toHaveLength(1);
     fireEvent.click(table.getByRole('button', { name: 'View' }));
     expect(await screen.findByText('2 meetings')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'View details' }));
     expect(screen.getByText('All proposed meetings in 2 sections are reviewed together.')).toBeTruthy();
+    expect(screen.getByText('IT-1A, IT-1B')).toBeTruthy();
     expect(screen.getByText('#4, #5')).toBeTruthy();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close modal' }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));

@@ -16,14 +16,9 @@ interface SemesterCardProps {
   onSelectYear: (year: number) => void;
   onSelectSemester: (semester: number) => void;
   highlightedCourseId: number | null;
-  removingCourseId: number | null;
-  isRemoving: boolean;
   canEdit?: boolean;
   programs?: Program[];
   classificationRules?: readonly ClassificationRule[];
-  onInitiateRemove: (courseId: number) => void;
-  onCancelRemove: () => void;
-  onConfirmRemove: (courseId: number, courseCode: string) => void;
   onAddCourseToSemester: (
     courses: CoursePayload[],
     yearLevel: number,
@@ -52,14 +47,9 @@ export default function SemesterCard({
   onSelectYear,
   onSelectSemester,
   highlightedCourseId,
-  removingCourseId,
-  isRemoving,
   canEdit = true,
   programs = [],
   classificationRules,
-  onInitiateRemove,
-  onCancelRemove,
-  onConfirmRemove,
   onAddCourseToSemester,
   onEditCourse,
   curriculumId,
@@ -178,14 +168,9 @@ export default function SemesterCard({
         courses={semester.courses}
         totals={semester.totals}
         highlightedCourseId={highlightedCourseId}
-        removingCourseId={removingCourseId}
-        isRemoving={isRemoving}
         canEdit={canEdit}
         onInitiateEdit={(course) => setEditingCourse(course)}
         onEditHours={canEditHours ? (course) => setHoursCourse(course) : undefined}
-        onInitiateRemove={onInitiateRemove}
-        onCancelRemove={onCancelRemove}
-        onConfirmRemove={onConfirmRemove}
       />
 
       {canEdit && (

@@ -7,34 +7,30 @@ export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 export const MAX_TABLE_ROWS = 5000;
 
-export const ACCEPTED_EXTENSIONS: Record<string, ImportFormat> = {
+type UploadFormat = 'pdf' | 'xlsx';
+
+const ACCEPTED_EXTENSIONS: Partial<Record<string, UploadFormat>> = {
   '.pdf': 'pdf',
-  '.csv': 'csv',
   '.xlsx': 'xlsx',
-  '.docx': 'docx',
 };
 
-export const ACCEPT_ATTRIBUTE = '.pdf,.csv,.xlsx,.docx,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const ACCEPT_ATTRIBUTE = Object.keys(ACCEPTED_EXTENSIONS).join(',');
 
 export class ImportFileError extends Error {}
 
 const startsWith = (bytes: Uint8Array, signature: number[]) => signature.every((value, index) => bytes[index] === value);
 
 /** Format comes from the extension and must agree with the file signature; macro and legacy formats are rejected. */
-export const detectFormat = (name: string, bytes: ArrayBuffer): ImportFormat => {
+export const detectFormat = (name: string, bytes: ArrayBuffer): UploadFormat => {
   const extension = name.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? '';
   const format = ACCEPTED_EXTENSIONS[extension];
-  if (!format) {
-    throw new ImportFileError(extension === '.xls' || extension === '.xlsm' || extension === '.doc'
-      ? `${extension.toUpperCase().slice(1)} files are not supported. Save the file as .xlsx or .docx without macros, or use the CSV template.`
-      : 'Choose a PDF, CSV, XLSX, or DOCX file.');
-  }
+  if (!format) throw new ImportFileError('This file type is not supported. Choose a PDF or Excel (.xlsx) file.');
   if (bytes.byteLength === 0) throw new ImportFileError('The selected file is empty.');
   if (bytes.byteLength > MAX_IMPORT_BYTES) throw new ImportFileError('The selected file is larger than the 10 MiB import limit.');
   const head = new Uint8Array(bytes, 0, Math.min(8, bytes.byteLength));
   if (format === 'pdf' && !startsWith(head, [0x25, 0x50, 0x44, 0x46])) throw new ImportFileError('This file is not a valid PDF.');
-  if ((format === 'xlsx' || format === 'docx') && !startsWith(head, [0x50, 0x4b, 0x03, 0x04])) {
-    throw new ImportFileError(`This file is not a valid ${format.toUpperCase()} document.`);
+  if (format === 'xlsx' && !startsWith(head, [0x50, 0x4b, 0x03, 0x04])) {
+    throw new ImportFileError('This file is not a valid Excel (.xlsx) workbook.');
   }
   return format;
 };

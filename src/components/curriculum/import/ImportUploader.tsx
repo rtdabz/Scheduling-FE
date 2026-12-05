@@ -26,8 +26,6 @@ interface ImportUploaderProps {
 const FORMATS = [
   { label: 'PDF', detail: 'Selectable text', Icon: FileText },
   { label: 'XLSX', detail: 'Excel workbook', Icon: FileSpreadsheet },
-  { label: 'CSV', detail: 'Template columns', Icon: FileSpreadsheet },
-  { label: 'DOCX', detail: 'Word tables', Icon: FileText },
 ];
 
 // TEMPLATE_HEADERS and TEMPLATE_FIELDS list the same columns in the same order.
@@ -74,7 +72,7 @@ export default function ImportUploader({ file, progress, error, needsInput = fal
       : needsInput
         ? { label: 'Needs your input', tone: 'bg-accent/15 text-stage-warnText ring-accent/40' }
         : { label: 'Read', tone: 'bg-emerald-50 text-emerald-800 ring-emerald-200' };
-  const FileIcon = file && (file.format === 'xlsx' || file.format === 'csv') ? FileSpreadsheet : FileText;
+  const FileIcon = file?.format === 'xlsx' ? FileSpreadsheet : FileText;
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -107,7 +105,7 @@ export default function ImportUploader({ file, progress, error, needsInput = fal
           <p className="mt-3 text-sm font-semibold text-text">
             {busy ? 'Reading the current file…' : dragging ? 'Drop the file to read it' : 'Drag a curriculum file here, or browse'}
           </p>
-          <p className="mt-1 text-xs text-muted">PDF, XLSX, CSV or DOCX · up to 10 MB · PDFs up to 50 pages</p>
+          <p className="mt-1 text-xs text-muted">PDF or XLSX · up to 10 MB · PDFs up to 50 pages</p>
           <span className={`${buttonClass({ variant: 'primary' })} mt-4 ${busy ? 'pointer-events-none opacity-60' : ''}`} aria-hidden="true">
             <FileUp size={15} /> Choose file
           </span>
@@ -216,7 +214,6 @@ export default function ImportUploader({ file, progress, error, needsInput = fal
           </ul>
           <ul className="mt-3 space-y-1.5 text-xs text-muted">
             <li className="flex gap-2"><ScanText size={13} className="mt-px shrink-0 text-primary/70" aria-hidden="true" />Scanned PDFs need OCR first.</li>
-            <li className="flex gap-2"><X size={13} className="mt-px shrink-0 text-primary/70" aria-hidden="true" />Macro-enabled and legacy .xls or .doc files are not accepted.</li>
             <li className="flex gap-2"><Lock size={13} className="mt-px shrink-0 text-primary/70" aria-hidden="true" />The file is read in your browser. Nothing is saved until you confirm the import.</li>
           </ul>
         </section>

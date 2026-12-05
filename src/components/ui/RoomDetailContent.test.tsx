@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RoomDetailContent from './RoomDetailContent';
+import tccLogo from '../../assets/logo.jpg';
 import type { RoomOccupancyBlock } from '../../lib/roomRequests';
 
 afterEach(cleanup);
@@ -45,6 +46,41 @@ const maskedAt = (id: number, day: 'Monday' | 'Tuesday', start: string, end: str
 
 const grant = (day: string, start: string, end: string): RoomOccupancyBlock => ({
   kind: 'grant', day, start_time: start, end_time: end, department_code: 'CAS', label: 'Lent to CAS',
+});
+
+describe('RoomDetailContent print header', () => {
+  it('uses the room owner’s logo and reports the room’s scheduled classes and hours', () => {
+    const logo = '/api/departments/2/logo?v=example';
+    const { container } = render(
+      <RoomDetailContent
+        isLoading={false}
+        room={{ ...lectureRoom, department: { ...lectureRoom.department, logo } }}
+        initialViewMode="grid"
+        schedules={[classAt(1, 'Monday', '10:00', '13:00')]}
+      />,
+    );
+    const header = within(container.querySelector<HTMLElement>('.room-print-title')!);
+
+    expect(header.getByAltText('Business Administration logo').getAttribute('src')).toBe(logo);
+    expect(header.getByText('CBA - Business Administration')).toBeTruthy();
+    expect(header.getByText('1')).toBeTruthy();
+    expect(header.getByText('3 hrs')).toBeTruthy();
+  });
+
+  it('uses the college seal for a shared room', () => {
+    const { container } = render(
+      <RoomDetailContent
+        isLoading={false}
+        room={{ ...lectureRoom, department_id: null, department: null }}
+        initialViewMode="grid"
+        schedules={[]}
+      />,
+    );
+    const header = within(container.querySelector<HTMLElement>('.room-print-title')!);
+
+    expect(header.getByAltText('Tagoloan Community College logo').getAttribute('src')).toBe(tccLogo);
+    expect(header.getByText('General / All Departments')).toBeTruthy();
+  });
 });
 
 describe('RoomDetailContent room request views', () => {

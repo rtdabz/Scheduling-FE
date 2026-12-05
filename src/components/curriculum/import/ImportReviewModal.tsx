@@ -19,7 +19,7 @@ export default function ImportReviewModal({ onClose, ...summary }: ImportReviewM
       bodyClassName="overscroll-contain"
       footer={(
         <>
-          <p className="mr-auto text-xs text-muted">Closing changes nothing. Corrections are made in Preview and Configure.</p>
+          <p className="mr-auto text-xs text-muted">Make corrections in Edit table or Configure.</p>
           <ModalButton variant="primary" onClick={onClose}>Done</ModalButton>
         </>
       )}

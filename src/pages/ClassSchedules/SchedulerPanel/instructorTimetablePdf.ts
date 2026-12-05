@@ -1,4 +1,5 @@
 import tccLogo from "../../../assets/logo.jpg";
+import { TIMETABLE_PRINT_WATERMARK } from "../../../components/scheduling/timetableStyles";
 import { fullSemesterLabel, type LabelledSemester } from "../../../lib/semesterLabel";
 import { gridOpeningMinutes, slotCount, slotMinutes } from "../../../lib/timeGrid";
 import { packLanes } from "../../vpaa/calendar/ganttLayout";
@@ -243,9 +244,6 @@ const MAX_LANE_H = 28;
 const MIN_EMPTY_H = 7;
 const MAX_EMPTY_H = 20;
 
-const WATERMARK_OPACITY = 0.06;
-const WATERMARK_MAX = 130;
-
 export async function buildInstructorTimetablePdf({
   title = "",
   facultyName = "",
@@ -462,10 +460,11 @@ export async function buildInstructorTimetablePdf({
 
   // Keep the faint watermark inside the timetable rows, behind lines and cards.
   if (tccLogoImg) {
-    const wmSize = Math.min(WATERMARK_MAX, (rowsBottomY - rowsTopY) * 0.9);
+    const { maxSizeMm, heightRatio, opacity } = TIMETABLE_PRINT_WATERMARK;
+    const wmSize = Math.min(maxSizeMm, (rowsBottomY - rowsTopY) * heightRatio);
     const wmX = timelineX + (timelineW - wmSize) / 2;
     const wmY = rowsTopY + (rowsBottomY - rowsTopY - wmSize) / 2;
-    const transparentWmUrl = createTransparentWatermarkDataUrl(tccLogoImg, WATERMARK_OPACITY);
+    const transparentWmUrl = createTransparentWatermarkDataUrl(tccLogoImg, opacity);
     const transparentWmImg = transparentWmUrl ? await loadImgSafe(transparentWmUrl) : null;
     if (transparentWmImg) {
       doc.addImage(transparentWmImg, "PNG", wmX, wmY, wmSize, wmSize);
@@ -475,7 +474,7 @@ export async function buildInstructorTimetablePdf({
         setGState?: (state: unknown) => void;
       };
       if (pdf.GState && pdf.setGState) {
-        pdf.setGState(new pdf.GState({ opacity: WATERMARK_OPACITY }));
+        pdf.setGState(new pdf.GState({ opacity }));
         doc.addImage(tccLogoImg, "JPEG", wmX, wmY, wmSize, wmSize);
         pdf.setGState(new pdf.GState({ opacity: 1 }));
       }

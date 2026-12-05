@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import Modal from '../../components/ui/Modal';
 import { ModalButton } from '../../components/ui/ModalForm';
+import TableActionButton from '../../components/ui/TableActionButton';
 import { modalControl, modalError, modalLabel } from '../../components/ui/modalStyles';
-import { Layers, Eye } from 'lucide-react';
+import { Layers, Eye, Plus, X } from 'lucide-react';
 import { fullSemesterLabel } from '../../lib/semesterLabel';
 import { useToast } from '../../context/ToastContext';
 import { apiErrorMessage, apiFieldErrors } from '../../lib/apiError';
@@ -36,6 +37,7 @@ interface Section {
 }
 
 type YearLevel = '1' | '2' | '3' | '4';
+type YearGroup = { id: number; yearLevel: YearLevel; quantity: string };
 
 interface SectionModalProps {
   isOpen: boolean;
@@ -58,6 +60,7 @@ const YEAR_OPTIONS: Array<{ value: YearLevel; label: string }> = [
   { value: '3', label: '3rd Year' },
   { value: '4', label: '4th Year' },
 ];
+const FIRST_YEAR_GROUP: YearGroup = { id: 1, yearLevel: '1', quantity: '1' };
 
 /** Mirrors the backend batch limit (BatchStoreSectionsRequest: sections max:50). */
 const MAX_SECTIONS_PER_BATCH = 50;
@@ -87,7 +90,7 @@ export default function SectionModal({
   const [baseName, setBaseName] = useState('');
   // Until the user types, the program name follows the selected program's code.
   const [nameEdited, setNameEdited] = useState(false);
-  const [quantity, setQuantity] = useState('1');
+  const [yearGroups, setYearGroups] = useState<YearGroup[]>([FIRST_YEAR_GROUP]);
   const [submitted, setSubmitted] = useState(false);
   // Names the server reported as taken that our (possibly stale) list didn't know about.
   const [serverTaken, setServerTaken] = useState<string[]>([]);
@@ -113,7 +116,7 @@ export default function SectionModal({
         setProgramId('');
         setBaseName('');
         setNameEdited(false);
-        setQuantity('1');
+        setYearGroups([FIRST_YEAR_GROUP]);
       }
       setSubmitted(false);
       setServerTaken([]);
@@ -151,34 +154,55 @@ export default function SectionModal({
   const selectedProgram = departmentPrograms.find((program) => String(program.id) === effectiveProgramId);
   const programNameValue = nameEdited ? baseName : (selectedProgram?.code ?? '').toUpperCase();
 
-  // ---- Quantity-based generation (create mode) ----
-  const quantityValue = /^\d+$/.test(quantity.trim()) ? Number(quantity.trim()) : NaN;
-  const quantityError = quantity.trim() === ''
-    ? (submitted ? 'Enter how many sections to add' : '')
-    : !Number.isInteger(quantityValue) || quantityValue < 1
-      ? 'Enter a whole number of 1 or more'
-      : quantityValue > MAX_SECTIONS_PER_BATCH
-        ? `You can add up to ${MAX_SECTIONS_PER_BATCH} sections at a time`
-        : '';
-  const validQuantity = quantity.trim() !== '' && !quantityError;
+  const yearsInUse = new Set(yearGroups.map((group) => group.yearLevel));
+  const yearRows = yearGroups.map((group) => {
+    const quantity = group.quantity.trim();
+    const count = /^\d+$/.test(quantity) ? Number(quantity) : NaN;
+    const quantityError = quantity === ''
+      ? (submitted ? 'Enter how many sections to add' : '')
+      : !Number.isInteger(count) || count < 1
+        ? 'Enter a whole number of 1 or more'
+        : count > MAX_SECTIONS_PER_BATCH
+          ? `You can add up to ${MAX_SECTIONS_PER_BATCH} sections at a time`
+          : '';
+    return { ...group, quantityError, count: quantity && !quantityError ? count : 0 };
+  });
+  const totalRequested = yearRows.reduce((total, group) => total + group.count, 0);
+  const limitExceeded = totalRequested > MAX_SECTIONS_PER_BATCH;
+  const hasInvalidQuantity = yearRows.some((group) => group.count === 0);
 
-  // Name format: [Program name] [Year number][Suffix] — the year number comes from Year Level,
-  // and suffixes continue after the highest one already used (BSIT 3A, 3B exist → start at C).
+  // Each year has its own sequence of suffixes in the selected department and semester.
   const programName = normalizeSectionName(programNameValue);
-  const { base, names: generatedNames, lastExistingSuffix, startIndex } = generateSectionNames(
-    programName ? `${programName} ${yearLevel}` : '',
-    validQuantity ? quantityValue : 0,
-    takenNames,
-  );
-  const generatedErrors = generatedNames.map((name) => (takenNames.has(name) ? takenMessage(name) : ''));
-  const conflictCount = isEditMode ? (liveNameError ? 1 : 0) : generatedErrors.filter(Boolean).length;
+  const previewGroups = yearRows.map((group) => ({
+    ...group,
+    yearLabel: YEAR_OPTIONS.find((option) => option.value === group.yearLevel)?.label,
+    ...generateSectionNames(programName ? `${programName} ${group.yearLevel}` : '', limitExceeded ? 0 : group.count, takenNames),
+  }));
+  const sectionsToCreate = previewGroups.flatMap((group) => group.names.map((name) => ({ section_name: name, year_level: group.yearLevel })));
+  const conflictingNames = sectionsToCreate.filter(({ section_name }) => takenNames.has(section_name));
+  const conflictCount = isEditMode ? (liveNameError ? 1 : 0) : conflictingNames.length;
+  const generatedCount = sectionsToCreate.length;
+  const canSaveBatch = generatedCount > 0 && !hasInvalidQuantity && !limitExceeded;
   // e.g. "BSIT 3" or "BSIT 3A" — the year and letter are added automatically, so flag them.
   const programNameHasYear = /\s\d+[A-Z]*$/.test(programName);
   const baseNameError = submitted && !programName ? 'Program name is required' : '';
 
   const ownDepartment = departments.find((d) => d.id === userDepartmentId);
   const semesterText = activeSemester ? fullSemesterLabel(activeSemester) : 'No active semester';
-  const yearLabel = YEAR_OPTIONS.find((o) => o.value === yearLevel)?.label ?? '';
+
+  const updateYearGroup = (id: number, patch: Partial<Omit<YearGroup, 'id'>>) => {
+    setYearGroups((current) => {
+      if (patch.yearLevel && current.some((group) => group.id !== id && group.yearLevel === patch.yearLevel)) return current;
+      return current.map((group) => group.id === id ? { ...group, ...patch } : group);
+    });
+  };
+
+  const addYearGroup = () => setYearGroups((current) => {
+    const availableYear = YEAR_OPTIONS.find(({ value }) => current.every((group) => group.yearLevel !== value));
+    if (!availableYear) return current;
+    const id = Math.max(...current.map((group) => group.id)) + 1;
+    return [...current, { id, yearLevel: availableYear.value, quantity: '1' }];
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -223,23 +247,21 @@ export default function SectionModal({
     }
 
     setSubmitted(true);
-    if (hasError || generatedNames.length === 0) return;
+    if (hasError || !canSaveBatch) return;
 
-    // Snapshot the list being sent so server errors map back to the right names.
-    const namesToSave = generatedNames;
     setIsSubmitting(true);
     try {
       // The batch endpoint validates everything first and inserts inside one transaction,
       // so either every section is created or none are.
       await onSaveBatch(
-        namesToSave.map((name) => ({ section_name: name, year_level: yearLevel })),
+        sectionsToCreate,
         Number(effectiveDepartmentId),
         Number(effectiveProgramId),
       );
       onClose();
     } catch (error) {
       const fieldErrors = apiFieldErrors(error);
-      const conflicts = namesToSave.filter((_, index) => fieldErrors[`sections.${index}.section_name`]);
+      const conflicts = sectionsToCreate.flatMap(({ section_name }, index) => fieldErrors[`sections.${index}.section_name`] ? [section_name] : []);
       if (conflicts.length > 0) {
         // Another user likely added sections since this page loaded; skip past them in the preview.
         setServerTaken((prev) => [...new Set([...prev, ...conflicts])]);
@@ -252,9 +274,6 @@ export default function SectionModal({
     }
   };
 
-  const generatedCount = generatedNames.length;
-  const firstConflict = generatedErrors.find(Boolean);
-
   return (
     <Modal
       isOpen
@@ -265,7 +284,7 @@ export default function SectionModal({
       size="form"
       closeLabel="Close"
       closeOnOverlayClick={false}
-      closeOnEscape={!isSubmitting}
+      busy={isSubmitting}
       bodyClassName="flex flex-col"
     >
         <form id="section-form" onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
@@ -279,10 +298,12 @@ export default function SectionModal({
                   <select
                     id="section-department-select"
                     value={departmentId}
+                    disabled={isSubmitting}
                     onChange={(e) => {
                       setDepartmentId(e.target.value);
                       setProgramId('');
                       setDepartmentError('');
+                      setServerTaken([]);
                     }}
                     className={`${modalControl(!!departmentError)}`}
                   >
@@ -308,7 +329,7 @@ export default function SectionModal({
                     setProgramId(e.target.value);
                     setProgramError('');
                   }}
-                  disabled={!effectiveDepartmentId || Boolean(singleProgram)}
+                  disabled={isSubmitting || !effectiveDepartmentId || Boolean(singleProgram)}
                   className={`${modalControl(!!programError)}`}
                 >
                   <option value="">{effectiveDepartmentId ? 'Select program' : 'Select a department first'}</option>
@@ -339,6 +360,7 @@ export default function SectionModal({
                   <input
                     id="section-edit-name"
                     type="text"
+                    disabled={isSubmitting}
                     value={sectionName}
                     onChange={(e) => {
                       setSectionName(e.target.value.toUpperCase());
@@ -356,6 +378,7 @@ export default function SectionModal({
                   <select
                     id="section-edit-year"
                     value={yearLevel}
+                    disabled={isSubmitting}
                     onChange={(e) => setYearLevel(e.target.value as YearLevel)}
                     className={`${modalControl()}`}
                   >
@@ -365,70 +388,103 @@ export default function SectionModal({
               </div>
             ) : (
               <>
-                <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8.5rem_10rem]">
-                  <div className="min-w-0">
-                    <label htmlFor="section-base-name" className={LABEL}>
-                      Program name <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      id="section-base-name"
-                      type="text"
-                      value={programNameValue}
-                      maxLength={240}
-                      autoComplete="off"
-                      onChange={(e) => {
-                        setBaseName(e.target.value.toUpperCase());
-                        setNameEdited(true);
-                        }}
-                      placeholder="e.g. BSIT"
-                      aria-invalid={Boolean(baseNameError)}
-                      aria-describedby="section-base-name-hint"
-                      className={`${modalControl(!!baseNameError)}`}
-                    />
-                    {baseNameError ? (
-                      <p className={modalError} role="alert">{baseNameError}</p>
-                    ) : programNameHasYear ? (
-                      <p id="section-base-name-hint" className="mt-1 text-xs font-medium text-amber-700">
-                        Enter the program name only (e.g. BSIT). The year number and letter are added from the Year Level.
-                      </p>
-                    ) : (
-                      <p id="section-base-name-hint" className="mt-1 text-xs text-slate-500">The year number and letters A, B, C… are added for you.</p>
-                    )}
-                  </div>
+                <div className="space-y-3">
+                  {previewGroups.map((group, index) => {
+                    const first = index === 0;
+                    const suffix = first ? '' : `-${group.id}`;
+                    const programNameId = `section-base-name${suffix}`;
+                    const quantityId = `section-quantity${suffix}`;
+                    const yearId = `section-year-level${suffix}`;
+                    return (
+                      <fieldset
+                        key={group.id}
+                        aria-label={`Sections for ${group.yearLabel}`}
+                        disabled={isSubmitting}
+                        className={`grid min-w-0 gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_10rem] ${first ? '' : 'border-t border-slate-200 pt-3'}`}
+                      >
+                        <div className="min-w-0">
+                          <label htmlFor={programNameId} className={LABEL}>
+                            Program name {first && <span className="text-red-500">*</span>}
+                          </label>
+                          <input
+                            id={programNameId}
+                            type="text"
+                            value={programNameValue}
+                            readOnly={!first}
+                            maxLength={240}
+                            autoComplete="off"
+                            onChange={first ? (e) => {
+                              setBaseName(e.target.value.toUpperCase());
+                              setNameEdited(true);
+                            } : undefined}
+                            placeholder="e.g. BSIT"
+                            aria-invalid={first && Boolean(baseNameError)}
+                            aria-describedby={first ? 'section-base-name-hint' : undefined}
+                            className={`${modalControl(first && !!baseNameError)} ${first ? '' : 'read-only:bg-slate-100'}`}
+                          />
+                          {first && (baseNameError ? (
+                            <p id="section-base-name-hint" className={modalError} role="alert">{baseNameError}</p>
+                          ) : programNameHasYear ? (
+                            <p id="section-base-name-hint" className="mt-1 text-xs font-medium text-amber-700">
+                              Enter the program name only (e.g. BSIT). The year number and letter are added from the Year Level.
+                            </p>
+                          ) : (
+                            <p id="section-base-name-hint" className="mt-1 text-xs text-slate-500">The year number and letters A, B, C… are added for you.</p>
+                          ))}
+                        </div>
 
-                  <div>
-                    <label htmlFor="section-quantity" className={LABEL}>
-                      How many <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      id="section-quantity"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={MAX_SECTIONS_PER_BATCH}
-                      step={1}
-                      value={quantity}
-                      onChange={(e) => {
-                        setQuantity(e.target.value);
-                        }}
-                      aria-invalid={Boolean(quantityError)}
-                      className={`${modalControl(!!quantityError)} tabular-nums`}
-                    />
-                    {quantityError && <p className={modalError} role="alert">{quantityError}</p>}
-                  </div>
+                        <div>
+                          <label htmlFor={quantityId} className={LABEL}>
+                            How many <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            id={quantityId}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={MAX_SECTIONS_PER_BATCH}
+                            step={1}
+                            value={group.quantity}
+                            onChange={(e) => updateYearGroup(group.id, { quantity: e.target.value })}
+                            aria-invalid={Boolean(group.quantityError)}
+                            aria-describedby={group.quantityError ? `${quantityId}-error` : undefined}
+                            className={`${modalControl(!!group.quantityError)} tabular-nums`}
+                          />
+                          {group.quantityError && <p id={`${quantityId}-error`} className={modalError} role="alert">{group.quantityError}</p>}
+                        </div>
 
-                  <div>
-                    <label htmlFor="section-year-level" className={LABEL}>
-                      Year level <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      id="section-year-level"
-                      value={yearLevel}
-                      onChange={(e) => setYearLevel(e.target.value as YearLevel)}
-                      className={`${modalControl()}`}
-                    >
-                      {YEAR_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
+                        <div>
+                          <label htmlFor={yearId} className={LABEL}>
+                            Year level <span className="text-red-500">*</span>
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <select
+                              id={yearId}
+                              value={group.yearLevel}
+                              onChange={(e) => updateYearGroup(group.id, { yearLevel: e.target.value as YearLevel })}
+                              className={`${modalControl()} min-w-0 flex-1`}
+                            >
+                              {YEAR_OPTIONS.map((option) => (
+                                <option key={option.value} value={option.value} disabled={option.value !== group.yearLevel && yearsInUse.has(option.value)}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                            {!first && (
+                              <TableActionButton label={`Remove ${group.yearLabel}`} variant="remove" onClick={() => setYearGroups((current) => current.filter((row) => row.id !== group.id))}>
+                                <X size={15} aria-hidden="true" />
+                              </TableActionButton>
+                            )}
+                          </div>
+                        </div>
+                      </fieldset>
+                    );
+                  })}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <ModalButton id="section-add-year" onClick={addYearGroup} disabled={isSubmitting || yearsInUse.size === YEAR_OPTIONS.length}>
+                      <Plus size={15} aria-hidden="true" /> Add year level
+                    </ModalButton>
+                    {limitExceeded && <p className={modalError} role="alert">Add up to {MAX_SECTIONS_PER_BATCH} sections across all year levels. You entered {totalRequested}.</p>}
                   </div>
                 </div>
 
@@ -446,42 +502,48 @@ export default function SectionModal({
                     {generatedCount > 0 && (
                       <span className="text-xs text-slate-500">
                         <span className="font-bold text-slate-800 tabular-nums">{generatedCount}</span>
-                        {` section${generatedCount === 1 ? '' : 's'} · ${yearLabel}`}
+                        {` section${generatedCount === 1 ? '' : 's'}`}
+                        {previewGroups.length === 1 && ` · ${previewGroups[0].yearLabel}`}
                       </span>
                     )}
                   </header>
 
                   {generatedCount === 0 ? (
                     <p className="px-3 py-6 text-center text-xs text-slate-500">
-                      Enter a program name and how many to add to see the sections here.
+                      {limitExceeded ? 'Reduce the total to see the sections here.' : 'Enter a program name and how many to add to see the sections here.'}
                     </p>
                   ) : (
-                    <div className="max-h-[min(14rem,32dvh)] overflow-y-auto px-3 py-3 [scrollbar-color:rgb(203_213_225)_transparent] [scrollbar-width:thin]">
-                      {lastExistingSuffix && (
-                        <p className="mb-2.5 text-xs text-slate-600">
-                          <span className="font-semibold">{base}{lastExistingSuffix}</span> already exists, so naming continues from{' '}
-                          <span className="font-semibold">{indexToSuffix(startIndex)}</span>.
-                        </p>
-                      )}
-                      <ul className="flex flex-wrap gap-2">
-                        {generatedNames.map((name, index) => {
-                          const hasError = Boolean(generatedErrors[index]);
-                          return (
-                            <li
-                              key={name}
-                              title={generatedErrors[index] || undefined}
-                              className={`rounded-full border px-2.5 py-1 font-mono text-xs font-bold uppercase ${
-                                hasError
-                                  ? 'border-red-300 bg-red-50 text-red-700 line-through'
-                                  : 'border-[#C9952A]/20 bg-[#C9952A]/10 text-[#C9952A]'
-                              }`}
-                            >
-                              {name}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                      {firstConflict && <p className={`${modalError} mt-2.5`} role="alert">{firstConflict}</p>}
+                    <div className="max-h-[min(14rem,32dvh)] space-y-3 overflow-y-auto px-3 py-3 [scrollbar-color:rgb(203_213_225)_transparent] [scrollbar-width:thin]">
+                      {previewGroups.filter((group) => group.names.length > 0).map((group) => (
+                        <div key={group.id}>
+                          {previewGroups.length > 1 && <p className="mb-1.5 text-xs font-semibold text-slate-700">{group.yearLabel}</p>}
+                          {group.lastExistingSuffix && (
+                            <p className="mb-2.5 text-xs text-slate-600">
+                              <span className="font-semibold">{group.base}{group.lastExistingSuffix}</span> already exists, so naming continues from{' '}
+                              <span className="font-semibold">{indexToSuffix(group.startIndex)}</span>.
+                            </p>
+                          )}
+                          <ul className="flex flex-wrap gap-2">
+                            {group.names.map((name) => {
+                              const hasError = takenNames.has(name);
+                              return (
+                                <li
+                                  key={name}
+                                  title={hasError ? takenMessage(name) : undefined}
+                                  className={`rounded-full border px-2.5 py-1 font-mono text-xs font-bold uppercase ${
+                                    hasError
+                                      ? 'border-red-300 bg-red-50 text-red-700 line-through'
+                                      : 'border-[#C9952A]/20 bg-[#C9952A]/10 text-[#C9952A]'
+                                  }`}
+                                >
+                                  {name}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ))}
+                      {conflictingNames.length > 0 && <p className={modalError} role="alert">{takenMessage(conflictingNames[0].section_name)}</p>}
                     </div>
                   )}
                 </section>
@@ -508,7 +570,7 @@ export default function SectionModal({
                 type="submit"
                 variant="primary"
                 loading={isSubmitting}
-                disabled={conflictCount > 0 || (!isEditMode && submitted && generatedCount === 0)}
+                disabled={conflictCount > 0 || (!isEditMode && (limitExceeded || (submitted && !canSaveBatch)))}
               >
                 {isEditMode
                   ? 'Save changes'

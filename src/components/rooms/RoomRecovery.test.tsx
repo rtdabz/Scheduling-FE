@@ -14,8 +14,8 @@ vi.mock('../../lib/liveUpdates', () => ({ publishLiveTopics: vi.fn(), LIVE_UPDAT
 const data = {
   cases: [{ id: 2, room_code: 'Lab 1', reason: 'Maintenance', semester_id: 1, semester_label: '2026-2027 1st', meeting_count: 1, schedule_ids: [11] }],
   semester_id: 1, semesters: [{ id: 1, academic_year: '2026-2027', semester: '1st' }],
-  rooms: [{ id: 1, room_code: 'Lab 1', room_type: 'laboratory', status: 'not available' }, { id: 2, room_code: 'Lab 2', room_type: 'laboratory', status: 'available' }],
-  new_rooms: [], schedules: [{ id: 11, course: 'SCI101', section: 'A', room: 'Lab 1', day: 'Monday', start_time: '08:00', end_time: '09:00', meeting_type: 'laboratory', status: 'draft', needs_attention: true, room_status: 'not available', attention_reason: 'Room unavailable', required_room_type: 'laboratory' }],
+  rooms: [{ id: 1, room_code: 'Lab 1', room_type: 'laboratory', status: 'not available', department_id: 4 }, { id: 2, room_code: 'Lab 2', room_type: 'laboratory', status: 'available', department_id: 4 }],
+  new_rooms: [], schedules: [{ id: 11, course: 'SCI101', section: 'A', room: 'Lab 1', day: 'Monday', start_time: '08:00', end_time: '09:00', meeting_type: 'laboratory', status: 'draft', needs_attention: true, department_id: 4, room_status: 'not available', attention_reason: 'Room unavailable', required_room_type: 'laboratory' }],
 };
 const row = { id: 11, room_id: 1, day: 'Monday', start_time: '08:00', end_time: '09:00' };
 const plan = { plan_id: 'plan-1', groups: [{ key: 'single-11', before: [row], after: [{ ...row, room_id: 2 }] }], unresolved: [], search_limit_reached: false };
@@ -484,19 +484,181 @@ describe('Room recovery workflow', () => {
     expect(screen.queryByText('No unresolved room recovery alerts.')).toBeNull();
   });
 
-  it('preselects affected classes and defaults to preserving times', async () => {
+  it('preselects affected classes and searches only at their scheduled day and time', async () => {
     panel();
     const find = await screen.findByText('Find suitable rooms');
     expect((screen.getByRole('checkbox', { name: /Select SCI101/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'Allow day and time changes' })).toBeNull();
     fireEvent.click(find);
     await screen.findByText('Submit for approval');
     expect(api.post).toHaveBeenCalledWith('/room-recovery/preview', { schedule_ids: [11], destination_room_ids: [], allow_time_changes: false });
-    fireEvent.click(screen.getByLabelText('Allow day and time changes'));
-    expect(screen.queryByText('Submit for approval')).toBeNull();
-    expect(screen.getByText(/including Sunday/)).toBeTruthy();
-    fireEvent.click(screen.getByText('Find suitable rooms'));
-    await screen.findByText('Submit for approval');
-    expect(api.post).toHaveBeenLastCalledWith('/room-recovery/preview', { schedule_ids: [11], destination_room_ids: [], allow_time_changes: true });
+  });
+
+  it('highlights selected schedules and the checked transfer proposal in the chosen room timetable', async () => {
+    const roomData = { ...data, rooms: [
+      ...data.rooms,
+      { ...data.rooms[1], id: 3, room_code: 'Lab 3' },
+      { ...data.rooms[1], id: 4, room_code: 'Borrowed lab', department_id: 5 },
+      { ...data.rooms[1], id: 5, room_code: 'Unassigned lab', department_id: null },
+      { ...data.rooms[1], id: 6, room_code: 'Lab 6' },
+      { ...data.rooms[1], id: 7, room_code: 'Room 7', room_type: 'lecture' },
+    ] };
+    let labSixAttempts = 0;
+    vi.mocked(api.get).mockImplementation(async url => {
+      if (url.startsWith('/room-requests/rooms/')) {
+        return { data: { semester: { id: 1 }, occupied: [{
+          kind: 'grant', day: 'Wednesday', start_time: '09:00', end_time: '10:00', label: 'Lent to CCS',
+        }] } };
+      }
+      if (!url.startsWith('/room-recovery/rooms/')) return { data: roomData };
+      if (url === '/room-recovery/rooms/6/occupancy') {
+        if (labSixAttempts++ === 0) throw new Error('Failed to load');
+        return { data: [] };
+      }
+      return { data: [{
+        id: 21, day: 'Tuesday', start_time: '10:00', end_time: '11:00', label: 'SCI201 B',
+      }] };
+    });
+    const linkedMeeting = { ...row, id: 21, room_id: 3, day: 'Tuesday', start_time: '10:00', end_time: '11:00' };
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { ...plan,
+      groups: [{ ...plan.groups[0], before: [row, linkedMeeting], after: [{ ...row, room_id: 3 }, linkedMeeting] }],
+    } });
+    panel();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Transfer' }));
+    const picker = screen.getByRole('combobox', { name: 'Department room' });
+    expect(within(picker).getAllByRole('option').map(option => option.textContent)).toEqual([
+      'Select a room', 'Lab 2 · Laboratory', 'Lab 3 · Laboratory', 'Lab 6 · Laboratory',
+      'Room 7 · Lecture room',
+    ]);
+    expect((within(picker).getByRole('option', { name: /Room 7/ }) as HTMLOptionElement).disabled).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.change(picker, { target: { value: '3' } });
+    expect(screen.getByRole('alert').textContent).toBe('Lab 3 is for laboratory classes only.');
+    expect(screen.queryByRole('region', { name: 'Schedule list' })).toBeNull();
+    const timetable = screen.getByRole('region', { name: 'Lab 3 timetable' });
+    expect(await within(timetable).findByText('SCI201 B')).toBeTruthy();
+    expect(await within(timetable).findByText('Lent to CCS')).toBeTruthy();
+    expect(within(timetable).getByRole('group', { name: /Selected for transfer · SCI101 A · Monday 8:00 AM–9:00 AM/ })).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/room-recovery/rooms/3/occupancy', expect.objectContaining({ params: { semester_id: 1 } }));
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { value: '6' } });
+    expect(screen.getByRole('alert').textContent).toBe('Lab 6 is for laboratory classes only.');
+    const nextTimetable = screen.getByRole('region', { name: 'Lab 6 timetable' });
+    expect(within(nextTimetable).queryByText('SCI201 B')).toBeNull();
+    fireEvent.click(await within(nextTimetable).findByRole('button', { name: 'Retry timetable' }));
+    expect(await within(nextTimetable).findByText('Lent to CCS')).toBeTruthy();
+    expect(within(nextTimetable).queryByText('SCI201 B')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to schedules' }));
+    const scheduleList = screen.getByRole('region', { name: 'Schedule list' });
+    expect((within(scheduleList).getByRole('checkbox', { name: /Select SCI101/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(picker, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview transfer' }));
+
+    expect(await screen.findByRole('button', { name: 'Submit for approval' })).toBeTruthy();
+    const proposedTimetable = screen.getByRole('region', { name: 'Lab 3 timetable' });
+    const proposal = await within(proposedTimetable).findByRole('group', { name: /Proposed transfer · SCI101 A · Monday 8:00 AM–9:00 AM/ });
+    expect(proposal.classList.contains('ring-2')).toBe(true);
+    expect(within(proposedTimetable).getAllByRole('group', { name: /^Proposed transfer/ })).toHaveLength(1);
+    expect(screen.getByText('Lab 3 · Monday 8:00 AM–9:00 AM')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/room-recovery/preview', {
+      schedule_ids: [11], destination_room_ids: [3], allow_time_changes: false,
+    });
+    const transfer = screen.getByRole('checkbox', { name: /Transfer SCI101 A/ });
+    fireEvent.click(transfer);
+    expect(within(proposedTimetable).queryByRole('group', { name: /^Proposed transfer/ })).toBeNull();
+    fireEvent.click(transfer);
+    expect(within(proposedTimetable).getByRole('group', { name: /^Proposed transfer/ })).toBeTruthy();
+  });
+
+  it('explains when the selected department has no available rooms to transfer to', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { ...data, rooms: [data.rooms[0]] } });
+    panel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Transfer' }));
+    expect(screen.getByText('No available rooms are assigned to the selected department.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Preview transfer' })).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('enforces the required room type for lecture selections (mixed=%s)', async mixed => {
+    const second = { ...data.schedules[0], id: 12, course: 'SCI102', day: 'Tuesday' };
+    const roomData = {
+      ...data,
+      cases: [{ ...data.cases[0], schedule_ids: mixed ? [11, 12] : [11] }],
+      rooms: [...data.rooms, { ...data.rooms[1], id: 3, room_type: 'lecture', room_code: 'Room 3' }],
+      schedules: [
+        { ...data.schedules[0], required_room_type: 'lecture' },
+        ...(mixed ? [second] : []),
+      ],
+    };
+    vi.mocked(api.get).mockImplementation(async url => {
+      if (url.startsWith('/room-requests/rooms/')) return { data: { semester: { id: 1 }, occupied: [] } };
+      return { data: url.startsWith('/room-recovery/rooms/') ? [] : roomData };
+    });
+    panel();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Transfer' }));
+    const picker = screen.getByRole('combobox', { name: 'Department room' });
+    expect((within(picker).getByRole('option', { name: /Lab 2/ }) as HTMLOptionElement).disabled).toBe(true);
+    expect((within(picker).getByRole('option', { name: /Room 3/ }) as HTMLOptionElement).disabled).toBe(mixed);
+    expect((screen.getByRole('button', { name: 'Preview transfer' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(picker, { target: { value: '2' } });
+    expect(screen.queryByRole('region', { name: 'Lab 2 timetable' })).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+    if (mixed) {
+      expect(screen.getByText(/No room matches all selected schedules/)).toBeTruthy();
+    } else {
+      fireEvent.change(picker, { target: { value: '3' } });
+      const timetable = screen.getByRole('region', { name: 'Room 3 timetable' });
+      expect(await within(timetable).findByText('Selected for transfer')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'Preview transfer' }) as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
+  it('alerts for overlapping bookings, including masked bookings, and keeps the conflict visible after preview', async () => {
+    const roomData = {
+      ...data,
+      cases: [{ ...data.cases[0], schedule_ids: [11, 12] }],
+      schedules: [...data.schedules, { ...data.schedules[0], id: 12, course: 'SCI102', start_time: '08:55' }],
+    };
+    vi.mocked(api.get).mockImplementation(async url => {
+      if (url.startsWith('/room-requests/rooms/')) return { data: { semester: { id: 1 }, occupied: [{
+        kind: 'grant', day: 'Monday', start_time: '08:40', end_time: '09:15', label: 'Lent to CCS',
+      }] } };
+      if (!url.startsWith('/room-recovery/rooms/')) return { data: roomData };
+      return { data: [
+        { id: 21, day: 'Monday', start_time: '08:20', end_time: '08:45', label: 'SCI201 B' },
+        { id: 22, day: 'Monday', start_time: '07:00', end_time: '08:00', label: 'SCI202 B' },
+        { id: null, day: 'Monday', start_time: '08:30', end_time: '09:20', label: 'Occupied' },
+      ] };
+    });
+    const reason = 'These meetings could not be transferred together without a scheduling conflict.';
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { ...plan, groups: [], unresolved: [
+      { schedule_ids: [11, 12], reason_code: 'batch_conflict', reason },
+    ] } });
+    panel();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Transfer' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Department room' }), { target: { value: '2' } });
+    const timetable = screen.getByRole('region', { name: 'Lab 2 timetable' });
+    const alert = await within(timetable).findByRole('alert');
+    expect(within(alert).getByText('Transfer conflict')).toBeTruthy();
+    expect(await within(alert).findByText(/SCI101 A .* overlaps .*SCI201 B/)).toBeTruthy();
+    expect(within(alert).getByText(/SCI101 A .* overlaps .*Occupied/)).toBeTruthy();
+    expect(await within(alert).findByText(/SCI101 A .* overlaps .*Lent to CCS/)).toBeTruthy();
+    expect(within(alert).getByText(/SCI101 A .* overlaps .*SCI102 A \(transfer\)/)).toBeTruthy();
+    expect(alert.textContent).not.toContain('SCI202');
+    const block = within(timetable).getByRole('group', { name: /^Transfer conflict · SCI101 A/ });
+    expect(block.classList.contains('bg-rose-50')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview transfer' }));
+    expect(await within(timetable).findByText(reason)).toBeTruthy();
+    expect(within(timetable).getByText(/SCI101 A .* overlaps .*SCI201 B/)).toBeTruthy();
+    expect(within(timetable).getByText(/SCI101 A .* overlaps .*Occupied/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Submit for approval' })).toBeNull();
   });
 
   it('removes a stale plan and explains the failure', async () => {
@@ -549,7 +711,7 @@ describe('Room recovery workflow', () => {
     expect(within(detailsDialog).queryByText(/15434/)).toBeNull();
   });
 
-  it('allows optional day/time changes during faculty assignment and labels unchanged online partners', async () => {
+  it('finds a replacement room during faculty assignment and labels unchanged online partners', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { ...data, schedules: [{ ...data.schedules[0], status: 'faculty_assignment', revision_required: false }] } });
     const online = { ...row, id: 15434, day: 'Wednesday', room_id: null };
     vi.mocked(api.post).mockResolvedValue({ data: { ...plan,
@@ -558,10 +720,10 @@ describe('Room recovery workflow', () => {
       meetings: [{ ...data.schedules[0], id: 15434, day: 'Wednesday', mode: 'online', room: 'Online' }],
     } });
     panel();
-    expect(await screen.findByText('Day/time changes allowed when enabled')).toBeTruthy();
+    const find = await screen.findByRole('button', { name: 'Find suitable rooms' });
     expect(screen.queryByText('Room only · same day and time')).toBeNull();
     expect(screen.queryByText('Revision required')).toBeNull();
-    fireEvent.click(screen.getByText('Find suitable rooms'));
+    fireEvent.click(find);
     expect(await screen.findByText('Day and time unchanged')).toBeTruthy();
     expect(screen.getByText('Current: Lab 1 · Monday 8:00 AM–9:00 AM')).toBeTruthy();
     expect(screen.getByText('Lab 2 · Monday 8:00 AM–9:00 AM')).toBeTruthy();
@@ -766,11 +928,7 @@ describe('Room recovery workflow', () => {
     });
 
     panel();
-    const allowTimeCheckbox = (await screen.findByLabelText(/Allow day and time changes/i)) as HTMLInputElement;
-    fireEvent.click(allowTimeCheckbox);
-    expect(allowTimeCheckbox.checked).toBe(true);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Find suitable rooms' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find suitable rooms' }));
 
     const review = screen.getByRole('region', { name: 'Review proposed room schedule reassignments' });
     const suggestionsRegion = screen.getByRole('region', { name: 'Room suggestions' });
@@ -803,11 +961,10 @@ describe('Room recovery workflow', () => {
     fireEvent.click(within(detailsDialog).getByRole('button', { name: 'Expand All' }));
     expect(within(detailsDialog).getAllByText(sharedReason)).toHaveLength(2);
 
-    // Closing secondary modal with Escape preserves parent selection, allowTime toggle, and ready proposals.
+    // Closing the secondary modal with Escape preserves selections and ready proposals.
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Unsuccessful Room Transfers' })).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Reassign Room Schedule' })).toBeTruthy();
-    expect((screen.getByLabelText(/Allow day and time changes/i) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText('Submit for approval')).toBeTruthy();
     expect((screen.getByRole('checkbox', { name: /Select IT 116/ }) as HTMLInputElement).checked).toBe(true);
   });

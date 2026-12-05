@@ -6,7 +6,7 @@ import { buildSchedulesPdf, getSchedulePdfFilename, type SchedulePdfInput } from
 import { mapInitialData, type InitialDataResponse } from '../../ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
 import { filterVpaaApprovedSchedules } from './ganttLayout';
 import type { ApiSectionRecord } from '../../ClassSchedules/SchedulerPanel/types';
-import type { PublishedCalendarMeeting } from './publishedCalendar';
+import { fetchPublishedCalendar, type PublishedCalendarMeeting } from './publishedCalendar';
 
 function sectionsFromMeetings(meetings: PublishedCalendarMeeting[], semester: NonNullable<InitialDataResponse['active_semester']>): ApiSectionRecord[] {
   const sections = new Map<number, ApiSectionRecord>();
@@ -25,25 +25,25 @@ function sectionsFromMeetings(meetings: PublishedCalendarMeeting[], semester: No
   return [...sections.values()];
 }
 
-export function useCalendarPrint({ isVpaa, departmentId, semesterId, meetings }: {
+export function useCalendarPrint({ isVpaa, departmentId, semesterId }: {
   isVpaa: boolean;
   departmentId: string | number | null;
   semesterId: number | null;
-  meetings?: PublishedCalendarMeeting[];
 }) {
   const { toast } = useToast();
   const [isPrinting, setIsPrinting] = useState(false);
-  const scope = useRef<object | null>(null);
+  const scope = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    scope.current = { departmentId, semesterId };
-    return () => { scope.current = null; };
+    const request = new AbortController();
+    scope.current = request;
+    return () => { request.abort(); scope.current = null; };
   }, [departmentId, semesterId]);
 
   // Prints the official class-schedule document (the same one approvals, history and reports print),
   // scoped to the department filter. "All departments" prints each department as its own document
   // (letterhead, tables and signatories), every one starting on a new page.
   const printSchedule = async () => {
-    if (isPrinting || semesterId === null) return;
+    if (isPrinting || semesterId === null || scope.current === null) return;
     if (!isVpaa && departmentId === null) {
       toast.warning('Nothing to Print', 'Your account has no assigned department.');
       return;
@@ -53,7 +53,7 @@ export function useCalendarPrint({ isVpaa, departmentId, semesterId, meetings }:
     const preview = openPdfPreview();
     try {
       const { data: initial } = await api.get<InitialDataResponse>('/initial-data', {
-        params: meetings ? { include: 'departments,users' } : { view: isVpaa ? 'gantt' : 'published', schedule_limit: 2000 },
+        params: isVpaa ? { include: 'departments,users' } : { view: 'published', schedule_limit: 2000 },
       });
       if (scope.current !== printScope) {
         preview.close();
@@ -64,10 +64,15 @@ export function useCalendarPrint({ isVpaa, departmentId, semesterId, meetings }:
         toast.warning('Semester Changed', 'Refresh the calendar and review the current semester before printing.');
         return;
       }
-      const source = mapInitialData(meetings ? {
+      const currentMeetings = isVpaa ? await fetchPublishedCalendar(semesterId, String(departmentId ?? 'all'), printScope.signal) : null;
+      if (printScope.signal.aborted) {
+        preview.close();
+        return;
+      }
+      const source = mapInitialData(currentMeetings ? {
         ...initial,
-        schedules: meetings,
-        sections: sectionsFromMeetings(meetings, initial.active_semester),
+        schedules: currentMeetings,
+        sections: sectionsFromMeetings(currentMeetings, initial.active_semester),
         rooms: [],
         faculties: [],
       } : initial, { isVpaa, userDepartmentId: isVpaa ? null : Number(departmentId) });
@@ -110,6 +115,7 @@ export function useCalendarPrint({ isVpaa, departmentId, semesterId, meetings }:
       else preview.close();
     } catch (err) {
       preview.close();
+      if (printScope.signal.aborted) return;
       console.error('Error printing class schedule:', err);
       toast.error('Print Failed', 'Could not generate the class schedule PDF.');
     } finally {

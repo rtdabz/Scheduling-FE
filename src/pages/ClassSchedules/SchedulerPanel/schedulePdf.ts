@@ -33,6 +33,7 @@ export interface SchedulePdfInput {
   signatories?: ScheduleSignatories | null;
   /** History must never substitute today's officials for missing recorded names. */
   historicalDocument?: boolean;
+  historyVersionLabel?: string;
 }
 
 export const getSchedulePdfFilename = (input: SchedulePdfInput): string => {
@@ -46,7 +47,7 @@ export const getSchedulePdfFilename = (input: SchedulePdfInput): string => {
   const department = departmentIds.length === 1
     ? input.departments.find((entry) => Number(entry.id) === Number(departmentIds[0]))
     : null;
-  return buildExportFilename('pdf', input.courseAddition ? 'course-addition' : 'class-schedule',
+  return buildExportFilename('pdf', input.courseAddition ? 'course-addition' : 'class-schedule', input.historyVersionLabel,
     department?.department_code || department?.department_name || (departmentIds.length > 1 ? 'all-departments' : 'department'),
     input.activeSemester?.academic_year, input.activeSemester?.semester);
 };
@@ -132,7 +133,7 @@ export async function buildSchedulesPdf(inputs: SchedulePdfInput[]): Promise<Blo
   const doc = new PdfDocument({ orientation: "landscape", format: "a4" });
   const fonts = registerSystemPdfFonts(doc);
   const pageCount = () => (doc as JsPdfDocumentWithPageInfo).internal.getNumberOfPages();
-  const ranges: Array<[number, number]> = [];
+  const ranges: Array<{ first: number; last: number; version?: string }> = [];
   let drawnAny = false;
   for (const input of inputs) {
     const documentSections = orderedTargetSections(input);
@@ -145,10 +146,10 @@ export async function buildSchedulesPdf(inputs: SchedulePdfInput[]): Promise<Blo
       if (!first) first = pageCount();
       await drawSchedule(doc, table, fonts, input, sectionId, index === sectionIds.length - 1 ? documentSections : null);
     }
-    ranges.push([first, pageCount()]);
+    ranges.push({ first, last: pageCount(), version: input.historyVersionLabel });
   }
-  ranges.forEach(([first, last]) => {
-    for (let page = first; page <= last; page++) drawFooter(doc, fonts, page, page - first + 1, last - first + 1);
+  ranges.forEach(({ first, last, version }) => {
+    for (let page = first; page <= last; page++) drawFooter(doc, fonts, page, page - first + 1, last - first + 1, version);
   });
   return doc.output("blob");
 }
@@ -657,7 +658,7 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
   });
 }
 
-function drawFooter(doc: jsPDF, { hasSans }: PdfFonts, page: number, pageNumber: number, pageTotal: number): void {
+function drawFooter(doc: jsPDF, { hasSans }: PdfFonts, page: number, pageNumber: number, pageTotal: number, historyVersionLabel?: string): void {
   doc.setPage(page);
   const setFont = (style: "normal" | "bold" | "italic") => {
     try {
@@ -693,5 +694,6 @@ function drawFooter(doc: jsPDF, { hasSans }: PdfFonts, page: number, pageNumber:
   setFont("italic");
   doc.setFontSize(8.5);
   doc.setTextColor(100, 100, 100);
+  if (historyVersionLabel) doc.text(historyVersionLabel, 148.5, tableStartY + 5, { align: "center" });
   doc.text(`Page No.  ${pageNumber} of ${pageTotal}`, 282, tableStartY + 5, { align: "right" });
   }

@@ -1,6 +1,6 @@
 import { Eye, Pencil, Copy, CheckCircle2, Archive, BookOpen } from 'lucide-react';
 import type { Curriculum } from '../../types/curriculum';
-import { curriculumLifecycleBadge } from '../../types/curriculum';
+import { curriculumDeactivationBlockReason, curriculumLifecycleBadge } from '../../types/curriculum';
 import { GRID_CARD_HOVER } from '../../lib/cardStyles';
 import { buttonClass } from '../ui/buttonStyles';
 
@@ -45,8 +45,8 @@ export default function CurriculumCard({
 
   const lifecycleBadge = curriculumLifecycleBadge(curriculum);
   const scheduledSections = curriculum.scheduled_sections_count ?? 0;
-  const retirable = scheduledSections === 0;
-  const blockedReason = `${scheduledSections} section${scheduledSections === 1 ? '' : 's'} already ${scheduledSections === 1 ? 'has' : 'have'} a schedule plotted from this curriculum. Archive or clear those schedules first.`;
+  const canArchive = scheduledSections === 0;
+  const deactivationBlockReason = curriculumDeactivationBlockReason(curriculum);
 
   const deptLogo = curriculum.department?.logo;
 
@@ -155,12 +155,10 @@ export default function CurriculumCard({
             </button>
             <button
               onClick={handleStatusToggle}
-              disabled={curriculum.status === 'active' && !retirable}
+              disabled={Boolean(deactivationBlockReason)}
               title={
                 curriculum.status === 'active'
-                  ? retirable
-                    ? 'Withdraw this curriculum from service'
-                    : blockedReason
+                  ? deactivationBlockReason ?? 'Withdraw this curriculum from service'
                   : 'Publish this curriculum. Other active curricula in this department stay active — each year level chooses which one it follows.'
               }
               className={buttonClass({ variant: curriculum.status === 'active' ? 'dangerSoft' : 'successSoft', size: 'sm' })}
@@ -171,11 +169,11 @@ export default function CurriculumCard({
             {curriculum.status !== 'active' && (
               <button
                 onClick={() => onArchive(curriculum.id)}
-                disabled={!retirable}
+                disabled={!canArchive}
                 title={
-                  retirable
+                  canArchive
                     ? 'Archive this curriculum'
-                    : blockedReason
+                    : 'This curriculum has schedules linked to active sections.'
                 }
                 className={buttonClass({ variant: 'dangerSoft', size: 'sm' })}
               >

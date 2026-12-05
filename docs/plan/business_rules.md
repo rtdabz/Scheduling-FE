@@ -92,6 +92,14 @@ times, or rooms. The addition workflow applies to courses with no meeting in
 the affected section. Authorized room recovery and instructor reassignment
 follow their existing workflows.
 
+## Instructor teaching load
+
+Only the VPAA can edit instructor teaching loads. In Instructor Details, the
+**Edit load** action sets the maximum and overload units. Deload units come
+from the instructor's designations. Users with access to instructor records can
+still view teaching loads and history. Availability editing follows the
+existing instructor-assignment permissions.
+
 ## Academic period in live views and reports
 
 The Master Calendar, Sections, approval badge, and Department Management section
@@ -173,6 +181,17 @@ the action commits; a delivery failure never changes the action's response.
 Closing a room changes its availability institution-wide. Only bookings in the active
 period and enabled upcoming periods that have not ended are moved online for reassignment.
 Past and archived timetables keep their recorded room assignments.
+The Reassign Room Schedule form searches for replacements at each class's
+scheduled day and time. The **Transfer** action lets users choose an available
+room assigned to the classes’ department and preview it through the same checks.
+The room picker disables any room whose type fails to match a selected class.
+Choosing a room replaces the schedule list with that room's weekly timetable.
+The timetable highlights the selected classes and then shows the proposed
+placements still checked for transfer after preview.
+It flags overlapping transfers, room bookings, and loans, and shows conflicts
+reported by the preview.
+Returning to the list preserves the selected classes.
+Selecting a laboratory room displays its lab-only restriction before preview.
 
 Schedule restoration validates current scheduling rules and overlap conflicts
 under the semester lock. Required linked meeting groups restore as a unit;
@@ -208,6 +227,10 @@ pairs. A partial run can replace a selected course that remained unplaced when
 the user confirms the partial save. Other courses in that section keep their
 drafts. The separate Reset workflow still clears its explicitly selected
 sections.
+
+## Batch section creation
+
+**Add Sections** accepts a count for each selected year level in one program and active semester. Names use the same program name and each year’s number and letter sequence. For example, with `BSBA 2A` already in use, the next second-year section is `BSBA 2B`. The form previews each year and saves up to 50 sections in one transaction.
 
 ## Bulk section curriculum assignment
 
@@ -831,12 +854,16 @@ settings, persists rows or restores retired instructor recommendations.
 
 Restore validation also covers retained room home-program allocations and course teaching-department, teaching-program, and delegated-source program references. Restore those archived parents first; restoring a child must not silently discard its assignments.
 
+## Curriculum creation and activation
+
+Manual creation and document import both save new curricula as **Active**. Existing curricula keep their status and section assignments. Deactivation is a separate action from the Curriculum list. Only schedules plotted from the curriculum for active sections in the active academic semester block deactivation. Once the next semester is activated, an unused curriculum can be deactivated while its earlier schedules and section assignments are retained.
+
 ## Curriculum document import
 
 Implemented from [curriculum_document_import_plan](curriculum_document_import_plan.md). Routes: `GET/PUT /api/curriculum-import-settings`, `POST /api/curriculum-imports/validate`, `POST /api/curriculum-imports`, all behind `capability:curriculum.manage`; the UI is `/{secretary|director|program_head}/curriculum/import`.
 
-- Files (PDF with selectable text, CSV, XLSX, DOCX; 10 MiB, 50 PDF pages, 5,000 table rows) are read in the browser. The server receives the reviewed JSON draft and a client-declared SHA-256, not the file, so it validates domain integrity but cannot re-prove the draft against the source.
-- An import always creates a **new, deactivated** curriculum in the importer's department. Program heads import only into their own program. Activation and section assignment remain separate existing actions.
+- The curriculum uploader reads PDFs with selectable text and Excel workbooks (.xlsx) in the browser. The limits are 10 MiB per file, 50 pages per PDF, and 5,000 rows per table. The server receives the reviewed JSON draft and a client-declared SHA-256, not the file, so it validates domain integrity but cannot re-prove the draft against the source.
+- An import creates a **new, active** curriculum in the importer's department. Program Heads import only into their own program. Section assignment is a separate action.
 - The unique internal `curriculum.code` is assigned by the server and cannot be supplied (`metadata.code` is rejected): program code, then major if any, then the effective school year's start year (`BSIT-2020`); the department code replaces the program when none is selected; `-2`, `-3`, … is appended when taken. Validation previews it, and the commit assigns it again inside the transaction. The CMO number and series are stored separately. Manually created curricula keep their editable code.
 - Terms stay `1` First Semester, `2` Second Semester, `3` Summer. A term comes only from the document's own label or Summer heading, never from column order or code. An absent Summer is not created; an explicitly empty group is reported and not created.
 - Source values and reviewer values are kept separately. Every difference between them (code, title, credits), every extraction flag (look-alike codes, blank or merged numeric cells), every printed-versus-calculated group total mismatch, every group without a printed total, and every category override is a **required review**: import is blocked until the reviewer records a reason. Nothing is silently repaired or dropped.
@@ -846,7 +873,7 @@ Implemented from [curriculum_document_import_plan](curriculum_document_import_pl
 - Credits stay in whole units (the course schema is integer); fractional credits are rejected. New courses store credits in the legacy `lecture_hours`/`lab_hours`/`units` fields exactly as manual encoding does, so scheduling behaves identically. Per-placement minutes are frozen from the department's rates (`lecture_minutes = lec × rate`, `laboratory_minutes = lab × rate`; total credits are independent of minutes).
 - The scheduler still uses the legacy 60/180 minutes-per-unit derivation. Saving other rates is allowed, but every import under them must acknowledge that the recorded minutes are not yet used for scheduling.
 - A row describing total hours (for example `Practicum (486 hours)`) must have an explicit basis: `weekly` from credits, or `total_hours` (no weekly minutes). Both require review. Weekly hours are never inferred from total hours. The scheduler does not yet honour `total_hours`; such a course would still be scheduled from its credits, so it should not be scheduled until a supported basis exists.
-- The department Secretary or Director can open **Classification rules** from the Curriculum list or **Import settings** in the import wizard. Other `curriculum.manage` holders can read the settings. Saving replaces rates and rules atomically with an expected revision and rejects duplicate normalized values within each match type. Confirmation applies when a longer prefix sets a different category from a shorter prefix. The settings apply when a new course is saved or a draft import is revalidated.
+- **Import Curriculum** opens classification rules before file upload. The department Secretary or Director can edit the rules and conversion rates. Other `curriculum.manage` holders can review them and continue with the existing settings. The department office can still save settings when every program has a Program Head. In that case Program Heads handle imports. **Import settings** reopens the settings during the import. Saving replaces rates and rules atomically with an expected revision and rejects duplicate normalized values within each match type. Confirmation applies when a longer prefix sets a different category from a shorter prefix. Saving refreshes rule-based categories and default class hours in the current draft. Manual categories and custom rates take precedence. The server checks the current settings when users validate on **Review and import** and again when they confirm the import.
 - Commit reruns authorization and validation inside one transaction with the department row locked, rejects a changed settings revision or a changed draft/catalog fingerprint (409), and rolls back everything on any failure. A repeated `request_key` with the same body returns the recorded outcome; with a different body it conflicts.
 
 ## Person names: title and credentials

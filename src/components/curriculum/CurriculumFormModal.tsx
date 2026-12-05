@@ -112,7 +112,7 @@ export default function CurriculumFormModal({
       isOpen={isOpen}
       onClose={onClose}
       title={isEditMode ? 'Edit Curriculum' : 'Add New Curriculum'}
-      description={isEditMode ? 'Update the curriculum name, CMO number, and effective school year.' : 'Create the curriculum record, then add or import its courses.'}
+      description={isEditMode ? 'Update the curriculum name, CMO number, and effective school year.' : 'The curriculum starts active. Add its courses before assigning it to sections.'}
       closeOnOverlayClick={false}
       closeOnEscape={!isSubmitting}
       footer={<>

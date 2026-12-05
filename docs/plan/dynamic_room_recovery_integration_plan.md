@@ -96,9 +96,8 @@ The planner may calculate feasible candidates beyond a requesting user's editabl
 4. Block new placements in the closed room immediately. Do not wait for a successful replacement search.
 5. Notify affected owners after commit. Each owner opens the case and selects eligible groups.
 6. Search replacement rooms at existing times. Exclude the closed room and rooms without current access.
-7. If required, the user enables **Allow time changes** and runs a wider search.
-8. Display one or more complete plans, unresolved groups, required approvals, and explanations.
-9. Apply an explicitly selected validated plan atomically. Keep unresolved groups open for later recovery.
+7. Display one or more complete plans, unresolved groups, required approvals, and explanations.
+8. Apply an explicitly selected validated plan atomically. Keep unresolved groups open for later recovery.
 
 **Important distinction:** closing a room is a real availability change; applying replacements is a separate reviewed operation. Closing must remain possible even when no replacement exists.
 

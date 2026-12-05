@@ -1,4 +1,4 @@
-import type { NoteRun } from '../../types/curriculum';
+import type { CurriculumStatus, NoteRun } from '../../types/curriculum';
 
 export type ImportFormat = 'pdf' | 'csv' | 'xlsx' | 'docx';
 
@@ -219,7 +219,7 @@ export interface ValidationResult {
   settings_revision: number;
   settings: { lecture_minutes_per_unit: number; laboratory_minutes_per_unit: number };
   /** `code` is the server-assigned internal code preview; the commit may add a suffix if it is taken meanwhile. */
-  metadata: { code: string; program_id: number | null };
+  metadata: { code: string; program_id: number | null; status: CurriculumStatus };
   counts: { errors: number; notices: number; warnings: number };
   issues: ImportIssue[];
   changes: ImportChange[];
@@ -242,7 +242,7 @@ export interface ImportResult {
     cmo_series: number | null;
     program_id: number | null;
     effective_school_year: string;
-    status: string;
+    status: CurriculumStatus;
   };
   import_id: number;
   created_count: number;

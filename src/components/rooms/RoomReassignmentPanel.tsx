@@ -17,8 +17,11 @@ import {
 import Modal from '../ui/Modal';
 import ConfirmModal from '../ui/ConfirmModal';
 import Skeleton from '../ui/Skeleton';
+import { ModalNotice } from '../ui/ModalForm';
+import { modalControl, modalLabel } from '../ui/modalStyles';
 import SecretaryRoomTransferRequests from './SecretaryRoomTransferRequests';
 import RoomReassignmentHistory from './RoomReassignmentHistory';
+import RoomReassignmentTimetable from './RoomReassignmentTimetable';
 import RoomTransferRequests from './RoomTransferRequests';
 import UnsuccessfulTransfersModal from './UnsuccessfulTransfersModal';
 import api from '../../lib/api';
@@ -56,6 +59,60 @@ const RoomTypeIcon = ({ type }: { type?: string | null }) => {
   if (type === 'field') return <MapPin size={12} aria-hidden="true" className="shrink-0 text-slate-500" />;
   return <Presentation size={12} aria-hidden="true" className="shrink-0 text-slate-500" />;
 };
+
+function DepartmentRoomForm({ rooms, compatibleRoomIds, room, disabled, checking, onRoomChange, onPreview }: {
+  rooms: RecoveryRoom[];
+  compatibleRoomIds: ReadonlySet<number>;
+  room?: RecoveryRoom;
+  disabled: boolean;
+  checking: boolean;
+  onRoomChange: (roomId: number) => void;
+  onPreview: (roomId: number) => void;
+}) {
+  const isLaboratory = room?.room_type === 'laboratory';
+  const noMatch = compatibleRoomIds.size === 0;
+
+  return (
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (!disabled && room) onPreview(room.id);
+    }}>
+      <label htmlFor="transfer-destination-room" className={modalLabel}>Department room</label>
+      <select
+        id="transfer-destination-room"
+        value={room?.id ?? ''}
+        onChange={event => {
+          const roomId = Number(event.target.value);
+          if (compatibleRoomIds.has(roomId)) onRoomChange(roomId);
+        }}
+        aria-describedby={noMatch ? 'transfer-no-room-match' : isLaboratory ? 'transfer-laboratory-warning' : undefined}
+        required
+        disabled={disabled}
+        className={modalControl()}
+      >
+        <option value="" disabled>Select a room</option>
+        {rooms.map(room => (
+          <option key={room.id} value={room.id} disabled={!compatibleRoomIds.has(room.id)}>
+            {room.room_code} · {roomTypeLabel(room.room_type)}
+          </option>
+        ))}
+      </select>
+      {noMatch && (
+        <p id="transfer-no-room-match" role="status" className="transfer-meta text-amber-800">
+          No room matches all selected schedules. Change the selection or use Find suitable rooms.
+        </p>
+      )}
+      {isLaboratory && (
+        <ModalNotice tone="warning" role="alert" className="mt-2">
+          <span id="transfer-laboratory-warning">{room.room_code} is for laboratory classes only.</span>
+        </ModalNotice>
+      )}
+      <button type="submit" disabled={disabled || !room} className="transfer-button transfer-button-secondary">
+        {checking ? 'Checking room…' : 'Preview transfer'}
+      </button>
+    </form>
+  );
+}
 
 interface ScheduleRowProps {
   row: RecoverySchedule;
@@ -126,9 +183,6 @@ function ScheduleSelectionRow({ row, isSelected, isDisabled, restrictedNote, onT
         )}
         {row.temporarily_online && (
           <p className="transfer-meta">Meets online until a replacement room is approved</p>
-        )}
-        {row.status === 'faculty_assignment' && (
-          <p className="transfer-meta">Day/time changes allowed when enabled</p>
         )}
         {revisionRequired && (
           <p className="transfer-meta text-rose-700">Revision required</p>
@@ -429,12 +483,7 @@ function RoomReassignmentSkeleton({ showNotificationSkeleton }: { showNotificati
 
           <div className="transfer-workflow">
             <div className="transfer-finder">
-              <div className="flex items-center gap-2">
-                <Skeleton className="h-4 w-4 shrink-0 rounded" />
-                <Skeleton className="h-3.5 w-44 rounded" />
-              </div>
-              <Skeleton className="mt-2 h-3 w-full rounded" />
-              <Skeleton className="mt-1 h-3 w-3/4 rounded" />
+              <Skeleton className="h-3 w-4/5 rounded" />
               <Skeleton className="mt-2.5 h-[38px] w-full rounded-[7px]" />
             </div>
 
@@ -486,7 +535,8 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [loadedScope, setLoadedScope] = useState('');
   const [loadedActiveKey, setLoadedActiveKey] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
-  const [allowTime, setAllowTime] = useState(false);
+  const [roomPickerOpen, setRoomPickerOpen] = useState(false);
+  const [destinationRoomId, setDestinationRoomId] = useState<number | null>(null);
   const [plan, setPlan] = useState<RecoveryPlan | null>(null);
   const [groups, setGroups] = useState<string[]>([]);
   const [failuresOpen, setFailuresOpen] = useState(false);
@@ -516,6 +566,8 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     ? term?.is_active != null && !term.is_active : data.semester_id !== data.active_semester_id);
   const canEdit = hasStoredCapability('schedule.update') && data != null && loadedActiveKey === activeKey && !incidentTerm
     && data.schedules.some(row => row.can_reassign !== false);
+  const canSearch = canEdit && !busy && selected.length > 0 && Boolean(data?.semester_id);
+  const showRoomPicker = roomPickerOpen && canEdit;
   // Program ownership decides who reassigns: the Program Head for their program, the department
   // office (Secretary or Director) for programs without one. The backend checks every class.
   const isDepartmentOffice = isDepartmentOfficeRole(getStoredUser()?.role);
@@ -527,7 +579,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [previousScope, setPreviousScope] = useState(linkedScope);
   if (previousScope !== linkedScope) {
     setPreviousScope(linkedScope);
-    setPlan(null); setSelected([]); setGroups([]); setMessage(''); setAllowTime(false); setFailuresOpen(false);
+    setPlan(null); setSelected([]); setGroups([]); setMessage(''); setFailuresOpen(false);
     if (!open) setHistoryOpen(false);
   }
   useEffect(() => {
@@ -550,6 +602,8 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       // Reuse the just-fetched list when opening the modal. Source changes always invalidate it.
       const cached = loaded.current?.key === activeKey && Date.now() - loaded.current.at < 10000 ? loaded.current.data : null;
       setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setError(''); setSelected([]);
+      setRoomPickerOpen(false);
+      setDestinationRoomId(null);
       const load = async () => {
         // The API detects the active semester. Only a verified incident can select an older term.
         let data = cached;
@@ -626,7 +680,12 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       if ((confirmSubmit || requestsOpen || failuresOpen) && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
   }, [open, confirmSubmit, requestsOpen, failuresOpen, historyOpen]);
-  const invalidate = () => { setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setGroups([]); setMessage(''); ++requestVersion.current; };
+  const clearPlan = () => { setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setGroups([]); setMessage(''); ++requestVersion.current; };
+  const invalidate = () => {
+    clearPlan();
+    setRoomPickerOpen(false);
+    setDestinationRoomId(null);
+  };
   const close = () => {
     if (busy || confirmSubmit || requestsOpen || failuresOpen || historyOpen) return;
     setParams(current => {
@@ -635,12 +694,16 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       return next;
     }, { replace: true });
   };
-  const preview = async () => {
-    if (!canEdit || !selected.length || selected.some(id => !data?.schedules.some(row => row.id === id && row.can_reassign !== false))) return;
+  const preview = async (destinationRoomIds: number[] = []) => {
+    if (!canSearch || selected.some(id => !data?.schedules.some(row => row.id === id && row.can_reassign !== false))) return;
     const version = ++requestVersion.current;
     setBusy(true); setError(''); setPlan(null); setMessage(''); setFailuresOpen(false);
     try {
-      const { data } = await api.post<RecoveryPlan>('/room-recovery/preview', { schedule_ids: selected, destination_room_ids: [], allow_time_changes: allowTime });
+      const { data } = await api.post<RecoveryPlan>('/room-recovery/preview', {
+        schedule_ids: selected,
+        destination_room_ids: destinationRoomIds,
+        allow_time_changes: false,
+      });
       if (version === requestVersion.current) { setPlan(data); setGroups(data.groups.map(group => group.key)); }
     } catch (error) { if (version === requestVersion.current) setError(recoveryError(error)); }
     finally { setBusy(false); }
@@ -677,6 +740,15 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     [unresolvedRecords],
   );
   const affected = data?.schedules.filter(row => row.needs_attention) ?? [];
+  const selectedSchedules = data?.schedules.filter(row => selected.includes(row.id)) ?? [];
+  const departmentId = selectedSchedules[0]?.department_id;
+  const departmentRooms = showRoomPicker && departmentId != null && selectedSchedules.every(row => row.department_id === departmentId)
+    ? (data?.rooms ?? []).filter(room => room.department_id === departmentId && room.status === 'available')
+    : [];
+  const compatibleRoomIds = new Set(departmentRooms
+    .filter(room => selectedSchedules.every(schedule => (schedule.required_room_type ?? schedule.meeting_type) === room.room_type))
+    .map(room => room.id));
+  const destinationRoom = departmentRooms.find(room => room.id === destinationRoomId && compatibleRoomIds.has(room.id));
   const eligibleIds = affected
     .filter(row => !row.pending_transfer_id && row.can_reassign !== false)
     .map(row => row.id);
@@ -707,6 +779,20 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const termName = term?.semester === '2nd' ? 'Second Semester' : term?.semester === '1st' ? 'First Semester' : term?.semester;
   // Draft schedules are reassigned immediately; submitted ones are routed to Dean and VPAA. The server makes the final split.
   const chosen = plan?.groups.filter(group => groups.includes(group.key)) ?? [];
+  const transferMeetings = !plan ? selectedSchedules : chosen.flatMap(group => group.after.filter(row => {
+    if (row.room_id !== destinationRoom?.id || row.mode === 'online') return false;
+    const before = group.before.find(item => item.id === row.id);
+    return before && (before.room_id !== row.room_id || meetingTime(before) !== meetingTime(row) || before.mode !== row.mode);
+  }));
+  const labelTransferMeeting = (row: Pick<RecoveryMeeting, 'id' | 'day' | 'start_time' | 'end_time'>) => {
+    const source = meeting(row.id);
+    return {
+      id: row.id, day: row.day, start_time: row.start_time, end_time: row.end_time,
+      label: source ? `${source.course} ${source.section}` : 'Linked meeting',
+    };
+  };
+  const unresolvedIds = new Set(plan?.unresolved.flatMap(item => item.schedule_ids));
+  const previewConflicts = [...new Set(plan?.unresolved.filter(item => item.reason_code?.includes('conflict')).map(item => item.reason))];
   const applyCount = chosen.filter(group => recoveryGroupWorkflow(group) === 'apply').length;
   const approvalCount = chosen.length - applyCount;
   const workflow = applyCount === 0 ? 'approval' : approvalCount === 0 ? 'apply' : 'mixed';
@@ -773,7 +859,29 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
         {data && !loading && !isDepartmentOffice && <RoomTransferRequests transfers={data.transfers ?? []} />}
         {data && !loading && (
           <div className="transfer-layout">
-            <section aria-label="Schedules" className="transfer-schedules">
+            {destinationRoom ? (
+              <section aria-label="Destination room" className="transfer-schedules">
+                <div className="transfer-panel-toolbar flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">{destinationRoom.room_code} timetable</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="transfer-selection-count tabular-nums">{selected.length} selected</span>
+                    <button type="button" className="transfer-toolbar-btn" disabled={busy} onClick={() => setDestinationRoomId(null)}>
+                      Back to schedules
+                    </button>
+                  </div>
+                </div>
+                <RoomReassignmentTimetable
+                  key={`${data.semester_id}:${destinationRoom.id}`}
+                  roomId={destinationRoom.id}
+                  roomName={destinationRoom.room_code}
+                  semesterId={data.semester_id}
+                  transfers={transferMeetings.map(labelTransferMeeting)}
+                  blockedTransfers={selectedSchedules.filter(row => unresolvedIds.has(row.id)).map(labelTransferMeeting)}
+                  previewConflicts={previewConflicts}
+                  previewed={plan !== null}
+                />
+              </section>
+            ) : <section aria-label="Schedules" className="transfer-schedules">
               <div className="transfer-panel-toolbar">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -855,7 +963,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                 <Info size={14} aria-hidden="true" />
                 <span>Lab classes need a lab. Locked schedules require revision. Classes moved online by a room closure return to face-to-face after final approval.</span>
               </p>
-            </section>
+            </section>}
 
             <section aria-label="Review proposed room schedule reassignments" className="transfer-review">
               <div className="transfer-panel-toolbar">
@@ -908,30 +1016,50 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
 
               <div role="group" aria-label="Room schedule reassignment actions" className="transfer-workflow">
                 <div className="transfer-finder">
-                  <label className="transfer-time-option">
-                    <input
-                      type="checkbox"
-                      disabled={busy || !canEdit}
-                      checked={allowTime}
-                      onChange={event => { invalidate(); setAllowTime(event.target.checked); }}
-                    />
-                    <span>Allow day and time changes</span>
-                  </label>
                   <p className="transfer-meta">
-                    Searches permitted days and times (including Sunday only when department policy allows) while keeping linked schedules and instructors conflict-free.
+                    Searches for available rooms at each class’s scheduled day and time.
                   </p>
                   {!canEdit && (
                     <p className="transfer-meta text-rose-700">View only. Only schedules belonging to programs you manage can be reassigned.</p>
                   )}
-                  <button
-                    type="button"
-                    disabled={busy || !canEdit || !selected.length || !data.semester_id}
-                    onClick={preview}
-                    className={`transfer-button ${plan && plan.groups.length > 0 ? 'transfer-button-secondary' : 'transfer-button-primary'}`}
-                  >
-                    {busy && !plan ? <LoaderCircle size={16} className="transfer-spinner" aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
-                    <span>{busy && !plan ? 'Finding rooms…' : 'Find suitable rooms'}</span>
-                  </button>
+                  <div className="flex flex-wrap gap-x-2">
+                    <button
+                      type="button"
+                      disabled={!canSearch}
+                      onClick={() => { setRoomPickerOpen(false); setDestinationRoomId(null); void preview(); }}
+                      className={`transfer-button grow basis-48 ${plan && plan.groups.length > 0 ? 'transfer-button-secondary' : 'transfer-button-primary'}`}
+                    >
+                      {busy && !plan && !roomPickerOpen ? <LoaderCircle size={16} className="transfer-spinner" aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
+                      <span>{busy && !plan && !roomPickerOpen ? 'Finding rooms…' : 'Find suitable rooms'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canSearch}
+                      aria-expanded={showRoomPicker}
+                      aria-controls={showRoomPicker ? 'transfer-room-picker' : undefined}
+                      onClick={() => { setRoomPickerOpen(value => !value); setDestinationRoomId(null); }}
+                      className="transfer-button transfer-button-secondary grow basis-28"
+                    >
+                      <ArrowRight size={16} aria-hidden="true" /> Transfer
+                    </button>
+                  </div>
+                  {showRoomPicker && (
+                    <div id="transfer-room-picker" className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      {departmentRooms.length === 0 ? (
+                        <p role="status" className="transfer-meta">No available rooms are assigned to the selected department.</p>
+                      ) : (
+                        <DepartmentRoomForm
+                          rooms={departmentRooms}
+                          compatibleRoomIds={compatibleRoomIds}
+                          room={destinationRoom}
+                          disabled={!canSearch}
+                          checking={busy && !plan}
+                          onRoomChange={roomId => { clearPlan(); setError(''); setDestinationRoomId(roomId); }}
+                          onPreview={roomId => void preview([roomId])}
+                        />
+                      )}
+                    </div>
+                  )}
                   {!selected.length && affected.length > 0 && (
                     <p className="transfer-meta text-amber-800">Select at least one schedule to find rooms.</p>
                   )}

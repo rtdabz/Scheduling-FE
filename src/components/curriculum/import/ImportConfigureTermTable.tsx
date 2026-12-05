@@ -1,8 +1,10 @@
 import { Clock3, Pencil } from 'lucide-react';
-import { COURSE_CATEGORY_TONES } from '../courseCategoryStyles';
+import CourseCategoryBadge from '../CourseCategoryBadge';
+import { COURSE_CATEGORY_LABELS } from '../courseCategoryStyles';
 import { HIGHLIGHT_CLASSES } from '../../../lib/curriculumImport/sheetNavigation';
 import { CONFIGURE_STATUS_LABELS, configureStatus, type ConfigureStatus } from '../../../lib/curriculumImport/configureStatus';
-import type { CourseCategory, DraftRow, ImportIssue, ImportSettings, ResolvedRow } from '../../../lib/curriculumImport/types';
+import type { ClassificationRule, DraftRow, ImportIssue, ImportSettings, ResolvedRow } from '../../../lib/curriculumImport/types';
+import { buttonClass } from '../../ui/buttonStyles';
 import { TABLE_HEAD, TABLE_HEAD_ROW } from '../../ui/tableStyles';
 
 interface ImportConfigureTermTableProps {
@@ -11,23 +13,16 @@ interface ImportConfigureTermTableProps {
   showPlacement: boolean;
   issuesByRow: Map<string, ImportIssue[]>;
   resolved: Map<string, ResolvedRow>;
-  validated: boolean;
+  rulesByRow: ReadonlyMap<string, ClassificationRule | undefined>;
   settings: ImportSettings | null;
   selected: Set<string>;
   onToggleSelected: (rowIds: string[], selected: boolean) => void;
-  onChange: (rowId: string, patch: Partial<DraftRow>) => void;
   onOpenRow: (rowId: string) => void;
   /** Opens Edit Hours per Unit for a course; without it the hours are shown read-only. */
   onEditHours?: (rowId: string) => void;
 }
 
-const CATEGORY_LABELS: Record<CourseCategory, string> = { major: 'Major', minor: 'Minor' };
-
-const control = 'h-8 w-full rounded-md border px-1.5 text-[12.5px] focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
-const neutral = 'border-border bg-white text-text hover:border-muted/50';
-const bad = 'border-red-300 bg-red-50/60 text-text';
 const STATUS_TONE: Record<ConfigureStatus, string> = {
-  unchecked: 'text-muted',
   invalid: 'font-bold text-red-700',
   needs_category: 'font-bold text-[#7a5410]',
   override: 'font-semibold text-primary',
@@ -37,38 +32,28 @@ const STATUS_TONE: Record<ConfigureStatus, string> = {
 
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 2 })} h`;
 
-/**
- * Where the category comes from: the department rule, the reviewer, or nothing yet. After an edit the check is out
- * of date, but the rule it found still says what an untouched course will be saved as.
- */
-const statusText = (status: ConfigureStatus, row: DraftRow, rule: ResolvedRow['rule']) => {
-  const ruleText = rule ? `By rule · ${rule.match_kind === 'exact' ? 'Exact code ' : ''}${rule.match_value}` : null;
-  const overrideText = rule && row.category && rule.category !== row.category ? `Overrides ${CATEGORY_LABELS[rule.category]} rule` : null;
-  if (status === 'rule') return ruleText ?? CONFIGURE_STATUS_LABELS.rule;
-  if (status === 'override') return overrideText ?? CONFIGURE_STATUS_LABELS.override;
-  if (status === 'unchecked') return row.category ? overrideText ?? 'Set manually' : ruleText ?? 'Rule after validation';
+const statusText = (status: ConfigureStatus, rule?: ClassificationRule) => {
+  if (status === 'rule' && rule) return `By rule · ${rule.match_kind === 'exact' ? 'Exact code ' : ''}${rule.match_value}`;
+  if (status === 'override' && rule) return `Overrides ${COURSE_CATEGORY_LABELS[rule.category]} rule`;
   return CONFIGURE_STATUS_LABELS[status];
 };
 
-function CourseRow({ row, showPlacement, issues, resolvedRow, validated, settings, isSelected, onToggleSelected, onChange, onOpen, onEditHours }: {
+function CourseRow({ row, showPlacement, issues, resolvedRow, rule, settings, isSelected, onToggleSelected, onOpen, onEditHours }: {
   row: DraftRow;
   showPlacement: boolean;
   issues: ImportIssue[];
   resolvedRow: ResolvedRow | undefined;
-  validated: boolean;
+  rule: ClassificationRule | undefined;
   settings: ImportSettings | null;
   isSelected: boolean;
   onToggleSelected: (rowIds: string[], selected: boolean) => void;
-  onChange: (rowId: string, patch: Partial<DraftRow>) => void;
   onOpen: () => void;
   onEditHours?: () => void;
 }) {
   const id = row.row_id;
   const code = row.code.trim() || id;
-  const rule = resolvedRow?.rule ?? null;
-  const status = configureStatus(row, resolvedRow, issues, validated);
+  const status = configureStatus(row, rule, issues);
   const effective = row.category ?? rule?.category ?? null;
-  const manual = row.category !== null;
   const catalog = resolvedRow?.catalog;
   const errorIssues = issues.filter((issue) => issue.severity === 'error');
   const errors = errorIssues.length;
@@ -85,14 +70,7 @@ function CourseRow({ row, showPlacement, issues, resolvedRow, validated, setting
         <input type="checkbox" aria-label={`Select ${code}`} checked={isSelected} onChange={(event) => onToggleSelected([id], event.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
       </td>
       <td className="py-1.5 pl-1.5 pr-2 leading-snug">
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-label={`Open ${code}${errors ? `, ${errors} error${errors === 1 ? '' : 's'}` : ''}`}
-          className="rounded text-left text-[13px] font-bold text-text underline-offset-2 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          {code}
-        </button>
+        <span className="text-[13px] font-bold text-text">{code}</span>
         <span className="block truncate text-xs text-muted" title={row.title}>{row.title}</span>
         {showPlacement && <span className="block text-[11px] font-semibold text-red-700">No valid year or term</span>}
         {otherErrors.map((issue) => <span key={issue.key} className="block text-[11px] font-semibold leading-snug text-red-700">{issue.message}</span>)}
@@ -104,19 +82,14 @@ function CourseRow({ row, showPlacement, issues, resolvedRow, validated, setting
         )}
       </td>
       <td className="py-1.5 pr-2">
-        <select
-          aria-label={`Category for ${code}`}
-          value={row.category ?? ''}
-          onChange={(event) => onChange(id, { category: (event.target.value || null) as DraftRow['category'] })}
-          className={`${control} ${status === 'needs_category' || (validated && !effective) ? bad : effective ? `font-semibold ${COURSE_CATEGORY_TONES[effective]}` : neutral}`}
-        >
-          <option value="">{rule ? `${CATEGORY_LABELS[rule.category]} (rule)` : validated ? 'Choose…' : 'Department rule'}</option>
-          <option value="major">Major</option>
-          <option value="minor">Minor</option>
-        </select>
-        <span className={`mt-0.5 flex items-center gap-1 truncate text-[11px] ${errors > 0 && status === 'needs_category' ? 'font-bold text-red-700' : STATUS_TONE[status]}`}>
-          {manual && <Pencil size={10} aria-hidden="true" className="shrink-0" />}
-          <span className="truncate">{statusText(status, row, rule)}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {effective && <CourseCategoryBadge category={effective} />}
+          <button type="button" data-edit-course onClick={onOpen} aria-label={`Edit course ${code}`} aria-haspopup="dialog" className={buttonClass({ variant: 'accentSoft', size: 'xs' })}>
+            <Pencil size={12} aria-hidden="true" /> Edit
+          </button>
+        </div>
+        <span className={`mt-0.5 block text-[11px] ${errors > 0 && status === 'needs_category' ? 'font-bold text-red-700' : STATUS_TONE[status]}`}>
+          {statusText(status, rule)}
         </span>
       </td>
       <td className="py-1.5 pr-2.5 text-right tabular-nums max-sm:col-start-2 max-sm:flex max-sm:items-baseline max-sm:gap-1.5 max-sm:pl-1.5 max-sm:pt-0 max-sm:text-left">
@@ -124,7 +97,7 @@ function CourseRow({ row, showPlacement, issues, resolvedRow, validated, setting
           const content = (
             <>
               <span className="flex items-center justify-end gap-1 text-[13px] font-bold text-text max-sm:justify-start">
-                {customHours && <Pencil size={10} className="shrink-0 text-primary" aria-hidden="true" />}
+                {(onEditHours || customHours) && <Pencil size={10} className="shrink-0 text-primary" aria-hidden="true" />}
                 {hours(lecture + lab)}
               </span>
               <span className={`block text-[11px] ${customHours ? 'font-semibold text-primary' : 'text-muted'}`} title={`${hours(lecture)} lecture, ${hours(lab)} laboratory`}>
@@ -154,7 +127,7 @@ function CourseRow({ row, showPlacement, issues, resolvedRow, validated, setting
  * Configure's term table: what each course is saved as. The category shows the department rule's answer until the
  * reviewer picks one, and a picked category is marked as set by hand; validation never replaces it.
  */
-export default function ImportConfigureTermTable({ headingId, rows, showPlacement, issuesByRow, resolved, validated, settings, selected, onToggleSelected, onChange, onOpenRow, onEditHours }: ImportConfigureTermTableProps) {
+export default function ImportConfigureTermTable({ headingId, rows, showPlacement, issuesByRow, resolved, rulesByRow, settings, selected, onToggleSelected, onOpenRow, onEditHours }: ImportConfigureTermTableProps) {
   return (
     // Below the sm breakpoint each row wraps onto two lines (hours under the course), so a phone needs no sideways scrolling.
     <div className="sm:overflow-x-auto">
@@ -170,7 +143,7 @@ export default function ImportConfigureTermTable({ headingId, rows, showPlacemen
             <th scope="col" className="py-1.5 pl-2.5 pr-0"><span className="sr-only">Select</span></th>
             <th scope="col" className="py-1.5 pl-1.5 pr-2">Course</th>
             <th scope="col" className="py-1.5 pr-2">Category</th>
-            <th scope="col" className="py-1.5 pr-2.5 text-right" title="Weekly class time from lecture and laboratory units. Edit hours per unit in Edit table.">
+            <th scope="col" className="py-1.5 pr-2.5 text-right" title="Select a course’s weekly hours to edit its hours per unit.">
               <span className="inline-flex items-center gap-1"><Clock3 size={11} aria-hidden="true" />Hrs/wk</span>
             </th>
           </tr>
@@ -185,11 +158,10 @@ export default function ImportConfigureTermTable({ headingId, rows, showPlacemen
               showPlacement={showPlacement}
               issues={issuesByRow.get(row.row_id) ?? []}
               resolvedRow={resolved.get(row.row_id)}
-              validated={validated}
+              rule={rulesByRow.get(row.row_id)}
               settings={settings}
               isSelected={selected.has(row.row_id)}
               onToggleSelected={onToggleSelected}
-              onChange={onChange}
               onOpen={() => onOpenRow(row.row_id)}
               onEditHours={onEditHours ? () => onEditHours(row.row_id) : undefined}
             />

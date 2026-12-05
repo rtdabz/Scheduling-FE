@@ -19,7 +19,6 @@ import {
   BookPlus,
   Printer,
   FileUp,
-  Settings2,
 } from 'lucide-react';
 import {
   useReactTable,
@@ -40,18 +39,12 @@ import TableActionButton from '../../components/ui/TableActionButton';
 import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
 import type { Curriculum } from '../../types/curriculum';
-import { curriculumLifecycleBadge } from '../../types/curriculum';
+import { curriculumDeactivationBlockReason, curriculumLifecycleBadge } from '../../types/curriculum';
 import { curriculumService } from '../../services/curriculum/curriculumService';
-import { curriculumImportService } from '../../services/curriculum/curriculumImportService';
-import ImportSettingsModal from '../../components/curriculum/import/ImportSettingsModal';
-import type { ImportSettings } from '../../lib/curriculumImport/types';
-import { apiErrorMessage } from '../../lib/apiError';
-import { invalidateCacheGroups } from '../../lib/cacheGroups';
 import { printCurriculum } from '../../lib/curriculumPrintable';
 import { useToast } from '../../context/ToastContext';
 import { canAuthorCurriculum } from '../../lib/curriculumAccess';
-import { getStoredUserDepartmentId, hasStoredCapability, isDepartmentOfficeUser, officeManagesNoProgram, PROGRAM_HEAD_MANAGED_MESSAGE } from '../../lib/storedUser';
-import { useProgramAccess } from '../../hooks/useProgramAccess';
+import { getStoredUserDepartmentId, hasStoredCapability } from '../../lib/storedUser';
 import CurriculumReviewPage from './CurriculumReviewPage';
 import { isDepartmentOfficeRole } from '../../lib/roles';
 
@@ -74,8 +67,6 @@ export default function CurriculumListPage() {
 }
 
 function CurriculumManagePage() {
-  const access = useProgramAccess();
-  const importRestricted = isDepartmentOfficeUser(access.user) && (!access.ready || officeManagesNoProgram(access.user));
   const navigate = useNavigate();
   const { toast } = useToast();
   const {
@@ -102,19 +93,6 @@ function CurriculumManagePage() {
   );
 
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
-  const [classificationSettings, setClassificationSettings] = useState<ImportSettings | null>(null);
-  const [loadingSettings, setLoadingSettings] = useState(false);
-
-  const openClassificationSettings = async () => {
-    setLoadingSettings(true);
-    try {
-      setClassificationSettings(await curriculumImportService.getSettings());
-    } catch (error) {
-      toast.error('Could not load classification rules', apiErrorMessage(error, 'Try opening curriculum settings again.'));
-    } finally {
-      setLoadingSettings(false);
-    }
-  };
   // `?view=archived` (linked from the system Archive) opens archived curricula; restoring stays permission-gated.
   const [searchParams, setSearchParams] = useSearchParams();
   const [isArchiveOpen, setIsArchiveOpen] = useState(() => searchParams.get('view') === 'archived');
@@ -266,6 +244,7 @@ function CurriculumManagePage() {
           const item = row.original;
           const curriculumPath = curriculumPathFor(item.id);
           const canAuthor = canManageCurriculum && canAuthorCurriculum(item);
+          const deactivationBlockReason = curriculumDeactivationBlockReason(item);
           return (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
               <TableActionButton
@@ -320,6 +299,8 @@ function CurriculumManagePage() {
                       <TableActionButton
                         label={item.status === 'active' ? 'Deactivate' : 'Activate'}
                         variant={item.status === 'active' ? 'success' : 'danger'}
+                        disabled={Boolean(deactivationBlockReason)}
+                        title={deactivationBlockReason ?? (item.status === 'active' ? 'Deactivate' : 'Activate')}
                         onClick={() =>
                           handleStatusChange(item.id, item.status === 'active' ? 'deactivated' : 'active')
                         }
@@ -397,7 +378,7 @@ function CurriculumManagePage() {
       if (loadError) return [{ id: 'unavailable', element: '#curriculum-list', title: 'Curricula could not be refreshed', description: 'The list may be missing or outdated. Reload this page to retry before relying on its status or editing a curriculum.' }];
       return [
         { id: 'browse', element: '#curriculum-list', title: curriculumList.length ? 'Review existing curricula' : 'No curricula match', description: curriculumList.length ? 'Review the current List or Grid results and open View to inspect courses. Status, search and other filters affect these results.' : 'Clear the current filters or search to look for existing curricula. Import or creation is available only with management access.' },
-        ...(!canManageCurriculum ? [] : importsOnly ? [{ id: 'import', element: '#curriculum-import-button', title: 'Import on the next page', description: 'Import Curriculum opens a separate page for PDF, CSV, XLSX or DOCX files. Finish this guide before opening it, then review and confirm the parsed curriculum there. Opening that page does not import or save a file.' }] : [
+        ...(!canManageCurriculum ? [] : importsOnly ? [{ id: 'import', element: '#curriculum-import-button', title: 'Review the classification rules first', description: 'Import Curriculum opens a separate page where you review the classification rules. If you have import access, continue to upload a PDF or Excel (.xlsx) file and review the curriculum details.' }] : [
           { id: 'open-form', element: '#curriculum-create-button', action: 'click' as const, isSatisfied: () => document.querySelector('#curriculum-form') !== null, taskHint: 'Open Create Curriculum to review the required fields.', title: 'Review the creation form', description: 'Opening the form does not save a curriculum.' },
           ...formSteps,
         ]),
@@ -484,24 +465,12 @@ function CurriculumManagePage() {
                 <Archive size={15} />
                 <span>Archive</span>
               </button>
-              {isDepartmentOffice && (
-                <button
-                  type="button"
-                  onClick={() => void openClassificationSettings()}
-                  disabled={loadingSettings}
-                  className="border border-[#5A1220] text-[#5A1220] hover:bg-[#5A1220]/5 px-5 py-2.5 rounded-xl transition-all duration-200 flex items-center justify-center gap-1.5 font-bold text-xs shadow-md cursor-pointer whitespace-nowrap disabled:opacity-50"
-                >
-                  <Settings2 size={15} aria-hidden="true" />
-                  <span>{loadingSettings ? 'Loading settings…' : 'Classification rules'}</span>
-                </button>
-              )}
               {userRole !== 'vpaa' && (
                 <button
                   id="curriculum-import-button"
                   onClick={() => navigate(`/${userRole}/curriculum/import`)}
-                  disabled={importRestricted}
-                  className="bg-gradient-to-r from-[#5A1220] to-[#8a2434] text-white hover:from-[#410b15] hover:to-[#5A1220] hover:scale-[1.02] px-5 py-2.5 rounded-xl transition-all duration-200 flex items-center justify-center gap-1.5 font-bold text-xs shadow-md cursor-pointer whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50"
-                  title={importRestricted ? PROGRAM_HEAD_MANAGED_MESSAGE : 'Import a curriculum from a PDF, CSV, XLSX, or DOCX file'}
+                  className="bg-gradient-to-r from-[#5A1220] to-[#8a2434] text-white hover:from-[#410b15] hover:to-[#5A1220] hover:scale-[1.02] px-5 py-2.5 rounded-xl transition-all duration-200 flex items-center justify-center gap-1.5 font-bold text-xs shadow-md cursor-pointer whitespace-nowrap"
+                  title="Review classification rules and import a curriculum"
                 >
                   <FileUp size={15} />
                   <span>Import Curriculum</span>
@@ -606,18 +575,6 @@ function CurriculumManagePage() {
           />
         )}
       </div>
-
-      {classificationSettings && (
-        <ImportSettingsModal
-          settings={classificationSettings}
-          onClose={() => setClassificationSettings(null)}
-          onSaved={() => {
-            setClassificationSettings(null);
-            invalidateCacheGroups('settings', 'curriculum');
-            toast.success('Settings saved', 'Classification rules apply to new courses.');
-          }}
-        />
-      )}
 
       <CurriculumFormModal
         isOpen={isFormModalOpen}

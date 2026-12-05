@@ -100,6 +100,30 @@ describe('Rooms component', () => {
     expect(await screen.findByText('Main Bldg')).toBeDefined();
   });
 
+  it('gets the room owner’s print logo from the initial-data department directory', async () => {
+    sessionStorage.setItem('user', JSON.stringify({ id: 1, role: 'vpaa' }));
+    const owner = { id: 2, department_code: 'CBA', department_name: 'College of Business Administration' };
+    const logo = '/api/departments/2/logo?v=room-owner';
+    get.mockImplementation((url: string) => Promise.resolve({ data: url === '/initial-data' ? {
+      rooms: [{ id: 1, room_code: 'BA 201', building: 'Building 1', room_type: 'lecture', status: 'available', department_id: owner.id, department: owner }],
+      departments: [
+        { id: 1, department_code: 'CIT', department_name: 'College of Information Technology', logo: '/api/departments/1/logo?v=other' },
+        { ...owner, logo },
+      ],
+      schedules: [],
+      active_semester: { id: 1 },
+    } : [] }));
+
+    render(<MemoryRouter><Rooms /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Building 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'View details of BA 201' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Classroom Details' });
+    const printedLogo = await within(dialog).findByAltText('College of Business Administration logo');
+    expect(printedLogo.closest('.room-print-title')).toBeTruthy();
+    expect(printedLogo.getAttribute('src')).toBe(logo);
+  });
+
   it.each(['dean', 'vpaa'])('uses only published classes for %s Facilities occupancy and both room views', async (role) => {
     const departmentId = role === 'dean' ? 1 : null;
     sessionStorage.setItem('user', JSON.stringify({ id: 1, role, department_id: departmentId }));

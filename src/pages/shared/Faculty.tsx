@@ -262,8 +262,7 @@ export default function Faculty() {
   const isVpaa = userRole === 'vpaa';
   const isProgramHead = userRole === 'program_head';
   const canManageFaculty = isVpaa;
-  const canEditLoad = isVpaa || hasStoredCapability('schedule.assign_instructor');
-  const canEditAvailability = !isVpaa && canEditLoad;
+  const canEditAvailability = !isVpaa && hasStoredCapability('schedule.assign_instructor');
 
   const isInstructorsPath = window.location.pathname.includes('instructors');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -569,9 +568,6 @@ export default function Faculty() {
       profile_picture: profilePicture,
       max_units: maxUnits,
       overload_units: overloadUnits,
-      ...(!isVpaa ? {
-        deload_units: deloadUnits,
-      } : {}),
     };
 
     try {
@@ -1151,7 +1147,7 @@ export default function Faculty() {
           faculty={currentDetailsFaculty ?? detailsFaculty}
           teachingLoadUnavailable={!currentDetailsFaculty}
           onClose={() => setIsDetailsModalOpen(false)}
-          onEditLoad={canEditLoad && !canManageFaculty ? () => setLoadEditorFaculty(detailsFaculty) : undefined}
+          onEditLoad={isVpaa && currentDetailsFaculty ? () => setLoadEditorFaculty(currentDetailsFaculty) : undefined}
           canEditAvailability={canEditAvailability}
           onNotify={(kind, title, message) =>
             kind === 'success' ? toast.success(title, message) : toast.error(title, message)
@@ -1159,7 +1155,7 @@ export default function Faculty() {
         />
       )}
 
-      {isModalOpen && (
+      {canManageFaculty && isModalOpen && (
         <Modal
           isOpen
           onClose={() => setIsModalOpen(false)}
@@ -1457,33 +1453,6 @@ export default function Faculty() {
                   </div>
                 )}
 
-                {!isVpaa && (
-                  <>
-                    <div>
-                      <label className={modalLabel}>
-                        Deload Units
-                      </label>
-                      <NumberInput
-                        value={deloadUnits}
-                        onChange={(e) => setDeloadUnits(Number(e.target.value))}
-                        min="0"
-                        className={modalControl()}
-                      />
-                    </div>
-                    <div>
-                      <label className={modalLabel}>
-                        Overload Units
-                      </label>
-                      <NumberInput
-                        value={overloadUnits}
-                        onChange={(e) => setOverloadUnits(Number(e.target.value))}
-                        min="0"
-                        className={modalControl()}
-                      />
-                    </div>
-                  </>
-                )}
-
                 <div className={isVpaa ? '' : 'sm:col-span-2'}>
                   <label className={modalLabel}>
                     Program / Major
@@ -1512,7 +1481,7 @@ export default function Faculty() {
         </Modal>
       )}
 
-      {loadEditorFaculty && (
+      {isVpaa && loadEditorFaculty && (
         <FacultyLoadEditorModal
           faculty={loadEditorFaculty}
           onClose={() => setLoadEditorFaculty(null)}

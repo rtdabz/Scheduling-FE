@@ -1,26 +1,25 @@
 import { buttonClass } from '../../ui/buttonStyles';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import DataTable from '../../ui/DataTable';
 import { useDataTable } from '../../ui/useDataTable';
 import { TERM_LABELS } from '../../../lib/curriculumImport/normalize';
-import { rowHasProblem } from '../../../lib/curriculumImport/draft';
-import { Pencil } from 'lucide-react';
-import type { DraftRow, ExtractionFlag, ImportIssue, ImportSettings, PlacementTerm } from '../../../lib/curriculumImport/types';
+import { rowHasProblem, totalsDiffer, type GroupTotals } from '../../../lib/curriculumImport/draft';
+import { HIGHLIGHT_CLASSES } from '../../../lib/curriculumImport/sheetNavigation';
+import { FileText } from 'lucide-react';
+import type { DraftRow, ExtractionFlag, ImportIssue, PlacementTerm } from '../../../lib/curriculumImport/types';
 
 interface ImportDraftTableProps {
-  /** Unlocks every row for inline editing; otherwise the cells read as text. */
-  editing?: boolean;
   rows: DraftRow[];
+  group?: GroupTotals;
   issuesByRow: Map<string, ImportIssue[]>;
   onChange: (rowId: string, patch: Partial<DraftRow>) => void;
   onOpenRow: (rowId: string) => void;
-  /** Department rates; with onEditHours, the table shows each course's weekly hours and edits its hours per unit. */
-  settings?: ImportSettings | null;
-  onEditHours?: (rowId: string) => void;
   /** Names the table, e.g. by its term. */
   ariaLabel?: string;
 }
+
+type DraftTableRow = DraftRow & { issues: ImportIssue[] };
 
 const fieldBase = 'h-8 rounded-md border bg-white px-2 text-[13px] text-text transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
 const field = `${fieldBase} w-full`;
@@ -53,20 +52,20 @@ const FLAG_REASONS: Record<ExtractionFlag, string> = {
 /** Flags still worth a look: a corrected code settles a misread one. */
 const openFlags = (row: DraftRow): ExtractionFlag[] => row.source.flags.filter((flag) => flag !== 'suspicious_code' || row.code === row.source.code);
 
+// Red marks a blocking problem and amber marks a row to review.
+const rowState = (row: DraftTableRow): 'problem' | 'review' | null => {
+  if (rowHasProblem(row) || row.issues.some((issue) => issue.severity === 'error')) return 'problem';
+  return row.issues.some((issue) => issue.severity === 'notice') || openFlags(row).length > 0 ? 'review' : null;
+};
+
 const creditValue = (value: string): number | null => (value.trim() === '' ? null : Number(value));
 
-const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 2 })} h`;
+/** Edits the extracted courses in a term. */
+export default function ImportDraftTable({ rows, group, issuesByRow, onChange, onOpenRow, ariaLabel = 'Course rows to review' }: ImportDraftTableProps) {
+  // Carry issues on the row so edits that invalidate validation keep the active cell mounted.
+  const data = useMemo(() => rows.map((row) => ({ ...row, issues: issuesByRow.get(row.row_id) ?? [] })), [rows, issuesByRow]);
 
-/** Configure's Edit table: every extracted value of a term's courses, editable in place. */
-export default function ImportDraftTable({ editing = false, rows, issuesByRow, settings = null, onChange, onOpenRow, onEditHours, ariaLabel = 'Course rows to review' }: ImportDraftTableProps) {
-  // Rows that need attention are tinted rather than marked with an icon, so the code column can start at the edge.
-  const rowState = useCallback((row: DraftRow): 'problem' | 'review' | null => {
-    const issues = issuesByRow.get(row.row_id) ?? [];
-    if (rowHasProblem(row) || issues.some((issue) => issue.severity === 'error')) return 'problem';
-    return issues.some((issue) => issue.severity === 'notice') || openFlags(row).length > 0 ? 'review' : null;
-  }, [issuesByRow]);
-
-  const columns = useMemo<ColumnDef<DraftRow>[]>(() => {
+  const columns = useMemo<ColumnDef<DraftTableRow>[]>(() => {
     return [
       {
         accessorKey: 'code',
@@ -76,19 +75,22 @@ export default function ImportDraftTable({ editing = false, rows, issuesByRow, s
           <div>
             {/* The row's tint shows its state; this says it for screen readers. */}
             {rowState(row.original) && <span className="sr-only">{rowState(row.original) === 'problem' ? 'Has values to fix. ' : 'Needs review. '}</span>}
-            {editing
-              ? <input aria-label={`Code for ${row.original.row_id}`} value={row.original.code} onChange={(event) => onChange(row.original.row_id, { code: event.target.value })} className={`${fieldBase} w-[8.5rem] font-semibold ${row.original.code.trim() ? ok : bad}`} />
-              : <p className={`text-[13px] font-bold ${row.original.code.trim() ? 'text-text' : 'text-red-700'}`}>{row.original.code.trim() || 'Missing code'}</p>}
+            <div className="flex items-center gap-1">
+              <input aria-label={`Code for ${row.original.row_id}`} value={row.original.code} onChange={(event) => onChange(row.original.row_id, { code: event.target.value })} className={`${fieldBase} w-[8.5rem] font-semibold ${row.original.code.trim() ? ok : bad}`} />
+              <button type="button" onClick={() => onOpenRow(row.original.row_id)} aria-label={`Open ${row.original.code.trim() || row.original.row_id}`} title="Open course details" className={buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true })}>
+                <FileText size={15} aria-hidden="true" />
+              </button>
+            </div>
             {row.original.code !== row.original.source.code && <p className="mt-0.5 truncate text-[11px] text-muted" title={`Document: ${row.original.source.code}`}>Document: {row.original.source.code}</p>}
             {rowState(row.original) === 'review' && (() => {
               const flags = openFlags(row.original);
-              const notice = (issuesByRow.get(row.original.row_id) ?? []).find((issue) => issue.severity === 'notice');
+              const notice = row.original.issues.find((issue) => issue.severity === 'notice');
               const reason = flags.length > 0 ? FLAG_REASONS[flags[0]] : notice?.message;
               const suggestion = flags.includes('suspicious_code') && row.original.code_suggestion && row.original.code_suggestion !== row.original.code ? row.original.code_suggestion : null;
               return (
                 <p className="mt-0.5 max-w-[8.5rem] text-[11px] font-semibold leading-snug text-amber-800" title={reason}>
                   <span className="block truncate">{reason}</span>
-                  {suggestion && editing && (
+                  {suggestion && (
                     <button type="button" onClick={() => onChange(row.original.row_id, { code: suggestion })} className={buttonClass({ variant: 'warningTint', size: 'xs', className: 'mt-0.5' })}>
                       Use {suggestion}
                     </button>
@@ -102,9 +104,15 @@ export default function ImportDraftTable({ editing = false, rows, issuesByRow, s
       {
         accessorKey: 'title',
         header: 'Course title',
-        cell: ({ row }) => (editing
-          ? <input aria-label={`Title for ${row.original.row_id}`} value={row.original.title} onChange={(event) => onChange(row.original.row_id, { title: event.target.value })} className={`${field} min-w-[14rem] ${row.original.title.trim() ? ok : bad}`} />
-          : <p className={`min-w-[10rem] max-w-[14rem] text-[13px] leading-snug ${row.original.title.trim() ? 'text-text' : 'font-semibold text-red-700'}`}>{row.original.title.trim() || 'Missing title'}</p>),
+        cell: ({ row }) => (
+          <div>
+            <input aria-label={`Title for ${row.original.row_id}`} value={row.original.title} onChange={(event) => onChange(row.original.row_id, { title: event.target.value })} className={`${field} min-w-[14rem] ${row.original.title.trim() ? ok : bad}`} />
+            {row.original.title !== row.original.source.title && <p className="mt-0.5 text-[11px] text-muted">Document: {row.original.source.title || 'blank'}</p>}
+            {row.original.issues.filter((issue) => issue.severity === 'error').map((issue) => (
+              <p key={issue.key} className="mt-0.5 text-[11px] font-semibold text-red-700">{issue.message}</p>
+            ))}
+          </div>
+        ),
       },
       {
         id: 'placement',
@@ -112,23 +120,18 @@ export default function ImportDraftTable({ editing = false, rows, issuesByRow, s
         enableSorting: false,
         cell: ({ row }) => {
           const { year_level: year, semester: term } = row.original;
-          if (editing) {
-            return (
-              <div className="flex gap-1.5">
-                <select aria-label={`Year for ${row.original.row_id}`} value={year ?? ''} onChange={(event) => onChange(row.original.row_id, { year_level: event.target.value ? Number(event.target.value) : null })} className={`${fieldBase} w-[5.75rem] shrink-0 ${year ? ok : bad}`}>
-                  <option value="">Year</option>
-                  {[1, 2, 3, 4].map((option) => <option key={option} value={option}>Year {option}</option>)}
-                </select>
-                <select aria-label={`Term for ${row.original.row_id}`} value={term ?? ''} onChange={(event) => onChange(row.original.row_id, { semester: event.target.value ? (Number(event.target.value) as PlacementTerm) : null })} className={`${fieldBase} w-[9.75rem] shrink-0 ${term ? ok : bad}`}>
-                  <option value="">Term</option>
-                  {([1, 2, 3] as const).map((option) => <option key={option} value={option}>{TERM_LABELS[option]}</option>)}
-                </select>
-              </div>
-            );
-          }
-          return year && term
-            ? <p className="whitespace-nowrap text-[13px] leading-tight text-text">Year {year}<span className="block text-xs text-muted">{TERM_LABELS[term].replace('Semester', 'semester')}</span></p>
-            : <p className="whitespace-nowrap text-[13px] font-semibold text-red-700">{!year && !term ? 'No year or term' : !year ? 'No year' : 'No term'}</p>;
+          return (
+            <div className="flex gap-1.5">
+              <select aria-label={`Year for ${row.original.row_id}`} value={year ?? ''} onChange={(event) => onChange(row.original.row_id, { year_level: event.target.value ? Number(event.target.value) : null })} className={`${fieldBase} w-[5.75rem] shrink-0 ${year ? ok : bad}`}>
+                <option value="">No year</option>
+                {[1, 2, 3, 4].map((option) => <option key={option} value={option}>Year {option}</option>)}
+              </select>
+              <select aria-label={`Term for ${row.original.row_id}`} value={term ?? ''} onChange={(event) => onChange(row.original.row_id, { semester: event.target.value ? (Number(event.target.value) as PlacementTerm) : null })} className={`${fieldBase} w-[9.75rem] shrink-0 ${term ? ok : bad}`}>
+                <option value="">No term</option>
+                {([1, 2, 3] as const).map((option) => <option key={option} value={option}>{TERM_LABELS[option]}</option>)}
+              </select>
+            </div>
+          );
         },
       },
       {
@@ -137,124 +140,92 @@ export default function ImportDraftTable({ editing = false, rows, issuesByRow, s
         enableSorting: false,
         meta: { align: 'center' },
         cell: ({ row }) => {
-          const { lecture_units: lec, lab_units: lab, total_units: tu } = row.original;
+          const { lecture_units: lec, lab_units: lab, total_units: tu, source } = row.original;
           const mismatch = lec !== null && lab !== null && tu !== null && lec + lab !== tu;
           const notes = (
             <>
               {mismatch && <p className="text-[11px] font-semibold text-red-700">Lec + lab is {(lec ?? 0) + (lab ?? 0)}</p>}
               {[lec, lab, tu].includes(null) && <p className="text-[11px] font-semibold text-red-700">Blank unit</p>}
+              {(lec !== source.lec || lab !== source.lab || tu !== source.tu) && (
+                <p className="text-[11px] text-muted">Document: {source.lec ?? '—'} / {source.lab ?? '—'} / {source.tu ?? '—'}</p>
+              )}
             </>
           );
-          if (editing) {
-            const input = (key: 'lecture_units' | 'lab_units' | 'total_units', value: number | null, label: string) => (
-              <input
-                aria-label={`${label} for ${row.original.row_id}`}
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={1}
-                value={value ?? ''}
-                placeholder="—"
-                onChange={(event) => onChange(row.original.row_id, { [key]: creditValue(event.target.value) })}
-                className={`${unitField} ${value === null || (key === 'total_units' && mismatch) ? bad : ok}`}
-              />
-            );
-            return (
-              <div className="text-center">
-                <div className="flex items-center justify-center gap-1">
-                  {input('lecture_units', lec, 'Lecture units')}
-                  <span aria-hidden="true" className="text-muted">+</span>
-                  {input('lab_units', lab, 'Laboratory units')}
-                  <span aria-hidden="true" className="text-muted">=</span>
-                  {input('total_units', tu, 'Total units')}
-                </div>
-                {notes}
-              </div>
-            );
-          }
-          const figure = (value: number | null, wrong = false) => (
-            <span className={`inline-block min-w-[1.1rem] text-center ${value === null || wrong ? 'font-bold text-red-700' : ''}`}>{value ?? '?'}</span>
+          const input = (key: 'lecture_units' | 'lab_units' | 'total_units', value: number | null, label: string) => (
+            <input
+              aria-label={`${label} for ${row.original.row_id}`}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              step={1}
+              value={value ?? ''}
+              placeholder="—"
+              onChange={(event) => onChange(row.original.row_id, { [key]: creditValue(event.target.value) })}
+              className={`${unitField} ${value === null || (key === 'total_units' && mismatch) ? bad : ok}`}
+            />
           );
           return (
-            <div className="whitespace-nowrap text-center">
-              <p className="text-sm tabular-nums text-text" aria-label={`${lec ?? 'blank'} lecture plus ${lab ?? 'blank'} laboratory equals ${tu ?? 'blank'} total units`}>
-                {figure(lec)}<span aria-hidden="true" className="px-1 text-muted">+</span>{figure(lab)}<span aria-hidden="true" className="px-1 text-muted">=</span><span className="font-bold">{figure(tu, mismatch)}</span>
-              </p>
+            <div className="text-center">
+              <div className="flex items-center justify-center gap-1">
+                {input('lecture_units', lec, 'Lecture units')}
+                <span aria-hidden="true" className="text-muted">+</span>
+                {input('lab_units', lab, 'Laboratory units')}
+                <span aria-hidden="true" className="text-muted">=</span>
+                {input('total_units', tu, 'Total units')}
+              </div>
               {notes}
             </div>
           );
         },
       },
-      ...(settings && onEditHours ? [{
-        id: 'hours',
-        header: () => <span title="Weekly class time: units × hours per unit. Edit to set this course's hours per unit.">Hours / week</span>,
-        enableSorting: false,
-        meta: { align: 'center' },
-        cell: ({ row }) => {
-          const course = row.original;
-          // A rate set for this course replaces the department rate for that component.
-          const custom = course.lecture_minutes_per_unit != null || course.laboratory_minutes_per_unit != null;
-          const lectureRate = course.lecture_minutes_per_unit ?? settings.lecture_minutes_per_unit;
-          const labRate = course.laboratory_minutes_per_unit ?? settings.laboratory_minutes_per_unit;
-          const lecture = (course.lecture_units ?? 0) * lectureRate;
-          const lab = (course.lab_units ?? 0) * labRate;
-          const code = course.code.trim() || course.row_id;
-          return (
-            <button
-              type="button"
-              onClick={() => onEditHours(course.row_id)}
-              aria-label={`Edit hours per unit for ${code}: ${hours(lecture + lab)} a week${custom ? ', custom' : ''}`}
-              title={`${hours(lectureRate)} per lecture unit, ${hours(labRate)} per laboratory unit`}
-              className={`mx-auto flex h-8 min-w-[6.5rem] items-center justify-between gap-2 rounded-md border px-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                custom ? 'border-primary/30 bg-primary/[0.04] hover:border-primary/60' : 'border-border bg-white hover:border-primary/50 hover:bg-parchment/60'
-              }`}
-            >
-              <span className="leading-none">
-                <span className="block text-[13px] font-bold tabular-nums text-text">{hours(lecture + lab)}</span>
-                <span className={`mt-0.5 block whitespace-nowrap text-[11px] ${custom ? 'font-semibold text-primary' : 'text-muted'}`} aria-hidden="true">
-                  {custom ? 'Custom' : `${lecture / 60}+${lab / 60}`}
-                </span>
-              </span>
-              <Pencil size={12} className="shrink-0 text-primary" aria-hidden="true" />
-            </button>
-          );
-        },
-      } satisfies ColumnDef<DraftRow>] : []),
       {
         id: 'prerequisites',
         header: 'Prerequisites',
         enableSorting: false,
         cell: ({ row }) => {
-          const text = row.original.prerequisites?.trim() || 'None';
+          const { prerequisites, row_id: rowId, source } = row.original;
           return (
-            <button type="button" onClick={() => onOpenRow(row.original.row_id)} aria-label={`Prerequisites for ${row.original.code || 'course'}: ${text}`} title={text} className="flex h-8 max-w-[10rem] items-center rounded-md px-2 text-left text-[13px] text-text hover:bg-parchment focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-              <span className="truncate">{text}</span>
-            </button>
+            <div>
+              <textarea aria-label={`Prerequisites for ${rowId}`} value={prerequisites ?? ''} placeholder="None" rows={1} maxLength={1000} onChange={(event) => onChange(rowId, { prerequisites: event.target.value || null })} className={`${field} min-w-[8rem] resize-y py-1.5 ${ok}`} />
+              {(prerequisites ?? '') !== (source.prerequisites ?? '') && <p className="mt-0.5 text-[11px] text-muted">Document: {source.prerequisites || 'none'}</p>}
+            </div>
           );
         },
       },
     ];
-  }, [issuesByRow, onChange, onOpenRow, editing, rowState, settings, onEditHours]);
+  }, [onChange, onOpenRow]);
 
-  const table = useDataTable({ data: rows, columns, pageSize: false, getRowId: (row) => row.row_id, enableSorting: false });
+  const table = useDataTable({ data, columns, pageSize: false, getRowId: (row) => row.row_id, enableSorting: false });
+  const differs = group && totalsDiffer(group);
 
   return (
-    <DataTable
-      table={table}
-      variant="embedded"
-      density="compact"
-      showPagination={false}
-      scrollClassName="overflow-x-auto"
-      scrollAriaLabel={`${ariaLabel}, scrollable`}
-      totalLabel="courses"
-      ariaLabel={ariaLabel}
-      emptyTitle="No courses here."
-      emptyDescription="Change the filter to see more courses."
-      getRowAttributes={(row) => ({ 'data-row-id': row.row_id })}
-      rowClassName={(row) => {
-        const state = rowState(row);
-        return state ? ROW_TINT[state] : '';
-      }}
-    />
+    <>
+      <DataTable
+        table={table}
+        variant="embedded"
+        density="compact"
+        showPagination={false}
+        scrollClassName="overflow-x-auto"
+        scrollAriaLabel={`${ariaLabel}, scrollable`}
+        totalLabel="courses"
+        ariaLabel={ariaLabel}
+        emptyTitle={group ? 'No courses in this term.' : 'No courses here.'}
+        emptyDescription={group ? 'The document lists this term, or its last course was moved.' : 'Change the filter to see more courses.'}
+        getRowAttributes={(row) => ({ 'data-row-id': row.row_id })}
+        rowClassName={(row) => {
+          const state = rowState(row);
+          return `${HIGHLIGHT_CLASSES} ${state ? ROW_TINT[state] : ''}`;
+        }}
+      />
+      {group && rows.length > 0 && (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border bg-parchment/40 px-3 py-2 text-xs tabular-nums text-text">
+          <span className="font-semibold">Total credits</span>
+          <span>Lec {group.calculated.lec} · Lab {group.calculated.lab} · Total {group.calculated.tu}</span>
+          {group.reported
+            ? <span className={`rounded px-1.5 py-px ${differs ? 'bg-accent/15 font-semibold text-[#7a5410]' : 'text-muted'}`}>printed {group.reported.lec ?? '?'} / {group.reported.lab ?? '?'} / {group.reported.tu ?? '?'}{differs ? ', differs' : ''}</span>
+            : <span className="text-muted">no printed total</span>}
+        </div>
+      )}
+    </>
   );
 }

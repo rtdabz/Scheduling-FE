@@ -3,15 +3,24 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import type { ImportSettings, UnreadRegion, ValidationResult } from '../../lib/curriculumImport/types';
 
-const { service, toast } = vi.hoisted(() => ({
+const { service, toast, onWorkbookRead } = vi.hoisted(() => ({
   service: { getSettings: vi.fn(), updateSettings: vi.fn(), validate: vi.fn(), commit: vi.fn() },
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  onWorkbookRead: vi.fn<(file: File) => Promise<void>>(),
 }));
 vi.mock('../../lib/currentUser', () => ({ fetchCurrentUser: vi.fn(async () => JSON.parse(sessionStorage.getItem('user')!)) }));
 vi.mock('../../services/curriculum/curriculumImportService', () => ({ curriculumImportService: service }));
 vi.mock('../../lib/api', () => ({ default: { get: vi.fn(async () => ({ data: [{ id: 7, code: 'BSIT', name: 'Information Technology', department_id: 1 }] })) } }));
 vi.mock('../../context/ToastContext', () => ({
   useToast: () => ({ toast, confirm: vi.fn(async () => true) }),
+}));
+// The test files carry worksheet cells after the ZIP signature so the page can use the real draft reader.
+vi.mock('read-excel-file/browser', () => ({
+  default: async (file: File) => {
+    const sheets = JSON.parse(new TextDecoder().decode(new Uint8Array(await file.arrayBuffer(), 4)));
+    await onWorkbookRead(file);
+    return sheets;
+  },
 }));
 // PDF.js does not run in jsdom; the recorded TCC text items stand in for the real extraction.
 vi.mock('../../lib/curriculumImport/adapters', async (importOriginal) => {
@@ -42,13 +51,13 @@ const resolvedRow = (row_id: string, code: string, title: string, action: 'creat
   lecture_minutes: 120, laboratory_minutes: 180, weekly_contact_minutes: 300,
 });
 
-/** A server check of the two-course CSV: a notice always; an error when not valid. */
+/** A server check of the two-course workbook: a notice always; an error when not valid. */
 const validation = (valid: boolean): ValidationResult => ({
   valid,
   fingerprint: valid ? 'f'.repeat(64) : 'e'.repeat(64),
   settings_revision: 4,
   settings: { lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 180 },
-  metadata: { code: 'BSIT-2026', program_id: null },
+  metadata: { code: 'BSIT-2026', program_id: null, status: 'active' },
   counts: { errors: valid ? 0 : 1, notices: 1, warnings: 0 },
   issues: [
     ...(valid ? [] : [{ key: 'catalog_credit_mismatch:r1', code: 'catalog_credit_mismatch', severity: 'error' as const, row_id: 'r1', field: 'total_units', message: 'IT 101 already exists with other credits.' }]),
@@ -63,7 +72,21 @@ const validation = (valid: boolean): ValidationResult => ({
   totals: { calculated: { lec: 4, lab: 1, tu: 5 }, reported_sum: null, row_count: 2, populated_groups: 1 },
 });
 
-const csv = 'Year Level,Term,Course Code,Course Title,Lec Units,Lab Units,Total Units,Prerequisites\n1,First Semester,IT 101,Introduction to Computing,2,1,3,none\n1,First Semester,GEC 1,Understanding the Self,2,0,2,IT 101\n';
+const workbookHeaders = ['Year Level', 'Term', 'Course Code', 'Course Title', 'Lec Units', 'Lab Units', 'Total Units', 'Prerequisites'];
+const workbookRows = [
+  ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', 'none'],
+  ['1', 'First Semester', 'GEC 1', 'Understanding the Self', '2', '0', '2', 'IT 101'],
+];
+const excelFile = (rows = workbookRows, name = 'bsit.xlsx') => new File([
+  new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+  JSON.stringify([{ sheet: 'Curriculum', data: [workbookHeaders, ...rows] }]),
+], name);
+
+const classificationDialog = () => screen.findByRole('dialog', { name: 'Review classification rules' });
+const continueToUpload = async () => {
+  fireEvent.click(within(await classificationDialog()).getByRole('button', { name: 'Continue to import' }));
+  await screen.findByRole('heading', { name: 'Upload the curriculum file' });
+};
 
 // jsdom's Blob lacks arrayBuffer(); browsers provide it.
 if (!Blob.prototype.arrayBuffer) {
@@ -87,13 +110,73 @@ afterEach(() => {
 });
 
 describe('curriculum import page', () => {
+  it('shows the department rules read-only to a Program Head before offering the upload', async () => {
+    sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7 }));
+    service.getSettings.mockResolvedValueOnce({ ...settings, rules: [{ match_kind: 'prefix', match_value: 'GEC', category: 'minor' }] });
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+
+    const dialog = await classificationDialog();
+    expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
+    expect(within(dialog).getByLabelText('Classification for rule 1')).toHaveProperty('disabled', true);
+    expect(within(dialog).queryByRole('button', { name: 'Add rule' })).toBeNull();
+    expect(document.getElementById('curriculum-import-file')).toBeNull();
+    await continueToUpload();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Upload the curriculum file' }));
+    expect(service.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('retries loading classification rules before offering the upload', async () => {
+    service.getSettings.mockRejectedValueOnce(new Error('Network failure'));
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+
+    const loadingStatus = { name: 'Loading classification rules' };
+    expect(screen.getByRole('status', loadingStatus)).toBeTruthy();
+    const error = await screen.findByRole('alert');
+    expect(screen.queryByRole('status', loadingStatus)).toBeNull();
+    expect(document.getElementById('curriculum-import-file')).toBeNull();
+    fireEvent.click(within(error).getByRole('button', { name: 'Retry' }));
+    expect(screen.getByRole('status', loadingStatus)).toBeTruthy();
+    await continueToUpload();
+    expect(screen.queryByRole('status', loadingStatus)).toBeNull();
+    expect(service.getSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps rule edits after a save failure and opens the upload after a successful retry', async () => {
+    const editableSettings = { ...settings, can_manage: true };
+    const rule = { match_kind: 'prefix', match_value: 'GEC', category: 'minor' } as const;
+    service.getSettings.mockResolvedValueOnce(editableSettings);
+    service.updateSettings.mockRejectedValueOnce(new Error('Network failure'));
+    service.updateSettings.mockResolvedValueOnce({ ...editableSettings, revision: 5, rules: [rule] });
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+
+    const dialog = await classificationDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add rule' }));
+    const save = within(dialog).getByRole('button', { name: 'Save and continue' });
+    expect(save).toHaveProperty('disabled', true);
+    fireEvent.change(within(dialog).getByLabelText('Prefix for rule 1'), { target: { value: 'GEC' } });
+    fireEvent.change(within(dialog).getByLabelText('Classification for rule 1'), { target: { value: 'minor' } });
+    fireEvent.click(save);
+
+    await within(dialog).findByRole('alert');
+    expect(document.getElementById('curriculum-import-file')).toBeNull();
+    expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
+    fireEvent.click(save);
+
+    await screen.findByRole('heading', { name: 'Upload the curriculum file' });
+    expect(service.updateSettings).toHaveBeenLastCalledWith({
+      expected_revision: 4, lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 180, rules: [rule], acknowledge_overlaps: false,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Import settings' }));
+    expect(screen.getByLabelText('Classification for rule 1')).toHaveProperty('value', 'minor');
+  });
+
   it.each(['secretary', 'director'])('keeps a detected managed program restricted for the %s and updates after head changes', async role => {
     const user = { role, department_id: 1, permissions: ['curriculum.manage'], department_program_count: 2, can_edit_program_ids: [8] };
     sessionStorage.setItem('user', JSON.stringify(user));
     const extracted = extractCurriculumLayout(fixture.pages as never);
     vi.mocked(extractPdf).mockResolvedValueOnce({ ...extracted, rows: extracted.rows.slice(0, 2), groups: [], notes: [] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
     await screen.findByRole('button', { name: /^Curriculum details/ });
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
@@ -101,22 +184,30 @@ describe('curriculum import page', () => {
     expect((screen.getByRole('option', { name: /managed by its Program Head/ }) as HTMLOptionElement).disabled).toBe(true);
     expect((screen.getByRole('option', { name: 'Choose a program' }) as HTMLOptionElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
     expect((screen.getByRole('button', { name: /^validate$/i }) as HTMLButtonElement).disabled).toBe(true);
     expect(service.validate).not.toHaveBeenCalled();
 
+    service.validate.mockResolvedValueOnce(validation(true));
     for (const ids of [[7, 8], [8], [7, 8]]) {
       sessionStorage.setItem('user', JSON.stringify({ ...user, can_edit_program_ids: ids }));
       act(() => { window.dispatchEvent(new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ['users'] } })); });
       await waitFor(() => expect((screen.getByRole('button', { name: /^validate$/i }) as HTMLButtonElement).disabled).toBe(!ids.includes(7)));
     }
+    await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(1));
     expect(service.commit).not.toHaveBeenCalled();
   }, 20_000);
 
-  it.each(['secretary', 'director'])('locks the %s import page when every program has an active head', async role => {
+  it.each(['secretary', 'director'])('allows %s to edit rules while imports are locked in an entirely headed department', async role => {
     sessionStorage.setItem('user', JSON.stringify({ role, department_id: 1, department_program_count: 2, can_edit_program_ids: [] }));
+    service.getSettings.mockResolvedValueOnce({ ...settings, can_manage: true });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await screen.findByText('Curriculum Import is Locked');
+    const dialog = await classificationDialog();
+    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: /continue/i })).toBeNull();
+    expect(within(dialog).getByText('Every program in your department has an active Program Head. Only the Program Heads can import their curricula.')).toBeTruthy();
     expect(document.getElementById('curriculum-import-file')).toBeNull();
     expect(service.validate).not.toHaveBeenCalled();
     expect(service.commit).not.toHaveBeenCalled();
@@ -124,60 +215,59 @@ describe('curriculum import page', () => {
 
   it.each(['Registrar Reyes', null])('reviews the validated outcome and imports with recorded confirmer %s', async (confirmer) => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
 
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([csv], 'bsit.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile()] } });
 
-    await screen.findByRole('button', { name: /^Curriculum details/ });
+    await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 });
     // The details start closed; the summary beside the button shows the code.
     expect(screen.queryByLabelText(/curriculum name/i)).toBeNull();
     expect(screen.getByText('Assigned automatically')).toBeDefined();
-    // Preview is read-only; Edit table and Validate live in Configure, where Edit unlocks every row and Done locks it again.
-    expect(screen.queryByLabelText('Code for r1')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Edit IT 101/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Edit table/ })).toBeNull();
+    expect(screen.getByLabelText('Code for r1')).toHaveProperty('value', 'IT 101');
+    expect(screen.getByLabelText('Lecture units for r1')).toHaveProperty('value', '2');
+    expect(screen.getByLabelText('Laboratory units for r1')).toHaveProperty('value', '1');
+    expect(screen.getByLabelText('Total units for r1')).toHaveProperty('value', '3');
     expect(screen.queryByRole('button', { name: /^validate$/i })).toBeNull();
-    // Lec, Lab and TU cells of a course row on the sheet.
-    const units = (rowId: string) => [...document.querySelector(`[data-row-id="${rowId}"]`)!.querySelectorAll('td')].slice(3, 6).map((cell) => cell.textContent);
-    expect(units('r1')).toEqual(['2', '1', '3']);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    expect(screen.getByRole('button', { name: /^validate$/i })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
-    expect((screen.getByLabelText('Code for r1') as HTMLInputElement).value).toBe('IT 101');
-    expect((screen.getByLabelText('Code for r2') as HTMLInputElement).value).toBe('GEC 1');
     fireEvent.change(screen.getByLabelText('Lecture units for r1'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Prerequisites for r2'), { target: { value: 'IT 100' } });
     expect(screen.getByText('Blank unit')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: /Done editing/ }));
+    expect(screen.getByText('Document: 2 / 1 / 3')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Open IT 101' }));
+    expect(screen.getByRole('dialog', { name: 'Edit course IT 101' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    // Configure shows the category controls. The course fields remain in Edit table.
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    const configure = screen.getByRole('region', { name: 'Configure categories and class time' });
+    expect(screen.queryByRole('button', { name: /^validate$/i })).toBeNull();
+    expect(within(configure).queryByRole('button', { name: 'Edit table' })).toBeNull();
+    expect(within(configure).queryByRole('button', { name: 'Done editing' })).toBeNull();
     expect(screen.queryByLabelText('Code for r1')).toBeNull();
-    expect(screen.getByLabelText('Category for IT 101')).toBeDefined();
+    expect(within(configure).queryByRole('combobox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit course IT 101' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    // The corrected value is flagged and the document's value stays beside it.
-    expect(screen.getByRole('button', { name: 'Open IT 101, has values to fix' })).toBeDefined();
-    expect(units('r1')).toEqual(['? (document: 2)', '1', '3']);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
+    expect(screen.getByLabelText('Lecture units for r1')).toHaveProperty('value', '');
+    expect(screen.getByLabelText('Prerequisites for r2')).toHaveProperty('value', 'IT 100');
     fireEvent.change(screen.getByLabelText('Lecture units for r1'), { target: { value: '2' } });
-    // Leaving the step locks the table again.
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.queryByLabelText('Code for r1')).toBeNull();
-    expect(units('r1')).toEqual(['2', '1', '3']);
+    expect(screen.queryByText('Blank unit')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     expect((screen.getByLabelText(/^program$/i) as HTMLSelectElement).value).toBe('');
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
-    expect(screen.getByRole('button', { name: /Preview/ }).getAttribute('aria-current')).toBe('step');
+    expect(screen.getByRole('button', { name: /Edit table/ }).getAttribute('aria-current')).toBe('step');
     expect(screen.getByRole('button', { name: /Upload & extract.*completed/ })).toBeDefined();
+    let finishCheck!: (result: ValidationResult) => void;
+    service.validate.mockReturnValueOnce(new Promise<ValidationResult>((resolve) => { finishCheck = resolve; }));
     fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
+    const termRail = screen.getByRole('navigation', { name: 'Curriculum terms' });
+    expect(within(termRail).getByText('5 units')).toBeDefined();
     const counts = () => screen.getByTestId('issue-badges').textContent;
-    expect(counts()).toBe('Not validated');
-    expect(screen.getByText('Validate the whole draft to generate the review.')).toBeDefined();
-    expect(screen.getByText('Import is blocked: validate the draft first.')).toBeDefined();
-    service.validate.mockResolvedValueOnce(validation(false));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
-    // An error still blocks; results are summarised, not opened automatically.
+    await waitFor(() => expect(counts()).toBe('Checking draft…'));
+    expect(screen.getByRole('button', { name: 'Confirm and import' })).toHaveProperty('disabled', true);
+    await act(async () => { finishCheck(validation(false)); });
     await waitFor(() => expect(counts()).toBe('1 error1 notice'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Import is blocked: 1 error to correct.')).toBeDefined();
@@ -189,7 +279,7 @@ describe('curriculum import page', () => {
     expect(service.validate.mock.calls[0][0].metadata).not.toHaveProperty('code');
     const sentRows = service.validate.mock.calls[0][0].rows;
     expect(sentRows.map((row: { code: string; semester: number }) => [row.code, row.semester])).toEqual([['IT 101', 1], ['GEC 1', 1]]);
-    expect(sentRows.map((row: { prerequisites: string | null }) => row.prerequisites)).toEqual(['none', 'IT 101']);
+    expect(sentRows.map((row: { prerequisites: string | null }) => row.prerequisites)).toEqual(['none', 'IT 100']);
 
     // Notices are listed for the review; nothing asks for a reason or a per-item approval.
     fireEvent.click(screen.getByRole('button', { name: 'View issues' }));
@@ -212,6 +302,7 @@ describe('curriculum import page', () => {
     expect(screen.queryByRole('region', { name: 'Courses' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /View all courses and summary/ }));
     const summary = screen.getByRole('dialog', { name: 'Import summary' });
+    expect(within(summary).getByText('Status after import').nextElementSibling?.textContent).toBe('active');
     const courses = screen.getByRole('region', { name: 'Courses' });
     expect(courses.textContent).toContain('2 courses: 1 new, 1 existing course reused unchanged');
     const list = screen.getByRole('table', { name: 'Courses in this import' });
@@ -232,20 +323,19 @@ describe('curriculum import page', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // An edit after validation makes the review out of date and blocks the confirmation.
-    fireEvent.click(screen.getByRole('button', { name: /^Preview/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
-    fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026 rev' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
+    const courseTitle = screen.getByLabelText('Title for r1');
+    courseTitle.focus();
+    fireEvent.change(courseTitle, { target: { value: 'Intro to Computing' } });
+    expect(document.activeElement).toBe(courseTitle);
+    service.validate.mockResolvedValueOnce(validation(true));
     fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
     expect(confirm().disabled).toBe(true);
-    expect(screen.getByText(/The draft changed after the last check/)).toBeDefined();
     expect(screen.queryByRole('table', { name: 'Changes from the document' })).toBeNull();
-    service.validate.mockResolvedValueOnce(validation(true));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
     await waitFor(() => expect(confirm().disabled).toBe(false));
 
     service.commit.mockResolvedValueOnce({
-      curriculum: { id: 12, name: 'BSIT 2026', code: 'BSIT-2026', cmo_number: null, cmo_series: null, program_id: null, effective_school_year: '2026-2027', status: 'deactivated' },
+      curriculum: { id: 12, name: 'BSIT 2026', code: 'BSIT-2026', cmo_number: null, cmo_series: null, program_id: null, effective_school_year: '2026-2027', status: 'active' },
       import_id: 3, created_count: 2, reused_count: 0, rows: [], groups: [],
       totals: { calculated: { lec: 4, lab: 1, tu: 5 }, reported_sum: null, row_count: 2, populated_groups: 1 },
       confirmation: { user_id: 5, user_name: confirmer, confirmed_at: '2026-11-03T08:00:00+08:00', fingerprint: 'f'.repeat(64) },
@@ -253,25 +343,30 @@ describe('curriculum import page', () => {
     });
     fireEvent.click(confirm());
     await screen.findByText('Curriculum imported');
+    expect(within(screen.getByRole('region', { name: 'Curriculum imported' })).getByText('active')).toBeDefined();
     expect(screen.getByText(new RegExp(`Confirmed by ${confirmer ?? 'Actor unavailable'}`))).toBeDefined();
     expect(screen.queryByText(/Confirmed by you/)).toBeNull();
     expect(screen.queryByText(/Reasons recorded/)).toBeNull();
 
     const committed = service.commit.mock.calls[0][0];
-    expect(committed).toMatchObject({ fingerprint: 'f'.repeat(64), expected_settings_revision: 4, confirmed: true, source: { format: 'csv', filename: 'bsit.csv' } });
+    expect(committed).toMatchObject({ fingerprint: 'f'.repeat(64), expected_settings_revision: 4, confirmed: true, source: { format: 'xlsx', filename: 'bsit.xlsx' } });
+    expect(committed.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ row_id: 'r1', title: 'Intro to Computing', source: expect.objectContaining({ title: 'Introduction to Computing' }) }),
+      expect.objectContaining({ row_id: 'r2', prerequisites: 'IT 100' }),
+    ]));
     expect(committed).not.toHaveProperty('acknowledgements');
     expect(committed.request_key).toMatch(/^[A-Za-z0-9-]{8,}$/);
     expect(committed.source.sha256).toMatch(/^[a-f0-9]{64}$/);
   // Drives the whole four-step flow; under a full parallel run it can exceed the default 5 s.
   }, 20_000);
 
-  it('previews the 59-course PDF as one sheet, semesters side by side, while validating the whole draft', async () => {
+  it('edits the 59-course PDF in Edit table and validates the whole draft', async () => {
     // jsdom lacks the layout APIs issue navigation uses in browsers.
     Element.prototype.scrollIntoView = vi.fn();
     window.matchMedia ??= vi.fn(() => ({ matches: false })) as never;
     globalThis.CSS ??= { escape: (value: string) => value } as never;
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
 
@@ -291,9 +386,10 @@ describe('curriculum import page', () => {
     expect(screen.getByText('CMO-25-2015')).toBeDefined();
     expect(screen.getByText('Proposed')).toBeDefined();
 
-    // First and second semesters share a row; summer follows the years that have one, on its own.
+    // Each term has a full-width editor, including summer where the document has one.
     expect([termRows(1, 1), termRows(1, 2), termRows(4, 1), termRows(4, 2)]).toEqual([6, 6, 5, 1]);
     expect(term(1, 1)!.parentElement).toBe(term(1, 2)!.parentElement);
+    expect(term(1, 1)!.parentElement!.className).not.toContain('lg:grid-cols-2');
     expect(term(2, 3)!.parentElement!.id).toBe('import-sheet-year-2');
     expect(term(3, 3)!.parentElement!.id).toBe('import-sheet-year-3');
     expect([term(1, 3), term(4, 3)]).toEqual([null, null]);
@@ -316,56 +412,50 @@ describe('curriculum import page', () => {
     expect(document.activeElement).toBe(firstYear);
 
     const edited = term(3, 2)!.querySelector('[data-row-id]')!.getAttribute('data-row-id')!;
-
-    // Configure lays out every course the same way, with no term picker.
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    expect(rowIds()).toHaveLength(59);
-    expect(screen.queryByRole('tab')).toBeNull();
-    expect(screen.queryByLabelText('Semester')).toBeNull();
-    expect(term(1, 1)!.parentElement).toBe(term(1, 2)!.parentElement);
-    expect(term(2, 3)!.parentElement!.id).toBe('import-sheet-year-2');
-
-    // Every course is scheduled weekly from its units; a block of hours in a title asks for nothing more.
-    expect(screen.queryByRole('columnheader', { name: 'Scheduled as' })).toBeNull();
-    expect(screen.queryByLabelText(/^Scheduling basis for/)).toBeNull();
-    const practicum = screen.getByRole('button', { name: /^Open Prac 101/ }).closest('tr')!;
-    expect(practicum.textContent).toContain('6 h');
-    fireEvent.click(screen.getByRole('button', { name: /^Open Prac 101/ }));
-    expect(screen.queryByLabelText('Scheduled as')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-
-    // Edit table gives each term its own full line; a correction survives leaving and re-entering it.
-    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
-    expect(term(1, 1)!.parentElement!.className).not.toContain('lg:grid-cols-2');
     const codeInput = screen.getByLabelText(`Code for ${edited}`) as HTMLInputElement;
     const original = codeInput.value;
     codeInput.focus();
     fireEvent.change(codeInput, { target: { value: 'IT 999' } });
-    // Typing must not remount the cell under the cursor.
     expect(document.activeElement).toBe(codeInput);
-    // A row to look at says why; a misread code offers the suggested one, which settles the row.
-    const misread = screen.getByRole('button', { name: 'Use PATH FIT 2' }).closest('tr')!;
+    const suggestion = screen.getByRole('button', { name: 'Use PATH FIT 2' });
+    const misread = suggestion.closest('tr')!;
     expect(misread.className).toContain('bg-amber-100');
     expect(misread.textContent).toContain('Code looks misread');
-    fireEvent.click(screen.getByRole('button', { name: 'Use PATH FIT 2' }));
+    fireEvent.click(suggestion);
     expect(misread.querySelector('input')!.value).toBe('PATH FIT 2');
     expect(misread.className).not.toContain('bg-amber-100');
-    fireEvent.click(screen.getByRole('button', { name: /Done editing/ }));
-    expect(screen.getByLabelText('Category for IT 999')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
-    expect((screen.getByLabelText(`Code for ${edited}`) as HTMLInputElement).value).toBe('IT 999');
-    fireEvent.click(screen.getByRole('button', { name: /Done editing/ }));
+
+    // Configure lays out every course the same way, with no term picker.
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    expect(rowIds()).toHaveLength(59);
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByLabelText('Semester')).toBeNull();
+    expect(term(1, 1)!.parentElement).toBe(term(1, 2)!.parentElement);
+    expect(term(1, 1)!.parentElement!.className).toContain('lg:grid-cols-2');
+    expect(term(2, 3)!.parentElement!.id).toBe('import-sheet-year-2');
+    expect(screen.getByRole('button', { name: 'Edit course IT 999' })).toBeDefined();
+
+    // Every course is scheduled weekly from its units; a block of hours in a title asks for nothing more.
+    expect(screen.queryByRole('columnheader', { name: 'Scheduled as' })).toBeNull();
+    expect(screen.queryByLabelText(/^Scheduling basis for/)).toBeNull();
+    const practicum = screen.getByRole('button', { name: /^Edit course Prac 101/ }).closest('tr')!;
+    expect(practicum.textContent).toContain('6 h');
+    fireEvent.click(screen.getByRole('button', { name: /^Edit course Prac 101/ }));
+    expect(screen.queryByLabelText('Scheduled as')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     // An error on another term is reachable from the whole-draft summary.
     const issueRow = 'r7';
     service.validate.mockResolvedValueOnce({
       ...validation(false),
-      metadata: { code: 'CMO-25-2015-2', program_id: null },
+      metadata: { code: 'CMO-25-2015-2', program_id: null, status: 'active' },
       counts: { errors: 1, notices: 0, warnings: 0 },
       issues: [{ key: `catalog:${issueRow}`, code: 'catalog_mismatch', severity: 'error', row_id: issueRow, field: 'code', message: 'The catalog has this code with other units.' }],
     });
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
-    await screen.findByText('CMO-25-2015-2');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
+    await screen.findByLabelText('Assigned internal code');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('CMO-25-2015-2')).toBeDefined();
     const sent = service.validate.mock.calls[0][0];
     expect(sent.rows).toHaveLength(59);
     expect(sent.rows.find((row: { row_id: string }) => row.row_id === edited)).toMatchObject({ code: 'IT 999', source: { code: original } });
@@ -375,8 +465,8 @@ describe('curriculum import page', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Validation results/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Show course' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    // A course field is corrected in Preview, where the course sits in its term's table.
-    expect(screen.getByRole('heading', { name: 'Preview the extracted curriculum' })).toBeDefined();
+    // The issue opens the edit table and takes the user to its course.
+    expect(screen.getByRole('heading', { name: 'Edit the extracted curriculum' })).toBeDefined();
     expect(term(1, 2)!.querySelector(`[data-row-id="${issueRow}"]`)).not.toBeNull();
     expect(screen.getByRole('button', { name: /^Jump to First Year: 12 courses, 1 with errors/ })).toBeDefined();
     await waitFor(() => expect(document.activeElement?.closest('[data-row-id]')?.getAttribute('data-row-id')).toBe(issueRow));
@@ -396,21 +486,22 @@ describe('curriculum import page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     // The corrected code shows on the sheet with the document's code kept beside it.
-    expect(document.querySelector(`[data-row-id="${edited}"]`)!.textContent).toContain(`IT 999Doc: ${original}`);
+    expect(screen.getByLabelText(`Code for ${edited}`)).toHaveProperty('value', 'IT 999');
+    expect(within(document.querySelector(`[data-row-id="${edited}"]`)!).getByText(`Document: ${original}`)).toBeDefined();
   // This exercise renders and edits all 59 courses across multiple steps.
-  }, 45_000);
+  }, 75_000);
 
   it('keeps unassigned and moved courses reachable and pairs the CMO fields', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const rows = [
-      '1,First Semester,IT 101,Introduction to Computing,2,1,3,none',
-      '1,First Semester,GEC 1,Understanding the Self,2,0,2,',
-      '1,Second Semester,IT 102,Programming,2,1,3,IT 101',
-      ',First Semester,IT 103,Orphan Course,3,0,3,',
+      ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', 'none'],
+      ['1', 'First Semester', 'GEC 1', 'Understanding the Self', '2', '0', '2', ''],
+      ['1', 'Second Semester', 'IT 102', 'Programming', '2', '1', '3', 'IT 101'],
+      ['', 'First Semester', 'IT 103', 'Orphan Course', '3', '0', '3', ''],
     ];
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([`${csv.split('\n')[0]}\n${rows.join('\n')}\n`], 'mixed.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile(rows, 'mixed.xlsx')] } });
 
     await screen.findByRole('button', { name: /^Jump to First Year: 3 courses/ });
     const rowIds = () => [...document.querySelectorAll('[data-row-id]')].map((row) => row.getAttribute('data-row-id'));
@@ -419,13 +510,9 @@ describe('curriculum import page', () => {
     expect(screen.getByRole('button', { name: /^Jump to unassigned courses: 1 course without/ })).toBeDefined();
     const unassigned = document.getElementById('import-sheet-unassigned')!;
     expect(within(unassigned).getByRole('heading', { name: /^Unassigned courses/ })).toBeDefined();
-    expect(unassigned.textContent).toContain('No year');
+    expect(within(unassigned).getByLabelText('Year for r4')).toHaveProperty('value', '');
 
-    // Configure shows the same sheet, unassigned first; placing a course moves it to its term in place.
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    expect(rowIds()).toEqual(['r4', 'r1', 'r2', 'r3']);
-    expect(document.getElementById('import-sheet-unassigned')!.textContent).toContain('No valid year or term');
-    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
+    // Placing a course directly in the edit table moves it to the selected term.
     fireEvent.change(screen.getByLabelText('Year for r4'), { target: { value: '2' } });
     expect(document.getElementById('import-sheet-unassigned')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Jump to unassigned/ })).toBeNull();
@@ -433,12 +520,7 @@ describe('curriculum import page', () => {
     fireEvent.change(screen.getByLabelText('Term for r1'), { target: { value: '2' } });
     fireEvent.change(screen.getByLabelText('Term for r2'), { target: { value: '2' } });
     expect(document.getElementById('import-sheet-term-1-1')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Done editing/ }));
-
-    // Back in Preview, moved courses sit in their new terms and the emptied term says so.
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(document.getElementById('import-sheet-unassigned')).toBeNull();
-    // A CSV prints no term list, so an emptied term leaves the sheet rather than staying as a blank table.
+    // The workbook has no separate term list, so an emptied term disappears from the sheet.
     expect(document.getElementById('import-sheet-term-1-1')).toBeNull();
     expect([...document.getElementById('import-sheet-term-1-2')!.querySelectorAll('[data-row-id]')].map((row) => row.getAttribute('data-row-id'))).toEqual(['r1', 'r2', 'r3']);
     expect(document.getElementById('import-sheet-term-2-1')!.querySelector('[data-row-id="r4"]')).not.toBeNull();
@@ -490,16 +572,20 @@ describe('curriculum import page', () => {
     Element.prototype.scrollIntoView = vi.fn();
     window.matchMedia ??= vi.fn(() => ({ matches: false })) as never;
     globalThis.CSS ??= { escape: (value: string) => value } as never;
+    service.getSettings.mockResolvedValueOnce({ ...settings, rules: [
+      { match_kind: 'prefix', match_value: 'IT', category: 'major' },
+      { match_kind: 'exact', match_value: 'GEC 1', category: 'minor' },
+    ] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const rows = [
-      '1,First Semester,IT 101,Introduction to Computing,2,1,3,',
-      '1,First Semester,GEC 1,Understanding the Self,3,0,3,',
-      '1,First Semester,NSTP 1,Civic Welfare Training,3,0,3,',
-      '1,Second Semester,IT 102,Computer Programming,2,1,3,IT 101',
+      ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', ''],
+      ['1', 'First Semester', 'GEC 1', 'Understanding the Self', '3', '0', '3', ''],
+      ['1', 'First Semester', 'NSTP 1', 'Civic Welfare Training', '3', '0', '3', ''],
+      ['1', 'Second Semester', 'IT 102', 'Computer Programming', '2', '1', '3', 'IT 101'],
     ];
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([`${csv.split('\n')[0]}\n${rows.join('\n')}\n`], 'configure.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile(rows, 'configure.xlsx')] } });
     await screen.findByRole('button', { name: /^Jump to First Year: 4 courses/ });
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
@@ -507,10 +593,10 @@ describe('curriculum import page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     const rowIds = () => [...document.querySelectorAll('[data-row-id]')].map((row) => row.getAttribute('data-row-id'));
-    const categorySelect = (code: string) => screen.getByLabelText(`Category for ${code}`) as HTMLSelectElement;
-    const category = (code: string) => categorySelect(code).value;
-    // The line under each category says where it comes from.
-    const source = (code: string) => categorySelect(code).nextElementSibling!.textContent;
+    const editCourse = (code: string) => screen.getByRole('button', { name: `Edit course ${code}` });
+    const categoryCell = (code: string) => editCourse(code).closest('td')!;
+    const category = (code: string) => within(categoryCell(code)).queryByText(/^(major|minor)$/i)?.textContent;
+    const source = (code: string) => categoryCell(code).lastElementChild?.textContent;
     const resolvedRow = (row_id: string, code: string, semesterValue: 1 | 2, rule: 'major' | 'minor' | null) => ({
       row_id, code, title: code, year_level: 1, semester: semesterValue, lecture_units: 2, lab_units: 1, total_credits: 3, category: null,
       rule: rule && (code === 'GEC 1'
@@ -522,31 +608,23 @@ describe('curriculum import page', () => {
     service.validate.mockResolvedValueOnce({
       ...validation(false),
       counts: { errors: 1, notices: 0, warnings: 0 },
-      issues: [{ key: 'unclassified:r4', code: 'unclassified', severity: 'error', row_id: 'r4', field: 'category', message: 'IT 102 matches no classification rule.' }],
+      issues: [{ key: 'unclassified:r3', code: 'unclassified', severity: 'error', row_id: 'r3', field: 'category', message: 'NSTP 1 matches no classification rule.' }],
       rows: [resolvedRow('r1', 'IT 101', 1, 'major'), resolvedRow('r2', 'GEC 1', 1, 'minor'), resolvedRow('r3', 'NSTP 1', 1, null), resolvedRow('r4', 'IT 102', 2, 'major')],
     });
 
-    // Every term is on one sheet; the rule is only known after a check.
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
+    // Every term is on one sheet and shows classifications before server validation.
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
     expect(screen.getByRole('heading', { name: 'Configure categories and class time' })).toBeDefined();
     expect(screen.queryByLabelText('Semester')).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Curriculum terms' })).toBeNull();
     expect(rowIds()).toEqual(['r1', 'r2', 'r3', 'r4']);
-    expect(source('IT 101')).toBe('Rule after validation');
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
-    await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByTestId('issue-counts').textContent).toBe('1 error'));
+    expect(service.validate).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /^All\s*4$/ })).toBeDefined();
     expect(screen.getByRole('button', { name: /^By rule\s*3$/ })).toBeDefined();
     expect(screen.getByRole('button', { name: /^Needs category\s*1$/ })).toBeDefined();
-    // Every course with a validation error is marked on the sheet, not only in the results dialog.
-    expect(document.querySelector('[data-row-id="r4"]')!.className).toContain('bg-red-50');
-    expect(document.querySelector('[data-row-id="r1"]')!.className).not.toContain('bg-red-50');
-
-    // The rule's category shows as the course's category until someone picks one.
-    expect(category('IT 101')).toBe('');
-    expect(categorySelect('IT 101').selectedOptions[0].textContent).toBe('Major (rule)');
-    expect(categorySelect('GEC 1').selectedOptions[0].textContent).toBe('Minor (rule)');
+    // The table shows the category from the rule alongside Edit.
+    expect(category('IT 101')).toBe('Major');
+    expect(category('GEC 1')).toBe('Minor');
     expect([source('IT 101'), source('GEC 1'), source('NSTP 1')]).toEqual(['By rule · IT', 'By rule · Exact code GEC 1', 'Needs category']);
     expect(document.querySelector('[data-row-id="r1"]')?.textContent).toContain('5 h');
     expect(document.querySelector('[data-row-id="r1"]')?.textContent).toContain('2 h lec, 3 h lab');
@@ -555,14 +633,21 @@ describe('curriculum import page', () => {
     // A classification issue opens its course in Configure, clears the filter, and focuses its category.
     fireEvent.click(screen.getByRole('button', { name: /^By rule/ }));
     expect(rowIds()).toEqual(['r1', 'r2', 'r4']);
-    fireEvent.click(screen.getByRole('button', { name: /^Validation results/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
+    await waitFor(() => expect(screen.getByTestId('issue-badges').textContent).toBe('1 error'));
+    fireEvent.click(screen.getByRole('button', { name: 'Validation results: 1 error' }));
     fireEvent.click(screen.getByRole('button', { name: 'Show course' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Configure categories and class time' })).toBeDefined();
     expect(screen.getByRole('button', { name: /^All/ }).getAttribute('aria-pressed')).toBe('true');
-    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Category for IT 102'));
-    expect(document.querySelector('[data-row-id="r4"]')!.getAttribute('data-highlight')).toBe('true');
+    const issueCourse = await screen.findByRole('dialog', { name: 'Edit course NSTP 1' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(document.activeElement).toBe(within(issueCourse).getByRole('button', { name: 'Major', pressed: false }));
+    expect(document.querySelector('[data-row-id="r3"]')!.getAttribute('data-highlight')).toBe('true');
+    expect(document.querySelector('[data-row-id="r3"]')!.className).toContain('bg-red-50');
+    expect(document.querySelector('[data-row-id="r1"]')!.className).not.toContain('bg-red-50');
     expect(document.querySelector('[data-row-id="r1"]')!.hasAttribute('data-highlight')).toBe(false);
+    fireEvent.click(within(issueCourse).getByRole('button', { name: 'Done' }));
+    expect(document.activeElement).toBe(editCourse('NSTP 1'));
 
     // A filter hides terms with nothing to show; select all and bulk actions reach only the visible rows.
     fireEvent.click(screen.getByRole('button', { name: /^Needs category/ }));
@@ -574,50 +659,58 @@ describe('curriculum import page', () => {
     // The edit makes the check stale; the active filter stays visible rather than silently hiding rows.
     expect(screen.getByRole('button', { name: /^Needs category\s*0$/ }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: /^All/ }));
-    expect([category('NSTP 1'), category('IT 101'), category('GEC 1')]).toEqual(['major', '', '']);
+    expect([category('NSTP 1'), category('IT 101'), category('GEC 1')]).toEqual(['Major', 'Major', 'Minor']);
     expect(source('NSTP 1')).toBe('Set manually');
 
     // A hand-picked category that disagrees with the rule says so; untouched courses keep the rule.
-    fireEvent.change(categorySelect('GEC 1'), { target: { value: 'major' } });
+    fireEvent.click(editCourse('GEC 1'));
+    const courseEditor = screen.getByRole('dialog', { name: 'Edit course GEC 1' });
+    expect(within(courseEditor).getByLabelText('Course title')).toHaveProperty('value', 'Understanding the Self');
+    const categoryButtons = within(within(courseEditor).getByRole('group', { name: 'Category' }));
+    expect(categoryButtons.getByRole('button', { name: 'Minor', pressed: true })).toBeDefined();
+    fireEvent.click(categoryButtons.getByRole('button', { name: 'Major', pressed: false }));
+    expect(categoryButtons.getByRole('button', { name: 'Major', pressed: true })).toBeDefined();
+    fireEvent.click(within(courseEditor).getByRole('button', { name: 'Done' }));
     expect(source('GEC 1')).toBe('Overrides Minor rule');
     expect(source('IT 101')).toBe('By rule · IT');
 
     // Selections never survive a change of filter or step; a term's own box selects only that term.
     fireEvent.click(screen.getByLabelText('Select IT 101'));
     expect(screen.getByText('1 selected')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: /^Not checked/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Override/ }));
     expect(screen.getByText('Select courses to set their category together.')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: /^All/ }));
     fireEvent.click(screen.getByLabelText('Select all courses in First Year, Second Semester'));
     expect(screen.getByText('1 selected')).toBeDefined();
     expect((screen.getByLabelText('Select IT 102') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
     expect(screen.getByText('Select courses to set their category together.')).toBeDefined();
-    expect([category('GEC 1'), category('NSTP 1')]).toEqual(['major', 'major']);
+    expect([category('GEC 1'), category('NSTP 1')]).toEqual(['Major', 'Major']);
 
     // Validation sends every row with its category and never replaces a hand-picked one.
     service.validate.mockResolvedValueOnce(validation(true));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
     await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(2));
     const sent = service.validate.mock.calls[1][0].rows.map((row: { row_id: string; category: string | null }) => [row.row_id, row.category]);
     expect(sent).toEqual([['r1', null], ['r2', 'major'], ['r3', 'major'], ['r4', null]]);
-    await waitFor(() => expect(screen.getByTestId('issue-counts').textContent).toContain('Ready to review'));
-    expect([category('GEC 1'), category('NSTP 1'), category('IT 101')]).toEqual(['major', 'major', '']);
+    await waitFor(() => expect(screen.getByTestId('issue-badges').textContent).toContain('Ready to review'));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect([category('GEC 1'), category('NSTP 1'), category('IT 101')]).toEqual(['Major', 'Major', 'Major']);
   }, 20_000);
 
-  it('edits a course\'s hours per unit in the Configure edit table and sends them as custom rates', async () => {
+  it('opens hours directly from a Configure row and sends custom rates for that course', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
-    const rows = ['1,First Semester,IT 101,Introduction to Computing,2,1,3,', '1,First Semester,GEC 1,Understanding the Self,3,0,3,'];
+    await continueToUpload();
+    const rows = [
+      ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', ''],
+      ['1', 'First Semester', 'GEC 1', 'Understanding the Self', '3', '0', '3', ''],
+    ];
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([`${csv.split('\n')[0]}\n${rows.join('\n')}\n`], 'hours.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile(rows, 'hours.xlsx')] } });
     await screen.findByRole('button', { name: /^Curriculum details/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-
-    // Hours are edited in the edit table, not in the category view.
     expect(screen.queryByRole('button', { name: /^Edit hours per unit/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Edit table/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
 
     // Department rates: 1 h a lecture unit, 3 h a laboratory unit.
     fireEvent.click(screen.getByRole('button', { name: 'Edit hours per unit for IT 101: 5 h a week' }));
@@ -645,13 +738,15 @@ describe('curriculum import page', () => {
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
+    service.validate.mockResolvedValueOnce(validation(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
     await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(1));
     const [sentIt, sentGec] = service.validate.mock.calls[0][0].rows;
     expect([sentIt.lecture_minutes_per_unit, sentIt.laboratory_minutes_per_unit]).toEqual([90, 180]);
     expect('lecture_minutes_per_unit' in sentGec).toBe(false);
 
     // Back to the department default clears the custom rates.
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: /^Edit hours per unit for IT 101/ }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Hours per Unit' })).getByRole('button', { name: 'Use department default' }));
     expect(screen.getByRole('button', { name: 'Edit hours per unit for IT 101: 5 h a week' })).toBeDefined();
@@ -660,11 +755,11 @@ describe('curriculum import page', () => {
   it('locks a program head to their program, with the details reachable from Configure', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7, permissions: ['curriculum.manage'] }));
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([csv], 'bsit.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile()] } });
     await screen.findByRole('button', { name: /^Curriculum details/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
     expect(screen.getByRole('heading', { name: 'Configure categories and class time' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     const programSelect = screen.getByLabelText(/^program$/i) as HTMLSelectElement;
@@ -673,16 +768,18 @@ describe('curriculum import page', () => {
     expect(screen.getByText('Program heads import into their own program.')).toBeDefined();
   });
 
-  it('lists local problems before validation and hands off to details or a term without stacking dialogs', async () => {
+  it('lists local problems in Step 4 and checks the draft after the corrections are closed', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([csv], 'bsit.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile()] } });
     await screen.findByRole('button', { name: /^Validation results/ });
+    fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
 
     // Browser-found problems are counted once and never presented as a server check.
-    const counts = () => screen.getByTestId('issue-counts').textContent;
+    const counts = () => screen.getByTestId('issue-badges').textContent;
     expect(counts()).toBe('2 errorsfound in your browser, not validated');
+    expect(service.validate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^Validation results/ }));
     expect(screen.getByText('Not validated. The draft problems below were found in your browser.')).toBeDefined();
     expect(screen.getByRole('heading', { name: /Draft problems/ })).toBeDefined();
@@ -695,34 +792,33 @@ describe('curriculum import page', () => {
     expect(document.activeElement?.id).toBe('import-details-name');
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(counts()).toBe('Not validated');
+    expect(service.validate).not.toHaveBeenCalled();
 
     // A term-level review without a course still leads somewhere: its term.
     service.validate.mockResolvedValueOnce({
       ...validation(false),
       issues: [{ key: 'group_total_unreported:1-1', code: 'group_total_unreported', severity: 'notice', row_id: null, field: null, message: 'Year 1, First Semester has no printed total to cross-check.' }],
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(counts()).toBe('1 noticeReady to review'));
+    expect(service.validate).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /^Validation results/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Show term' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Configure categories and class time' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Edit the extracted curriculum' })).toBeDefined();
     await waitFor(() => expect(document.activeElement?.id).toBe('import-sheet-term-1-1'));
     expect(document.getElementById('import-sheet-term-1-1')!.getAttribute('data-highlight')).toBe('true');
   });
 
-  it('keeps Import settings in the header as the only settings entry, read-only or editable', async () => {
-    const { unmount } = render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+  it('keeps read-only Import settings in the header during the draft', async () => {
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    await continueToUpload();
     expect(screen.queryByText('No matching file?')).toBeNull();
     expect(screen.queryByRole('button', { name: /Download CSV template/ })).toBeNull();
     const input = () => document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input(), { target: { files: [new File([csv], 'bsit.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input(), { target: { files: [excelFile()] } });
     await screen.findByRole('button', { name: /^Curriculum details/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
     expect(screen.getByRole('heading', { name: 'Configure categories and class time' })).toBeDefined();
     expect(screen.queryByRole('button', { name: /^(Edit|View) settings$/ })).toBeNull();
     expect(screen.queryByText('Classification rules')).toBeNull();
@@ -733,63 +829,139 @@ describe('curriculum import page', () => {
     expect(screen.getByText('Only the department Secretary or Director can change these settings.')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    unmount();
+  });
 
-    // A manager saves from the same entry point, and the last check becomes out of date.
-    service.getSettings.mockResolvedValue({ ...settings, can_manage: true });
-    service.updateSettings.mockResolvedValue({ ...settings, can_manage: true, revision: 5 });
+  it('applies saved rules and rates immediately, preserves course overrides, and requires a fresh review', async () => {
+    const itRule = { match_kind: 'prefix', match_value: 'IT', category: 'major' } as const;
+    const gecRule = { match_kind: 'prefix', match_value: 'GEC', category: 'minor' } as const;
+    const original = { ...settings, can_manage: true, rules: [itRule] };
+    service.getSettings.mockResolvedValueOnce(original);
+    service.updateSettings.mockResolvedValueOnce({
+      ...original, revision: 5, lecture_minutes_per_unit: 120, rules: [{ ...itRule, category: 'minor' }, gecRule],
+    });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
-    fireEvent.change(input(), { target: { files: [new File([csv], 'bsit.csv', { type: 'text/csv' })] } });
+    await continueToUpload();
+    fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
     await screen.findByRole('button', { name: /^Curriculum details/ });
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    service.validate.mockResolvedValueOnce({ ...validation(true), issues: [], counts: { errors: 0, notices: 0, warnings: 0 } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
-    await waitFor(() => expect(screen.getByTestId('issue-counts').textContent).toBe('Ready to review'));
-    fireEvent.click(screen.getByRole('button', { name: /import settings/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
-    await waitFor(() => expect(service.updateSettings).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByTestId('issue-counts').textContent).toBe('Changed since last check'));
-  });
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit course GEC 1' }));
+    const courseDialog = screen.getByRole('dialog', { name: 'Edit course GEC 1' });
+    fireEvent.click(within(courseDialog).getByRole('button', { name: 'Major' }));
+    fireEvent.click(within(courseDialog).getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Edit hours per unit for GEC 1/ }));
+    const hoursDialog = screen.getByRole('dialog', { name: 'Edit Hours per Unit' });
+    fireEvent.change(within(hoursDialog).getByLabelText('Lecture'), { target: { value: '1.5' } });
+    fireEvent.click(within(hoursDialog).getByRole('button', { name: 'Apply hours' }));
+
+    const firstCheck = { ...validation(true), issues: [], counts: { errors: 0, notices: 0, warnings: 0 } };
+    const confirmImport = () => screen.getByRole('button', { name: 'Confirm and import' });
+    service.validate.mockResolvedValueOnce(firstCheck);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
+    await waitFor(() => expect(confirmImport()).toHaveProperty('disabled', false));
+
+    let finishEarlierCheck!: (result: ValidationResult) => void;
+    service.validate.mockReturnValueOnce(new Promise<ValidationResult>((resolve) => { finishEarlierCheck = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Validate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import settings' }));
+    const settingsDialog = screen.getByRole('dialog', { name: 'Curriculum import settings' });
+    fireEvent.change(within(settingsDialog).getByLabelText('Classification for rule 1'), { target: { value: 'minor' } });
+    fireEvent.click(within(settingsDialog).getByRole('button', { name: 'Add rule' }));
+    fireEvent.change(within(settingsDialog).getByLabelText('Prefix for rule 2'), { target: { value: 'GEC' } });
+    fireEvent.change(within(settingsDialog).getByLabelText('Classification for rule 2'), { target: { value: 'minor' } });
+    fireEvent.change(within(settingsDialog).getByLabelText('Lecture'), { target: { value: '2' } });
+    fireEvent.click(within(settingsDialog).getByRole('button', { name: 'Save settings' }));
+
+    await screen.findByRole('button', { name: 'Edit hours per unit for IT 101: 7 h a week' });
+    const itCourse = screen.getByRole('button', { name: 'Edit course IT 101' }).closest('tr')!;
+    const gecCourse = screen.getByRole('button', { name: 'Edit course GEC 1' }).closest('tr')!;
+    expect(within(itCourse).getByText('Minor')).toBeDefined();
+    expect(within(gecCourse).getByText('Major')).toBeDefined();
+    expect(within(gecCourse).getByText('Overrides Minor rule')).toBeDefined();
+    expect(within(gecCourse).getByRole('button', { name: 'Edit hours per unit for GEC 1: 3 h a week, custom' })).toBeDefined();
+    expect(service.validate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'Validate' })).toBeNull();
+
+    let finishFreshCheck!: (result: ValidationResult) => void;
+    service.validate.mockReturnValueOnce(new Promise<ValidationResult>((resolve) => { finishFreshCheck = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
+    await act(async () => { finishEarlierCheck(firstCheck); });
+    expect(confirmImport()).toHaveProperty('disabled', true);
+    await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(3));
+    await act(async () => { finishFreshCheck({ ...firstCheck, settings_revision: 5 }); });
+    await waitFor(() => expect(confirmImport()).toHaveProperty('disabled', false));
+    const [itRow, gecRow] = service.validate.mock.calls[2][0].rows;
+    expect(itRow.category).toBeNull();
+    expect(itRow).not.toHaveProperty('lecture_minutes_per_unit');
+    expect(gecRow).toMatchObject({ category: 'major', lecture_minutes_per_unit: 90 });
+  }, 20_000);
 
   it('shows Step 4 errors and notices as separate badges in the heading button', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File([csv], 'bsit.csv', { type: 'text/csv' })] } });
+    fireEvent.change(input, { target: { files: [excelFile()] } });
     fireEvent.click(await screen.findByRole('button', { name: /^Curriculum details/ }));
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
-
-    // The heading holds the entry point; there is no separate banner or count line.
-    expect(screen.queryByTestId('issue-counts')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Validation results: not validated' })).toBeDefined();
 
     const error = (row_id: string) => ({ key: `catalog_credit_mismatch:${row_id}`, code: 'catalog_credit_mismatch', severity: 'error' as const, row_id, field: 'code', message: `${row_id} differs from the catalog.` });
     const base = validation(true);
     service.validate.mockResolvedValueOnce({ ...base, valid: false, counts: { errors: 2, notices: 1, warnings: 0 }, issues: [error('r1'), error('r2'), ...base.issues] });
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
+    expect(screen.queryByTestId('issue-counts')).toBeNull();
     const button = await screen.findByRole('button', { name: 'Validation results: 2 errors, 1 notice' });
     expect(button.tagName).toBe('BUTTON');
     expect(screen.getByText('2 errors').className).toContain('text-red-700');
     expect(screen.getByText('1 notice').className).toContain('bg-accent/15');
     expect(screen.getByText('Import is blocked: 2 errors to correct.')).toBeDefined();
     fireEvent.click(button);
-    expect(screen.getByRole('dialog', { name: 'Validation results' })).toBeDefined();
+    const results = screen.getByRole('dialog', { name: 'Validation results' });
+    expect(within(results).getByText('r1 differs from the catalog.')).toBeDefined();
+    expect(within(results).getByText('r2 differs from the catalog.')).toBeDefined();
+  });
+
+  it('lets users retry if the automatic validation request fails', async () => {
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    await continueToUpload();
+    fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Curriculum details/ }));
+    fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
+    fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    service.validate.mockRejectedValueOnce({ config: { method: 'post' } });
+    fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
+    await screen.findByRole('alert');
+    expect(service.validate).toHaveBeenCalledTimes(1);
+    const confirmImport = screen.getByRole('button', { name: 'Confirm and import' });
+    expect(confirmImport).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: /^Validation results/ }));
+    const results = screen.getByRole('dialog', { name: 'Validation results' });
+    expect(within(results).getByText('Could not reach the server to validate the draft. Try again.')).toBeDefined();
+    fireEvent.click(within(results).getByRole('button', { name: 'Done' }));
+
+    service.validate.mockResolvedValueOnce(validation(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Validate' }));
+    await waitFor(() => expect(confirmImport).toHaveProperty('disabled', false));
+    expect(service.validate).toHaveBeenCalledTimes(2);
+    expect(service.commit).not.toHaveBeenCalled();
   });
 
   it('shows the red source note, lets it be placed, and sends it for validation', async () => {
+    const extraction = extractCurriculumLayout(fixture.pages as never);
+    vi.mocked(extractPdf).mockResolvedValueOnce({ ...extraction, rows: extraction.rows.slice(0, 2), groups: [] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
-    await screen.findByRole('button', { name: /^Jump to First Year: 12 courses/ });
+    await screen.findByRole('button', { name: /^Jump to First Year: 2 courses/ });
     const text = 'Note: Math prep(Pre-Calculus for NON-STEM(Algebra & Trigo) for GAS, HUMSS, ABM to be taken only';
 
     // Until the details are opened after upload, their button carries a "!".
@@ -812,11 +984,11 @@ describe('curriculum import page', () => {
     expect(screen.getByRole('button', { name: 'Curriculum details' })).toBeDefined();
 
     service.validate.mockResolvedValueOnce(validation(true));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
     await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(1));
     const sent = service.validate.mock.calls[0][0];
-    expect(sent.rows).toHaveLength(59);
+    expect(sent.rows).toHaveLength(2);
     expect(sent.notes).toEqual([
       { id: 'n1', source_text: `_______${text}`, text, runs: [{ length: [...text].length, color: '#C00000' }], scope: { level: 'term', year_level: 1, semester: 1 }, provenance: { kind: 'pdf', page: 1, bbox: expect.any(Array) }, flags: [] },
     ]);
@@ -829,9 +1001,9 @@ describe('curriculum import page', () => {
       { reason: 'image', page: 1, bbox: [40, 400, 300, 460] },
       { reason: 'unrecognized_text', page: 2, text: 'Scanned annex' },
     ];
-    vi.mocked(extractPdf).mockResolvedValueOnce({ ...real, unread });
+    vi.mocked(extractPdf).mockResolvedValueOnce({ ...real, rows: real.rows.slice(0, 2), groups: [], unread });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
-    await screen.findByRole('button', { name: /import settings/i });
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
     await screen.findByText(/an image in the course area was not read/);
@@ -848,19 +1020,54 @@ describe('curriculum import page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     service.validate.mockResolvedValueOnce(validation(true));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Configure' }));
-    fireEvent.click(screen.getByRole('button', { name: /^validate$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
     await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(1));
     const sent = service.validate.mock.calls[0][0];
     expect(sent.source.unread).toEqual([{ ...unread[0], resolution: 'no_note' }, { ...unread[1], resolution: 'transcribed' }]);
     expect(sent.notes).toContainEqual({ id: 'm1', source_text: null, text, runs: [{ length: [...text].length, color: null }], scope: { level: 'curriculum' }, provenance: null, flags: ['manual'] });
   });
 
-  it('rejects unsupported formats without creating a draft', async () => {
+  it('keeps a replacement upload in progress when a canceled workbook finishes later', async () => {
+    let finishCanceled!: () => void;
+    let finishReplacement!: () => void;
+    onWorkbookRead.mockImplementationOnce(() => new Promise<void>(resolve => { finishCanceled = resolve; }));
+    onWorkbookRead.mockImplementationOnce(() => new Promise<void>(resolve => { finishReplacement = resolve; }));
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [new File(['x'], 'old.xls')] } });
-    expect((await screen.findByRole('alert')).textContent).toMatch(/not supported/);
-    expect(screen.queryByLabelText(/curriculum name/i)).toBeNull();
+
+    fireEvent.change(input, { target: { files: [excelFile(workbookRows, 'canceled.xlsx')] } });
+    await waitFor(() => expect(onWorkbookRead).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/ }));
+    expect(screen.queryByText('canceled.xlsx')).toBeNull();
+
+    const replacement = [['1', 'First Semester', 'IT 202', 'Networking', '2', '0', '2', 'none']];
+    fireEvent.change(input, { target: { files: [excelFile(replacement, 'replacement.xlsx')] } });
+    await waitFor(() => expect(onWorkbookRead).toHaveBeenCalledTimes(2));
+    await act(async () => { finishCanceled(); });
+    expect(screen.getByRole('button', { name: /^Cancel$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Edit table/ }).getAttribute('aria-current')).toBeNull();
+
+    await act(async () => { finishReplacement(); });
+    expect(await screen.findByDisplayValue('IT 202')).toBeTruthy();
+    expect(screen.queryByDisplayValue('IT 101')).toBeNull();
+  });
+
+  it.each(['curriculum.csv', 'curriculum.docx'])('rejects %s and lists PDF and Excel as the upload formats', async (filename) => {
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    await continueToUpload();
+    const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
+    const supported = screen.getByRole('list', { name: 'Supported files' });
+    expect(within(supported).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(supported).getByText('PDF')).toBeTruthy();
+    expect(within(supported).getByText('XLSX')).toBeTruthy();
+    expect(input.accept).toBe('.pdf,.xlsx');
+
+    const files = [new File(['x'], filename)];
+    if (filename.endsWith('.csv')) fireEvent.change(input, { target: { files } });
+    else fireEvent.drop(input.labels![0], { dataTransfer: { files } });
+    expect((await screen.findByRole('alert')).textContent).toContain('Choose a PDF or Excel (.xlsx) file.');
+    expect(screen.queryByRole('button', { name: /^Curriculum details/ })).toBeNull();
   });
 });

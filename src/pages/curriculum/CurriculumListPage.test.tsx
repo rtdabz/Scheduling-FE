@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Curriculum } from '../../types/curriculum';
 
-const role = vi.hoisted(() => ({ current: 'secretary', headed: false }));
+const role = vi.hoisted(() => ({ current: 'secretary' }));
+const author = vi.hoisted(() => ({ allowed: false }));
 
 const curriculum = (id: number, name: string, status: Curriculum['status']) => ({
   id, name, code: `C-${id}`, status, effective_school_year: '2025-2026', courses_count: 0,
@@ -24,7 +25,7 @@ vi.mock('../../lib/storedUser', async (importOriginal) => ({
   getStoredUserDepartmentId: () => 1,
   hasStoredCapability: (capability: string) => capability === 'curriculum.manage' && role.current !== 'vpaa',
 }));
-vi.mock('../../lib/curriculumAccess', () => ({ canAuthorCurriculum: () => false }));
+vi.mock('../../lib/curriculumAccess', () => ({ canAuthorCurriculum: () => author.allowed }));
 vi.mock('../../lib/dataCache', () => ({
   getCachedData: () => undefined,
   hasCachedData: () => false,
@@ -36,7 +37,6 @@ vi.mock('../../services/curriculum/curriculumService', () => ({
 }));
 vi.mock('../../lib/api', () => ({ default: { get: vi.fn(async () => ({ data: [] })) } }));
 vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRefresh: vi.fn() }));
-vi.mock('../../hooks/useProgramAccess', () => ({ useProgramAccess: () => ({ ready: true, error: false, user: { role: role.current, department_id: 1, department_program_count: 1, can_edit_program_ids: role.headed ? [] : [1] } }) }));
 vi.mock('../../hooks/useWorkflowGuide', () => ({ useWorkflowGuide: vi.fn() }));
 vi.mock('../../components/help/WorkflowGuideButton', () => ({ default: () => null }));
 // A stable toast, like the real context's, so the data loader is not recreated on every render.
@@ -45,7 +45,7 @@ vi.mock('../../context/ToastContext', () => ({ useToast: () => toastContext }));
 
 import CurriculumListPage from './CurriculumListPage';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
-import { curriculumImportService } from '../../services/curriculum/curriculumImportService';
+import { curriculumService } from '../../services/curriculum/curriculumService';
 
 const renderPage = () => render(<MemoryRouter><CurriculumListPage /></MemoryRouter>);
 const statusButton = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label}\\s*\\d+$`, 'i') });
@@ -54,7 +54,7 @@ afterEach(() => {
   cleanup();
   vi.mocked(useWorkflowGuide).mockClear();
   role.current = 'secretary';
-  role.headed = false;
+  author.allowed = false;
 });
 
 describe('curriculum help context', () => {
@@ -63,34 +63,20 @@ describe('curriculum help context', () => {
     return typeof guide.steps === 'function' ? guide.steps() : guide.steps;
   };
 
-  it.each(['secretary', 'director'])('disables the import entry point for an entirely headed department (%s)', async (officeRole) => {
-    role.current = officeRole;
-    role.headed = true;
-    renderPage();
+  it.each(['secretary', 'director', 'program_head'])('routes %s to the import with one entry point', async (userRole) => {
+    role.current = userRole;
+    render(
+      <MemoryRouter initialEntries={[`/${userRole}/curriculum`]}>
+        <Routes>
+          <Route path={`/${userRole}/curriculum`} element={<CurriculumListPage />} />
+          <Route path={`/${userRole}/curriculum/import`} element={<h1>Curriculum import page</h1>} />
+        </Routes>
+      </MemoryRouter>,
+    );
     await screen.findByText('Active One');
-    const button = screen.getByRole('button', { name: 'Import Curriculum' }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.title).toContain('Program Head');
-    fireEvent.click(button);
-    expect(screen.getByText('Active One')).toBeTruthy();
-  });
-
-  it('opens the department classification editor without starting an import', async () => {
-    role.headed = true;
-    const getSettings = vi.spyOn(curriculumImportService, 'getSettings').mockResolvedValue({
-      department_id: 1, revision: 1, lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 180,
-      slot_minutes: 30, max_minutes_per_unit: 600, can_manage: true,
-      rules: [{ match_kind: 'prefix', match_value: 'GEC', category: 'minor' }], overlaps: [],
-    });
-    try {
-      renderPage();
-      fireEvent.click(screen.getByRole('button', { name: 'Classification rules' }));
-      const dialog = await screen.findByRole('dialog', { name: 'Curriculum import settings' });
-      expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
-      expect(within(dialog).getByLabelText('Classification for rule 1')).toHaveProperty('value', 'minor');
-    } finally {
-      getSettings.mockRestore();
-    }
+    expect(screen.queryByRole('button', { name: 'Classification rules' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Import Curriculum' }));
+    expect(await screen.findByRole('heading', { name: 'Curriculum import page' })).toBeTruthy();
   });
 
   it('explains import without requiring navigation or claiming an import', async () => {
@@ -100,6 +86,7 @@ describe('curriculum help context', () => {
     expect(importStep).toBeTruthy();
     expect(importStep?.action).toBeUndefined();
     expect(importStep?.description).toContain('separate page');
+    expect(importStep?.description).toContain('review the classification rules');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -138,6 +125,25 @@ describe('curriculum help context', () => {
 });
 
 describe('Secretary curriculum status buttons', () => {
+  it('blocks deactivation for active-semester schedules in both views', async () => {
+    author.allowed = true;
+    vi.mocked(curriculumService.getCurriculumList).mockResolvedValueOnce([
+      { ...list[0], scheduled_sections_count: 1, active_semester_scheduled_sections_count: 0 },
+      { ...list[1], scheduled_sections_count: 1, active_semester_scheduled_sections_count: 1 },
+    ]);
+    renderPage();
+
+    const reason = 'This curriculum has schedules plotted in the active semester.';
+    expect((await screen.findByTitle(reason) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTitle('Withdraw this curriculum from service') as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(screen.getByTitle('List View'));
+    const scheduled = screen.getByRole<HTMLButtonElement>('button', { name: 'Deactivate Active Two' });
+    expect(scheduled.disabled).toBe(true);
+    expect(scheduled.title).toBe(reason);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deactivate Active One' }).disabled).toBe(false);
+  });
+
   it('shows only Active and Deactivated with counts, opening on Active', async () => {
     renderPage();
 

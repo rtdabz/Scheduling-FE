@@ -76,9 +76,9 @@ export function useCurriculum() {
     return () => window.clearTimeout(task);
   }, [fetchCurriculumList]);
 
-  useLiveRefresh(['curriculum', 'courses', 'departments'], () => {
+  useLiveRefresh(['curriculum', 'courses', 'departments', 'schedules', 'sections', 'academic-period'], () => {
     void fetchCurriculumList(true, true);
-  });
+  }, true);
 
   const annotatedCurriculumList = useMemo(
     () => annotateCurriculumLifecycle(curriculumList),

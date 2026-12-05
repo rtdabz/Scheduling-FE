@@ -229,8 +229,10 @@ describe('file intake', () => {
     expect(() => detectFormat('c.pdf', bytes(0x50, 0x4b, 0x03, 0x04))).toThrow(ImportFileError);
     expect(() => detectFormat('c.xlsm', bytes(0x50, 0x4b, 0x03, 0x04))).toThrow(/not supported/);
     expect(() => detectFormat('c.doc', bytes(1))).toThrow(/not supported/);
-    expect(() => detectFormat('c.csv', new ArrayBuffer(0))).toThrow(/empty/);
-    expect(() => detectFormat('c.csv', new ArrayBuffer(10 * 1024 * 1024 + 1))).toThrow(/10 MiB/);
+    expect(() => detectFormat('c.csv', bytes(1))).toThrow(/PDF or Excel/);
+    expect(() => detectFormat('c.docx', bytes(0x50, 0x4b, 0x03, 0x04))).toThrow(/PDF or Excel/);
+    expect(() => detectFormat('c.xlsx', new ArrayBuffer(0))).toThrow(/empty/);
+    expect(() => detectFormat('c.pdf', new ArrayBuffer(10 * 1024 * 1024 + 1))).toThrow(/10 MiB/);
   });
 });
 

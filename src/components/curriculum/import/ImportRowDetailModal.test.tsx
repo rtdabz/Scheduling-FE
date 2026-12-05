@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
 import ImportRowDetailModal from './ImportRowDetailModal';
 import type { DraftRow } from '../../../lib/curriculumImport/types';
 
@@ -25,13 +25,14 @@ const row = (overrides: Partial<DraftRow> = {}): DraftRow => ({
   ...overrides,
 });
 
-function Harness({ initial }: { initial: DraftRow }) {
+function Harness({ initial, classificationRules }: { initial: DraftRow; classificationRules?: ComponentProps<typeof ImportRowDetailModal>['classificationRules'] }) {
   const [current, setCurrent] = useState(initial);
   return (
     <ImportRowDetailModal
       row={current}
       issues={[]}
       bytes={null}
+      classificationRules={classificationRules}
       onClose={vi.fn()}
       onChange={(_, patch) => setCurrent((previous) => ({ ...previous, ...patch }))}
     />
@@ -43,6 +44,33 @@ const value = (label: string) => (screen.getByLabelText(label) as HTMLInputEleme
 afterEach(cleanup);
 
 describe('edit course modal', () => {
+  it('lets the reviewer choose a category or restore the department rule', () => {
+    render(<Harness initial={row()} classificationRules={[{ id: 1, match_kind: 'prefix', match_value: 'IT', category: 'major' }]} />);
+    const group = screen.getByRole('group', { name: 'Category' });
+    const major = within(group).getByRole('button', { name: 'Major', pressed: true });
+    const minor = within(group).getByRole('button', { name: 'Minor', pressed: false });
+    expect(document.activeElement).toBe(major);
+    expect(within(group).queryByRole('combobox')).toBeNull();
+    expect(within(group).getByText('Department rule selects Major.')).toBeDefined();
+
+    fireEvent.click(minor);
+    expect(minor.getAttribute('aria-pressed')).toBe('true');
+    expect(major.getAttribute('aria-pressed')).toBe('false');
+    expect(within(group).getByText('Choose Major to follow the department rule.')).toBeDefined();
+    fireEvent.click(major);
+    expect(major.getAttribute('aria-pressed')).toBe('true');
+    expect(within(group).getByText('Department rule selects Major.')).toBeDefined();
+
+    fireEvent.change(screen.getByLabelText('Course code'), { target: { value: 'IT 110' } });
+    expect(major.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.change(screen.getByLabelText('Course code'), { target: { value: 'GEC 1' } });
+    expect(major.getAttribute('aria-pressed')).toBe('false');
+    expect(minor.getAttribute('aria-pressed')).toBe('false');
+    expect(within(group).getByText('No department rule matched. Choose Major or Minor.')).toBeDefined();
+    fireEvent.click(minor);
+    expect(minor.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('recalculates the total from lecture and laboratory, and still reports a typed mismatch', () => {
     render(<Harness initial={row()} />);
     expect(screen.queryAllByText('Edited')).toHaveLength(0);
@@ -81,6 +109,7 @@ describe('edit course modal', () => {
 
   it('keeps the exact prerequisite text editable without asking for a classification', () => {
     render(<Harness initial={row()} />);
+    expect(screen.queryByLabelText('Category')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getByRole('status').textContent).toContain('Changes apply as you type');
     expect(value('As written in the curriculum')).toBe('IT102/IT103');
