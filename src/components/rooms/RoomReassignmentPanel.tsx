@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -22,6 +22,15 @@ import { modalControl, modalLabel } from '../ui/modalStyles';
 import SecretaryRoomTransferRequests from './SecretaryRoomTransferRequests';
 import RoomReassignmentHistory from './RoomReassignmentHistory';
 import RoomReassignmentTimetable from './RoomReassignmentTimetable';
+import {
+  emptyRoomReassignmentDraft,
+  matchesCurrentReassignmentData,
+  readRoomReassignmentDraft,
+  reassignmentRoomOptions,
+  refreshRecommendationRooms,
+  writeRoomReassignmentDraft,
+  type RoomReassignmentDraft,
+} from './roomReassignmentDraft';
 import RoomTransferRequests from './RoomTransferRequests';
 import UnsuccessfulTransfersModal from './UnsuccessfulTransfersModal';
 import api from '../../lib/api';
@@ -38,21 +47,41 @@ import {
   type RecoveryMeeting,
   type RecoveryPlan,
   type RecoveryRoom,
+  type RecoveryRow,
   type RecoverySchedule,
+  type RoomTransferPlacement,
   type RoomReassignmentActivity,
   type RoomTransferRequest,
 } from '../../lib/roomRecovery';
 import { getStoredUser, hasStoredCapability } from '../../lib/storedUser';
+import { isLiveConnected } from '../../lib/liveSocket';
 import { publishLiveTopics } from '../../lib/liveUpdates';
-import { useLiveRevision } from '../../hooks/useLiveRefresh';
+import { useLiveRefresh, useLiveRevision } from '../../hooks/useLiveRefresh';
 import { formatTime12h } from '../../lib/timeGrid';
 import './RoomReassignmentPanel.css';
 import { isDepartmentOfficeRole } from '../../lib/roles';
 
 const MAX_SELECTED_SCHEDULES = 30;
+const emptyWorkspace = { key: null, edited: false, draft: emptyRoomReassignmentDraft };
+
+const isHistorical = (data: RecoveryData) => data.active_semester_id === undefined
+  ? data.semesters.some(term => term.id === data.semester_id && term.is_active != null && !term.is_active)
+  : data.semester_id !== data.active_semester_id;
 
 const roomTypeLabel = (type?: string | null) => (type === 'laboratory' ? 'Laboratory' : type === 'field' ? 'Field' : 'Lecture room');
 const meetingTime = (row: { day: string; start_time: string; end_time: string }) => `${row.day} ${formatTime12h(row.start_time)}–${formatTime12h(row.end_time)}`;
+
+function replacementRooms(groups: RecoveryPlan['groups']): Map<number, RecoveryRow> {
+  const placements = new Map<number, RecoveryRow>();
+  for (const group of groups) {
+    for (const row of group.after) {
+      if (row.room_id !== null && row.mode !== 'online' && group.before.some(before => before.id === row.id && before.room_id !== row.room_id)) {
+        placements.set(row.id, row);
+      }
+    }
+  }
+  return placements;
+}
 
 const RoomTypeIcon = ({ type }: { type?: string | null }) => {
   if (type === 'laboratory') return <FlaskConical size={12} aria-hidden="true" className="shrink-0 text-[#5A1220]" />;
@@ -91,9 +120,9 @@ function DepartmentRoomForm({ rooms, compatibleRoomIds, room, disabled, checking
         className={modalControl()}
       >
         <option value="" disabled>Select a room</option>
-        {rooms.map(room => (
-          <option key={room.id} value={room.id} disabled={!compatibleRoomIds.has(room.id)}>
-            {room.room_code} · {roomTypeLabel(room.room_type)}
+        {rooms.map(option => (
+          <option key={option.id} value={option.id} disabled={!compatibleRoomIds.has(option.id)}>
+            {room?.id === option.id ? room.room_code : option.room_code} · {roomTypeLabel(option.room_type)}
           </option>
         ))}
       </select>
@@ -116,24 +145,29 @@ function DepartmentRoomForm({ rooms, compatibleRoomIds, room, disabled, checking
 
 interface ScheduleRowProps {
   row: RecoverySchedule;
+  proposedPlacement?: RoomTransferPlacement;
   isSelected: boolean;
   isDisabled: boolean;
   restrictedNote: string;
   onToggle: (id: number) => void;
 }
 
-function ScheduleSelectionRow({ row, isSelected, isDisabled, restrictedNote, onToggle }: ScheduleRowProps) {
+const scheduleStatusStyles = {
+  pending: { tone: 'bg-sky-50 text-sky-900 ring-sky-200', dot: 'bg-sky-500' },
+  placed: { tone: 'bg-emerald-50 text-emerald-900 ring-emerald-200', dot: 'bg-emerald-600' },
+  restricted: { tone: 'bg-rose-50 text-rose-900 ring-rose-200', dot: 'bg-rose-500' },
+  affected: { tone: 'bg-amber-50 text-amber-900 ring-amber-200', dot: 'bg-[#F5A623]' },
+};
+
+function ScheduleSelectionRow({ row, proposedPlacement, isSelected, isDisabled, restrictedNote, onToggle }: ScheduleRowProps) {
   const requiredType = row.required_room_type ?? row.meeting_type;
-  const revisionRequired = row.revision_required ?? !['draft', 'completed', 'revision', 'faculty_assignment'].includes(row.status);
+  const assigned = !row.needs_attention;
+  const revisionRequired = !assigned && (row.revision_required ?? !['draft', 'completed', 'revision', 'faculty_assignment', 'reassignment'].includes(row.status));
   const statusText = row.pending_transfer_id
     ? ROOM_TRANSFER_STATUS_LABELS[row.pending_transfer_status ?? 'pending_dean']
-    : row.attention_reason ?? 'Room needs attention';
-  const statusTone = row.pending_transfer_id
-    ? 'bg-sky-50 text-sky-900 ring-sky-200'
-    : revisionRequired || row.can_reassign === false
-      ? 'bg-rose-50 text-rose-900 ring-rose-200'
-      : 'bg-amber-50 text-amber-900 ring-amber-200';
-  const statusDot = row.pending_transfer_id ? 'bg-sky-500' : revisionRequired || row.can_reassign === false ? 'bg-rose-500' : 'bg-[#F5A623]';
+    : assigned ? 'Room assigned' : proposedPlacement ? 'Room proposed' : row.attention_reason ?? 'Room needs attention';
+  const statusStyle = scheduleStatusStyles[row.pending_transfer_id ? 'pending' : assigned || proposedPlacement ? 'placed'
+    : revisionRequired || row.can_reassign === false ? 'restricted' : 'affected'];
 
   return (
     <tr
@@ -146,7 +180,7 @@ function ScheduleSelectionRow({ row, isSelected, isDisabled, restrictedNote, onT
         if (target.closest('input, label, button, a')) return;
         onToggle(row.id);
       }}
-      className={isDisabled ? 'transfer-row-disabled' : 'transfer-row-interactive'}
+      className={assigned ? undefined : isDisabled ? 'transfer-row-disabled' : 'transfer-row-interactive'}
     >
       <td role="cell" className="transfer-select-cell">
         <label className="transfer-checkbox-target">
@@ -172,17 +206,26 @@ function ScheduleSelectionRow({ row, isSelected, isDisabled, restrictedNote, onT
       <td role="cell" className="transfer-room-cell">
         <p className="transfer-room-name text-slate-800">{row.room}</p>
         <p className="transfer-meta transfer-meeting-time tabular-nums text-slate-600">{meetingTime(row)}</p>
+        {proposedPlacement && (
+          <div role="group" aria-label="Proposed room and time" className="transfer-replacement mt-1.5">
+            <p className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-[11px] font-semibold text-slate-600">Proposed room</span>
+              <strong className="transfer-room-name min-w-0 break-words text-[#5A1220]">{proposedPlacement.room}</strong>
+            </p>
+            <p className="transfer-meta tabular-nums">{meetingTime(proposedPlacement)}</p>
+          </div>
+        )}
       </td>
       <td role="cell" className="transfer-status-cell">
-        <span className={`transfer-notice inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusTone}`}>
-          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />
+        <span className={`transfer-notice inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusStyle.tone}`}>
+          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusStyle.dot}`} />
           <span>{statusText}</span>
         </span>
-        {row.can_reassign === false && (
+        {!assigned && row.can_reassign === false && (
           <p className="transfer-meta text-rose-700" title={restrictedNote}>{restrictedNote}</p>
         )}
         {row.temporarily_online && (
-          <p className="transfer-meta">Meets online until a replacement room is approved</p>
+          <p className="transfer-meta">Meets online until a replacement room is assigned</p>
         )}
         {revisionRequired && (
           <p className="transfer-meta text-rose-700">Revision required</p>
@@ -534,44 +577,59 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [loadedData, setData] = useState<RecoveryData | null>(null);
   const [loadedScope, setLoadedScope] = useState('');
   const [loadedActiveKey, setLoadedActiveKey] = useState('');
-  const [selected, setSelected] = useState<number[]>([]);
-  const [roomPickerOpen, setRoomPickerOpen] = useState(false);
-  const [destinationRoomId, setDestinationRoomId] = useState<number | null>(null);
-  const [plan, setPlan] = useState<RecoveryPlan | null>(null);
-  const [groups, setGroups] = useState<string[]>([]);
+  const [workspace, setWorkspace] = useState<{ key: string | null; edited: boolean; draft: RoomReassignmentDraft }>(emptyWorkspace);
+  const currentWorkspace = useEffectEvent(() => workspace);
+  const { selected, roomPickerOpen, destinationRoomId, plan, groups } = workspace.draft;
   const [failuresOpen, setFailuresOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [recent, setRecent] = useState<{ scope: string; ids: Set<number> } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [activeSummary, setActiveSummary] = useState<{
     revision: number; count: number; activity: Record<string, RoomReassignmentActivity>;
   } | null>(null);
   const loaded = useRef<{ key: string; at: number; data: RecoveryData } | null>(null);
   const requestVersion = useRef(0);
+  const previewInFlight = useRef(false);
+  const refreshAfterPreview = useRef(false);
   const modalContent = useRef<HTMLDivElement>(null);
-  const live = useLiveRevision(['rooms', 'schedules', 'approvals', 'courses', 'sections', 'departments', 'users']);
+  useLiveRefresh(['rooms', 'schedules', 'approvals', 'courses', 'sections', 'departments', 'users'], topics => {
+    // VPAA room edits also invalidate department and schedule lookup caches.
+    const roomChange = topics.includes('rooms') && topics.every(topic => ['rooms', 'departments', 'schedules'].includes(topic));
+    if (previewInFlight.current && roomChange) {
+      refreshAfterPreview.current = true;
+    } else {
+      ++requestVersion.current;
+      setRefresh(value => value + 1);
+    }
+  });
   const periodRevision = useLiveRevision(['settings', 'academic-period'], true);
   const caseId = Number(params.get('recovery')) || 0;
   const linkedPeriod = Number(params.get('recovery_semester')) || 0;
   const transferId = params.get('room_transfer');
-  const activeKey = `${semesterId}|${refresh}|${live}|${periodRevision}`;
-  const scope = `${semesterId}|${periodRevision}|${open}|${caseId}|${linkedPeriod}|${transferId}`;
+  const user = getStoredUser();
+  const userId = user?.id;
+  const canUpdate = hasStoredCapability('schedule.update');
+  const activeKey = `${userId}|${canUpdate}|${semesterId}|${refresh}|${periodRevision}`;
+  const scope = `${userId}|${semesterId}|${periodRevision}|${open}|${caseId}|${linkedPeriod}|${transferId}`;
+  const activeScope = useRef(scope);
   const loading = loadedScope !== scope || (loadedData === null && loadedActiveKey !== activeKey);
   const data = loading ? null : loadedData;
+  const resultScope = `${userId}|${data?.semester_id}|${caseId}`;
   const term = data?.semesters.find(item => item.id === data.semester_id);
-  const incidentTerm = data != null && (data.active_semester_id === undefined
-    ? term?.is_active != null && !term.is_active : data.semester_id !== data.active_semester_id);
-  const canEdit = hasStoredCapability('schedule.update') && data != null && loadedActiveKey === activeKey && !incidentTerm
+  const incidentTerm = data != null && isHistorical(data);
+  const canReassign = canUpdate && data != null && !incidentTerm
     && data.schedules.some(row => row.can_reassign !== false);
+  const canEdit = canReassign && loadedActiveKey === activeKey;
   const canSearch = canEdit && !busy && selected.length > 0 && Boolean(data?.semester_id);
-  const showRoomPicker = roomPickerOpen && canEdit;
+  const showRoomPicker = roomPickerOpen && canReassign;
   // Program ownership decides who reassigns: the Program Head for their program, the department
   // office (Secretary or Director) for programs without one. The backend checks every class.
-  const isDepartmentOffice = isDepartmentOfficeRole(getStoredUser()?.role);
-  const canSubmit = canEdit && (isDepartmentOffice || getStoredUser()?.role === 'program_head');
+  const isDepartmentOffice = isDepartmentOfficeRole(user?.role);
+  const canSubmit = canEdit && (isDepartmentOffice || user?.role === 'program_head');
   const restrictedNote = incidentTerm ? 'Historical semester · view only'
     : isDepartmentOffice ? 'Managed by its Program Head: view only' : "Another program's class: view only";
   const requestsOpen = isDepartmentOffice && open && !!data && (params.has('transfer_requests') || Boolean(transferId && data.transfers?.some(item => item.id === transferId)));
@@ -579,9 +637,10 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [previousScope, setPreviousScope] = useState(linkedScope);
   if (previousScope !== linkedScope) {
     setPreviousScope(linkedScope);
-    setPlan(null); setSelected([]); setGroups([]); setMessage(''); setFailuresOpen(false);
+    setMessage(''); setFailuresOpen(false);
     if (!open) setHistoryOpen(false);
   }
+  useEffect(() => { activeScope.current = scope; }, [scope]);
   useEffect(() => {
     if (activeSummary !== null) onPendingCountChange?.(activeSummary.revision === periodRevision ? activeSummary.count : 0);
   }, [activeSummary, onPendingCountChange, periodRevision]);
@@ -589,21 +648,22 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     if (activeSummary !== null) onActivityChange?.(activeSummary.revision === periodRevision ? activeSummary.activity : {});
   }, [activeSummary, onActivityChange, periodRevision]);
   useEffect(() => {
-    if (open) return;
-    const poll = () => setRefresh(value => value + 1);
+    if (open && (incidentTerm || busy || confirmSubmit || failuresOpen || historyOpen)) return;
+    const poll = () => {
+      if (!open || (!isLiveConnected() && document.visibilityState === 'visible')) setRefresh(value => value + 1);
+    };
     const timer = window.setInterval(poll, 60000);
     return () => window.clearInterval(timer);
-  }, [open]);
+  }, [open, incidentTerm, busy, confirmSubmit, failuresOpen, historyOpen]);
   useEffect(() => {
     const controller = new AbortController();
     const versionRef = requestVersion;
     const task = window.setTimeout(() => {
       ++requestVersion.current;
-      // Reuse the just-fetched list when opening the modal. Source changes always invalidate it.
-      const cached = loaded.current?.key === activeKey && Date.now() - loaded.current.at < 10000 ? loaded.current.data : null;
-      setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setError(''); setSelected([]);
-      setRoomPickerOpen(false);
-      setDestinationRoomId(null);
+      // Only reuse the prefetched list on open when room changes can invalidate it live.
+      const cached = (!open || isLiveConnected()) && loaded.current?.key === activeKey && Date.now() - loaded.current.at < 10000
+        ? loaded.current.data : null;
+      setConfirmSubmit(false); setFailuresOpen(false); setError('');
       const load = async () => {
         // The API detects the active semester. Only a verified incident can select an older term.
         let data = cached;
@@ -633,8 +693,29 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
         setData(data);
         setLoadedScope(scope);
         setLoadedActiveKey(activeKey);
-        const ids = incident?.schedule_ids ?? data.schedules.filter(row => row.needs_attention).map(row => row.id);
-        setSelected(ids.filter(id => data.schedules.some(row => row.id === id && !row.pending_transfer_id && row.can_reassign !== false)).slice(0, MAX_SELECTED_SCHEDULES));
+        const eligible = data.schedules.filter(row => row.needs_attention && !row.pending_transfer_id && row.can_reassign !== false);
+        const eligibleIds = new Set(eligible.map(row => row.id));
+        const key = open && canUpdate && userId && data.semester_id && !isHistorical(data)
+          ? `wicars.room-reassignment.v1.${userId}.${data.semester_id}.${caseId}` : null;
+        const current = currentWorkspace();
+        const inMemory = current.key === key && current.edited ? current.draft : null;
+        const saved = key ? inMemory ?? readRoomReassignmentDraft(key) : null;
+        const ids = saved?.selected ?? incident?.schedule_ids ?? [...eligibleIds];
+        const selected = ids.filter(id => eligibleIds.has(id)).slice(0, MAX_SELECTED_SCHEDULES);
+        const selectedSchedules = eligible.filter(row => selected.includes(row.id));
+        const { compatibleRoomIds } = reassignmentRoomOptions(data.rooms, selectedSchedules);
+        const destinationRoomId = saved?.destinationRoomId != null && compatibleRoomIds.has(saved.destinationRoomId) ? saved.destinationRoomId : null;
+        const savedPlan = saved?.plan;
+        const unexpired = savedPlan && Date.parse(savedPlan.expires_at) > Date.now();
+        const plan = saved && unexpired && selected.length === saved.selected.length && destinationRoomId === saved.destinationRoomId
+          && matchesCurrentReassignmentData(savedPlan, data.rooms, data.schedules) ? refreshRecommendationRooms(savedPlan, data.rooms) : null;
+        if (savedPlan && !plan) {
+          setError(unexpired ? 'Schedules or rooms changed. Preview your remaining selection again.' : 'Your saved preview expired. Find rooms again for your selected schedules.');
+        }
+        setWorkspace({ key, edited: saved !== null, draft: {
+          selected, roomPickerOpen: saved?.roomPickerOpen === true && selected.length > 0, destinationRoomId, plan,
+          groups: plan && saved ? saved.groups.filter(key => plan.groups.some(group => group.key === key)) : [],
+        } });
       };
       void load().catch(error => {
         if (controller.signal.aborted) return;
@@ -645,7 +726,10 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       });
     }, 0);
     return () => { window.clearTimeout(task); controller.abort(); ++versionRef.current; };
-  }, [open, caseId, linkedPeriod, scope, activeKey, periodRevision, transferId]);
+  }, [open, caseId, linkedPeriod, scope, activeKey, periodRevision, transferId, canUpdate, userId]);
+  useEffect(() => {
+    if (open && canEdit && workspace.key && workspace.edited) writeRoomReassignmentDraft(workspace.key, workspace.draft);
+  }, [open, canEdit, workspace]);
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement;
@@ -680,33 +764,87 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
       if ((confirmSubmit || requestsOpen || failuresOpen) && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
   }, [open, confirmSubmit, requestsOpen, failuresOpen, historyOpen]);
-  const clearPlan = () => { setPlan(null); setConfirmSubmit(false); setFailuresOpen(false); setGroups([]); setMessage(''); ++requestVersion.current; };
-  const invalidate = () => {
-    clearPlan();
-    setRoomPickerOpen(false);
-    setDestinationRoomId(null);
+  const editDraft = (changes: Partial<RoomReassignmentDraft>) => {
+    setWorkspace(current => ({ ...current, edited: true, draft: { ...current.draft, ...changes } }));
+  };
+  const clearPlan = (changes: Partial<RoomReassignmentDraft>) => {
+    editDraft({ ...changes, plan: null, groups: [] });
+    setConfirmSubmit(false); setFailuresOpen(false); setMessage(''); ++requestVersion.current;
+  };
+  const selectSchedules = (ids: number[]) => {
+    clearPlan({ selected: ids, roomPickerOpen: false, destinationRoomId: null });
   };
   const close = () => {
     if (busy || confirmSubmit || requestsOpen || failuresOpen || historyOpen) return;
+    setRecent(null);
     setParams(current => {
       const next = new URLSearchParams(current);
       ['recovery', 'recovery_semester', 'recovery_room', 'room_transfer', 'transfer_requests'].forEach(key => next.delete(key));
       return next;
     }, { replace: true });
   };
+  const rememberReassignments = (ids: Iterable<number>) => {
+    setRecent(previous => ({ scope: resultScope, ids: new Set([...(previous?.scope === resultScope ? previous.ids : []), ...ids]) }));
+  };
+  const publishTransferResult = (applied: boolean) => {
+    publishLiveTopics(applied ? ['approvals', 'rooms', 'schedules', 'notifications'] : ['approvals', 'rooms', 'notifications']);
+    if (applied) onTransferred?.();
+  };
   const preview = async (destinationRoomIds: number[] = []) => {
     if (!canSearch || selected.some(id => !data?.schedules.some(row => row.id === id && row.can_reassign !== false))) return;
     const version = ++requestVersion.current;
-    setBusy(true); setError(''); setPlan(null); setMessage(''); setFailuresOpen(false);
+    previewInFlight.current = true;
+    setBusy(true); setError(''); setMessage(''); setFailuresOpen(false);
+    editDraft({ plan: null, groups: [] });
     try {
-      const { data } = await api.post<RecoveryPlan>('/room-recovery/preview', {
+      const { data: found } = await api.post<RecoveryPlan>('/room-recovery/preview', {
         schedule_ids: selected,
         destination_room_ids: destinationRoomIds,
         allow_time_changes: false,
       });
-      if (version === requestVersion.current) { setPlan(data); setGroups(data.groups.map(group => group.key)); }
+      if (version !== requestVersion.current) return;
+      const drafts = canSubmit && destinationRoomIds.length === 0 ? found.groups.filter(group => recoveryGroupWorkflow(group) === 'apply') : [];
+      if (!drafts.length) {
+        editDraft({ plan: found, groups: found.groups.map(group => group.key) });
+        return;
+      }
+
+      const { data: result } = await api.post<{ message: string; applied: boolean; remaining_plan_id: string | null }>(
+        `/room-recovery/plans/${found.plan_id}/submit`, { group_keys: drafts.map(group => group.key), draft_only: true },
+      );
+      if (!result.applied) throw new Error('The automatic room assignment could not be confirmed.');
+      const placements = replacementRooms(drafts);
+      rememberReassignments(placements.keys());
+      if (activeScope.current === scope) {
+        const appliedIds = new Set(drafts.flatMap(group => group.after.map(row => row.id)));
+        const remaining = found.groups.filter(group => recoveryGroupWorkflow(group) === 'approval');
+        const hasOtherRooms = found.room_matches?.some(room => !Object.hasOwn(found.room_codes ?? {}, room.id));
+        const nextPlan = (result.remaining_plan_id || found.unresolved.length || hasOtherRooms) ? {
+          ...found, plan_id: result.remaining_plan_id ?? found.plan_id, groups: result.remaining_plan_id ? remaining : [],
+          meetings: found.meetings?.filter(row => !appliedIds.has(row.id)),
+        } : null;
+        setData(current => current && { ...current, schedules: current.schedules.map(row => {
+          const placement = placements.get(row.id);
+          return placement ? {
+            ...row, room: (placement.room_id !== null ? found.room_codes?.[placement.room_id] : undefined) ?? roomName(placement.room_id),
+            mode: 'on-site', temporarily_online: false,
+            needs_attention: false, room_status: 'available', attention_reason: null,
+          } : row;
+        }) });
+        editDraft({ selected: selected.filter(id => !appliedIds.has(id)), plan: nextPlan, groups: nextPlan?.groups.map(group => group.key) ?? [] });
+        setMessage(result.message);
+        refreshAfterPreview.current = true;
+      }
+      publishTransferResult(result.applied);
     } catch (error) { if (version === requestVersion.current) setError(recoveryError(error)); }
-    finally { setBusy(false); }
+    finally {
+      previewInFlight.current = false;
+      if (refreshAfterPreview.current) {
+        refreshAfterPreview.current = false;
+        setRefresh(value => value + 1);
+      }
+      setBusy(false);
+    }
   };
   const submit = async () => {
     if (!plan || busy || !canSubmit || !groups.length) return;
@@ -714,15 +852,26 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     setBusy(true); setError('');
     try {
       const { data } = await api.post<{ message: string; applied: boolean }>(`/room-recovery/plans/${plan.plan_id}/submit`, { group_keys: groups });
-      if (version === requestVersion.current) {
-        setMessage(data.message); setPlan(null); setGroups([]); setFailuresOpen(false); setRefresh(v => v + 1);
+      if (workspace.key && readRoomReassignmentDraft(workspace.key)?.plan?.plan_id === plan.plan_id) {
+        writeRoomReassignmentDraft(workspace.key, null);
       }
-      publishLiveTopics(data.applied ? ['approvals', 'rooms', 'schedules', 'notifications'] : ['approvals', 'rooms', 'notifications']);
-      if (data.applied) onTransferred?.();
-    } catch (error) { if (version === requestVersion.current) { setError(recoveryError(error)); setPlan(null); } }
+      if (version === requestVersion.current) {
+        rememberReassignments(replacementRooms(plan.groups.filter(group => groups.includes(group.key))).keys());
+        setWorkspace(emptyWorkspace);
+        setMessage(data.message); setFailuresOpen(false); setRefresh(v => v + 1);
+      }
+      publishTransferResult(data.applied);
+    } catch (error) { if (version === requestVersion.current) { setError(recoveryError(error)); editDraft({ plan: null, groups: [] }); } }
     finally { setBusy(false); setConfirmSubmit(false); }
   };
-  const roomName = (id: number | null, fallback?: string) => data?.rooms.find(room => room.id === id)?.room_code ?? fallback ?? (id === null ? 'Room TBA' : 'Room details unavailable');
+  const recommendationRooms = new Map(data?.rooms.map(room => [room.id, room]));
+  for (const room of plan?.room_matches ?? []) recommendationRooms.set(room.id, { ...recommendationRooms.get(room.id), ...room });
+  const recommendationRoomDetails = [...recommendationRooms.values()];
+  const otherRooms = [...new Map(plan?.room_matches?.map(room => [room.id, room])).values()]
+    .filter(room => !Object.hasOwn(plan?.room_codes ?? {}, room.id))
+    .sort((left, right) => left.room_code.localeCompare(right.room_code, undefined, { numeric: true }));
+  const roomName = (id: number | null, fallback?: string) => id === null ? fallback ?? 'Room TBA'
+    : plan?.room_codes?.[id] ?? recommendationRooms.get(id)?.room_code ?? fallback ?? 'Room details unavailable';
   const meeting = (id: number) => plan?.meetings?.find(row => row.id === id) ?? data?.schedules.find(row => row.id === id);
   const unresolvedRecords = useMemo(
     () => (
@@ -740,45 +889,47 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
     [unresolvedRecords],
   );
   const affected = data?.schedules.filter(row => row.needs_attention) ?? [];
+  const recentIds = recent?.scope === resultScope ? recent.ids : null;
+  const tableRows = data?.schedules.filter(row => row.needs_attention || recentIds?.has(row.id)) ?? [];
   const selectedSchedules = data?.schedules.filter(row => selected.includes(row.id)) ?? [];
-  const departmentId = selectedSchedules[0]?.department_id;
-  const departmentRooms = showRoomPicker && departmentId != null && selectedSchedules.every(row => row.department_id === departmentId)
-    ? (data?.rooms ?? []).filter(room => room.department_id === departmentId && room.status === 'available')
-    : [];
-  const compatibleRoomIds = new Set(departmentRooms
-    .filter(room => selectedSchedules.every(schedule => (schedule.required_room_type ?? schedule.meeting_type) === room.room_type))
-    .map(room => room.id));
-  const destinationRoom = departmentRooms.find(room => room.id === destinationRoomId && compatibleRoomIds.has(room.id));
+  const { departmentRooms, compatibleRoomIds } = reassignmentRoomOptions(showRoomPicker ? data?.rooms ?? [] : [], selectedSchedules);
+  const selectedRoom = departmentRooms.find(room => room.id === destinationRoomId && compatibleRoomIds.has(room.id));
+  const destinationRoom = selectedRoom && { ...selectedRoom, room_code: plan?.room_codes?.[selectedRoom.id] ?? selectedRoom.room_code };
   const eligibleIds = affected
     .filter(row => !row.pending_transfer_id && row.can_reassign !== false)
     .map(row => row.id);
   const canSelectMore = canEdit && !busy && selected.length < MAX_SELECTED_SCHEDULES && eligibleIds.some(id => !selected.includes(id));
 
   const toggleSchedule = (id: number) => {
-    invalidate();
-    setSelected(ids => (ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id].slice(0, MAX_SELECTED_SCHEDULES)));
+    selectSchedules(selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id].slice(0, MAX_SELECTED_SCHEDULES));
   };
   const selectAllEligible = () => {
     if (!canSelectMore) return;
-    invalidate();
-    setSelected(ids => {
-      const next = [...ids];
-      for (const id of eligibleIds) {
-        if (next.length >= MAX_SELECTED_SCHEDULES) break;
-        if (!next.includes(id)) next.push(id);
-      }
-      return next;
-    });
+    selectSchedules([...new Set([...selected, ...eligibleIds])].slice(0, MAX_SELECTED_SCHEDULES));
   };
   const clearSelection = () => {
     if (!selected.length || busy) return;
-    invalidate();
-    setSelected([]);
+    selectSchedules([]);
+  };
+  const toggleRoomPicker = () => {
+    const opening = !roomPickerOpen;
+    clearPlan({ roomPickerOpen: opening, destinationRoomId: null });
+    setError('');
+    if (opening) setRefresh(value => value + 1);
   };
 
   const termName = term?.semester === '2nd' ? 'Second Semester' : term?.semester === '1st' ? 'First Semester' : term?.semester;
   // Draft schedules are reassigned immediately; submitted ones are routed to Dean and VPAA. The server makes the final split.
   const chosen = plan?.groups.filter(group => groups.includes(group.key)) ?? [];
+  const proposed = new Map<number, RoomTransferPlacement>([...replacementRooms(chosen)].map(([id, row]) => [id, {
+    room: roomName(row.room_id), day: row.day, start_time: row.start_time, end_time: row.end_time,
+  }]));
+  for (const transfer of data?.transfers ?? []) {
+    if (transfer.status !== 'pending_dean' && transfer.status !== 'pending_vpaa') continue;
+    for (const change of transfer.changes) {
+      if (change.mode !== 'online' && change.after.room !== change.before.room) proposed.set(change.schedule_id, change.after);
+    }
+  }
   const transferMeetings = !plan ? selectedSchedules : chosen.flatMap(group => group.after.filter(row => {
     if (row.room_id !== destinationRoom?.id || row.mode === 'online') return false;
     const before = group.before.find(item => item.id === row.id);
@@ -865,7 +1016,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                   <h3 className="text-sm font-bold text-slate-900">{destinationRoom.room_code} timetable</h3>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="transfer-selection-count tabular-nums">{selected.length} selected</span>
-                    <button type="button" className="transfer-toolbar-btn" disabled={busy} onClick={() => setDestinationRoomId(null)}>
+                    <button type="button" className="transfer-toolbar-btn" disabled={busy} onClick={() => editDraft({ destinationRoomId: null })}>
                       Back to schedules
                     </button>
                   </div>
@@ -923,7 +1074,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
 
               <div className="transfer-table-scroll" role="region" aria-label="Schedule list" tabIndex={0}>
                 <table className="transfer-table" role="table">
-                  <caption className="sr-only">Schedules requiring a replacement room</caption>
+                  <caption className="sr-only">Schedules needing a room and recent assignments</caption>
                   <thead role="rowgroup">
                     <tr role="row">
                       <th scope="col"><span className="sr-only">Select</span></th>
@@ -933,13 +1084,14 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                     </tr>
                   </thead>
                   <tbody role="rowgroup">
-                    {affected.map(row => {
+                    {tableRows.map(row => {
                       const isSelected = selected.includes(row.id);
-                      const isDisabled = busy || !canEdit || row.can_reassign === false || !!row.pending_transfer_id || (!isSelected && selected.length >= MAX_SELECTED_SCHEDULES);
+                      const isDisabled = !row.needs_attention || busy || !canEdit || row.can_reassign === false || !!row.pending_transfer_id || (!isSelected && selected.length >= MAX_SELECTED_SCHEDULES);
                       return (
                         <ScheduleSelectionRow
                           key={row.id}
                           row={row}
+                          proposedPlacement={row.needs_attention ? proposed.get(row.id) : undefined}
                           isSelected={isSelected}
                           isDisabled={isDisabled}
                           restrictedNote={restrictedNote}
@@ -947,7 +1099,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                         />
                       );
                     })}
-                    {affected.length === 0 && (
+                    {tableRows.length === 0 && (
                       <tr>
                         <td colSpan={4} className="transfer-table-empty">
                           <CheckCircle2 size={20} aria-hidden="true" />
@@ -961,7 +1113,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
 
               <p className="transfer-help">
                 <Info size={14} aria-hidden="true" />
-                <span>Lab classes need a lab. Locked schedules require revision. Classes moved online by a room closure return to face-to-face after final approval.</span>
+                <span>Lab classes need a lab. Locked schedules require revision. Temporarily online classes return to face-to-face when their new room is assigned.</span>
               </p>
             </section>}
 
@@ -971,7 +1123,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-bold tracking-tight text-slate-900">Room reassignment review</h3>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Find rooms, review changes, then apply them to draft schedules or submit them for approval.
+                      Find suitable rooms to update draft schedules automatically and review proposals for submitted schedules.
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1008,6 +1160,9 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                             <span>View Transfer Details</span>
                           </button>
                         )}
+                        {plan.search_limit_reached && unresolvedSummary.total === 0 && (
+                          <p role="status" className="transfer-meta">Search limit reached. Some room matches may be missing.</p>
+                        )}
                       </>
                     )}
                   </div>
@@ -1017,16 +1172,16 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
               <div role="group" aria-label="Room schedule reassignment actions" className="transfer-workflow">
                 <div className="transfer-finder">
                   <p className="transfer-meta">
-                    Searches for available rooms at each class’s scheduled day and time.
+                    Searches at each class’s scheduled day and time. Submitted schedules need Dean and VPAA approval.
                   </p>
-                  {!canEdit && (
+                  {!canReassign && (
                     <p className="transfer-meta text-rose-700">View only. Only schedules belonging to programs you manage can be reassigned.</p>
                   )}
                   <div className="flex flex-wrap gap-x-2">
                     <button
                       type="button"
                       disabled={!canSearch}
-                      onClick={() => { setRoomPickerOpen(false); setDestinationRoomId(null); void preview(); }}
+                      onClick={() => { editDraft({ roomPickerOpen: false, destinationRoomId: null }); void preview(); }}
                       className={`transfer-button grow basis-48 ${plan && plan.groups.length > 0 ? 'transfer-button-secondary' : 'transfer-button-primary'}`}
                     >
                       {busy && !plan && !roomPickerOpen ? <LoaderCircle size={16} className="transfer-spinner" aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
@@ -1037,15 +1192,17 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                       disabled={!canSearch}
                       aria-expanded={showRoomPicker}
                       aria-controls={showRoomPicker ? 'transfer-room-picker' : undefined}
-                      onClick={() => { setRoomPickerOpen(value => !value); setDestinationRoomId(null); }}
+                      onClick={toggleRoomPicker}
                       className="transfer-button transfer-button-secondary grow basis-28"
                     >
                       <ArrowRight size={16} aria-hidden="true" /> Transfer
                     </button>
                   </div>
                   {showRoomPicker && (
-                    <div id="transfer-room-picker" className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      {departmentRooms.length === 0 ? (
+                    <div id="transfer-room-picker" aria-busy={loadedActiveKey !== activeKey} className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      {loadedActiveKey !== activeKey && departmentRooms.length === 0 ? (
+                        <p role="status" className="transfer-meta">Checking department rooms…</p>
+                      ) : departmentRooms.length === 0 ? (
                         <p role="status" className="transfer-meta">No available rooms are assigned to the selected department.</p>
                       ) : (
                         <DepartmentRoomForm
@@ -1054,7 +1211,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                           room={destinationRoom}
                           disabled={!canSearch}
                           checking={busy && !plan}
-                          onRoomChange={roomId => { clearPlan(); setError(''); setDestinationRoomId(roomId); }}
+                          onRoomChange={roomId => { clearPlan({ destinationRoomId: roomId }); setError(''); }}
                           onPreview={roomId => void preview([roomId])}
                         />
                       )}
@@ -1132,19 +1289,30 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                             hasGroups={plan.groups.length > 0}
                           />
                         )}
+                        {otherRooms.length > 0 && (
+                          <details open className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                            <summary className="cursor-pointer text-xs font-semibold text-slate-800">Other suitable rooms ({otherRooms.length})</summary>
+                            <p className="transfer-meta">Matched to at least one selected class at search time.</p>
+                            <ul className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto" aria-label="Other suitable rooms">
+                              {otherRooms.map(room => (
+                                <li key={room.id} className="max-w-full break-words rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-800">{room.room_code}</li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
                         {plan.groups.map(group => (
                           <SuggestionGroupCard
                             key={group.key}
                             group={group}
                             selected={groups.includes(group.key)}
                             disabled={busy || !canEdit}
-                            rooms={data.rooms}
+                            rooms={recommendationRoomDetails}
                             meeting={meeting}
                             roomName={roomName}
-                            onToggle={key => setGroups(keys => keys.includes(key) ? keys.filter(item => item !== key) : [...keys, key])}
+                            onToggle={key => editDraft({ groups: groups.includes(key) ? groups.filter(item => item !== key) : [...groups, key] })}
                           />
                         ))}
-                        {plan.groups.length === 0 && unresolvedSummary.total === 0 && (
+                        {plan.groups.length === 0 && unresolvedSummary.total === 0 && otherRooms.length === 0 && (
                           <p className="transfer-empty text-center">No transfers ready.</p>
                         )}
                       </div>

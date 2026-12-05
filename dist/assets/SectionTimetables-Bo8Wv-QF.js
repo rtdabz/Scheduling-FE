@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimetables-DKNPJ0fN.js";export{e as default};

@@ -27,7 +27,7 @@ vi.mock('../../hooks/useWorkflowGuide', () => ({
   useWorkflowGuide: vi.fn(),
 }));
 
-vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0 }));
+vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0, useLiveRefresh: vi.fn() }));
 vi.mock('../../lib/liveUpdates', () => ({ publishLiveTopics: vi.fn() }));
 
 import Rooms from './Rooms';

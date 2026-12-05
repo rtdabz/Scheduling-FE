@@ -204,7 +204,7 @@
   cursor: pointer;
 }
 
-.room-transfer .transfer-table tbody > tr.transfer-row-disabled {
+.room-transfer .transfer-table tbody > tr.transfer-row-disabled:not(:has(.transfer-replacement)) {
   opacity: 0.72;
 }
 

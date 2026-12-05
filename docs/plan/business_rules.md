@@ -181,9 +181,20 @@ the action commits; a delivery failure never changes the action's response.
 Closing a room changes its availability institution-wide. Only bookings in the active
 period and enabled upcoming periods that have not ended are moved online for reassignment.
 Past and archived timetables keep their recorded room assignments.
-The Reassign Room Schedule form searches for replacements at each class's
-scheduled day and time. The **Transfer** action lets users choose an available
-room assigned to the classes’ department and preview it through the same checks.
+**Find suitable rooms** searches at each class's scheduled day and time. It applies
+validated replacements to eligible drafts automatically and shows the assigned
+room in the schedule table. Each search checks the current room inventory, considers
+recently added or updated department rooms first, and lists other suitable rooms
+once, even when the batch proposes a different room. The search
+excludes rooms already claimed for that time by pending transfers. Submitted classes
+show a proposed room and follow Dean and VPAA approval. Classes in **Reassignment**
+can use this workflow for a room change at their original day and time, with their
+assigned instructor and schedule stage retained. The **Transfer** action
+refreshes the rooms assigned to the classes’ department. **Preview transfer** checks
+the selected room using the current scheduling records.
+Rooms the VPAA adds to the department appear in the active workspace through live
+updates. If live updates are disconnected, opening the workspace fetches the
+current list and the visible workspace checks for changes once a minute while idle.
 The room picker disables any room whose type fails to match a selected class.
 Choosing a room replaces the schedule list with that room's weekly timetable.
 The timetable highlights the selected classes and then shows the proposed
@@ -192,6 +203,9 @@ It flags overlapping transfers, room bookings, and loans, and shows conflicts
 reported by the preview.
 Returning to the list preserves the selected classes.
 Selecting a laboratory room displays its lab-only restriction before preview.
+Refreshing the tab restores eligible class selections, the chosen destination, and
+unexpired preview choices for the same account, semester, and recovery workspace.
+Successful application or submission clears the saved draft.
 
 Schedule restoration validates current scheduling rules and overlap conflicts
 under the semester lock. Required linked meeting groups restore as a unit;
