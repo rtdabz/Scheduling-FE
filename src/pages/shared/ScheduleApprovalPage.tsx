@@ -1197,6 +1197,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       cell: (info) => {
         if (info.row.original.addition) return null;
         const revision = info.getValue() as RevisionStatus;
+        if (revision === 'modified' && stage === 'vpaa' && selectedQueueTab === 'approved') return null;
         const badgeClass = `px-2.5 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset uppercase tracking-wider ${REVISION_STATUS_BADGE[revision]}`;
         return revision === 'modified' ? (
           <button
@@ -1232,7 +1233,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         </div>
       ),
     },
-  ], [openView, queueFresh, stage, user?.role]);
+  ], [openView, queueFresh, selectedQueueTab, stage, user?.role]);
 
   const table = useReactTable<ScheduleApproval>({
     data: filteredData,

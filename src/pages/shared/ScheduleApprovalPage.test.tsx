@@ -407,6 +407,16 @@ describe('ScheduleApprovalPage', () => {
     });
   });
 
+  it('hides the Modified badge on the VPAA Schedule Approved tab', async () => {
+    route({ queue: payload('approved', 'faculty_assignment', 'modified') });
+    render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Schedule Approved/ }));
+    const table = within(await screen.findByRole('table', { name: 'Schedule submissions' }));
+    expect(await table.findByRole('button', { name: 'View' })).toBeTruthy();
+    expect(table.queryByText('Modified')).toBeNull();
+  });
+
   it('says so when the queue fails to load instead of showing an empty queue', async () => {
     mocks.apiGet.mockImplementation((url: string) => url === '/room-recovery/transfers'
       ? Promise.resolve({ data: { transfers: [] } }) : Promise.reject(new Error('offline')));

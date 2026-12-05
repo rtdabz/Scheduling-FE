@@ -1,1 +1,0 @@
-import e from"./SecretaryDashboardPage-B2UAQ3aS.js";import{t}from"./react-vendor--H0bk4GC.js";var n=t();function r(){return(0,n.jsx)(e,{role:`director`})}export{r as default};
