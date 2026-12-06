@@ -1,1 +1,0 @@
-import{t as e}from"./react-vendor-CCIEwYL0.js";import t from"./SecretaryDashboardPage-DOZm3q67.js";var n=e();function r(){return(0,n.jsx)(t,{role:`director`})}export{r as default};

@@ -217,7 +217,14 @@ export default function SchedulerPanel() {
         onAutoAssign={scheduler.canAssignInstructor ? openAutoAssign : undefined}
         onClearInstructors={scheduler.canAssignInstructor ? () => { setClearInstructorScope(scheduler.clearableSectionInstructorCount > 0 ? "section" : "department"); setIsClearInstructorConfirmOpen(true); } : undefined}
         courseAdditionAction={selectedSection && scheduler.activeSemester && scheduler.ownsSelectedProgram && scheduler.canSubmitSchedule && scheduler.isPhase2Active
-          ? <CourseAdditionAction key={selectedSection.id} sectionId={selectedSection.id} semesterId={Number(scheduler.activeSemester.id)} />
+          ? (
+            <CourseAdditionAction
+              key={selectedSection.id}
+              sectionId={selectedSection.id}
+              semesterId={Number(scheduler.activeSemester.id)}
+              hideRequestButton
+            />
+          )
           : null}
       />
       {!reassignsFromFacilities && <RoomReassignmentPanel semesterId={Number(scheduler.activeSemester?.id) || undefined} onPendingCountChange={setPendingRoomTransferCount} onTransferred={() => {

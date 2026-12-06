@@ -222,7 +222,15 @@ function MeetingSummaryCard({ meeting, index }: { meeting: Meeting; index: numbe
   );
 }
 
-export function CourseAdditionAction({ sectionId, semesterId }: { sectionId: string; semesterId: number }) {
+export function CourseAdditionAction({
+  sectionId,
+  semesterId,
+  hideRequestButton = false,
+}: {
+  sectionId: string;
+  semesterId: number;
+  hideRequestButton?: boolean;
+}) {
   const { toast } = useToast();
   const endpoint = `/sections/${sectionId}/schedule-amendments`;
   const revision = useLiveRevision(['approvals', 'schedules', 'courses', 'curriculum'], true);
@@ -354,7 +362,7 @@ export function CourseAdditionAction({ sectionId, semesterId }: { sectionId: str
 
   return (
     <>
-      {requestable.length > 0 && (
+      {!hideRequestButton && requestable.length > 0 && (
         <button type="button" className={buttonClass({ variant: 'accentSoft', size: 'sm', className: 'ws-icon-button' })}
           aria-label={requestable.length === 1 ? `Request Course Addition for ${requestable[0].course_code}` : undefined}
           onClick={() => requestable.length === 1 ? open(requestable[0]) : setPickerOpen(true)}

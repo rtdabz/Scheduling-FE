@@ -51,10 +51,11 @@ has a recorded VPAA approval, an authorized scheduler can propose the new
 course's meetings and send them to the Dean. A curriculum attachment that
 would add a requirement to a section currently under review is blocked.
 
-Start a Course Addition from the Schedule Management toolbar. Each request
-covers one course and all sections that still need it under the same assigned
-curriculum, department, program, active academic period, and year level. Each
-section records its meetings, academic requirements, and original approval.
+The Schedule Management toolbar hides the Request Course Addition button and
+still shows when an existing request is under review. Each request covers one
+course and all sections that still need it under the same assigned curriculum,
+department, program, active academic period, and year level. Each section records
+its meetings, academic requirements, and original approval.
 The request appears as Course Addition in the existing Pending Approval queue
 for the Dean, then the VPAA. Reviewers decide on the complete request and can
 open the original VPAA approvals as read-only context.

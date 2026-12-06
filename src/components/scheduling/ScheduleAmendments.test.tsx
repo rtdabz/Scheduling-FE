@@ -318,4 +318,18 @@ describe('Schedule Additions', () => {
     expect(screen.getByTitle('Course Addition under review')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Schedule Additions' })).toBeNull();
   });
+
+  it('hides the request button for eligible courses while showing pending requests', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        ...section,
+        amendments: [{ ...amendment, course_id: 9, course_snapshot: { course_code: 'IT 105', course_name: 'Database Systems' } }],
+      },
+    });
+
+    render(<CourseAdditionAction sectionId="7" semesterId={3} hideRequestButton />);
+
+    expect((await screen.findByTitle('Course Addition under review')).textContent).toContain('IT 105');
+    expect(screen.queryByRole('button', { name: /Request Course Addition/i })).toBeNull();
+  });
 });
