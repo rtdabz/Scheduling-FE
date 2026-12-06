@@ -3,6 +3,8 @@
 Date: 2026-11-03
 Status: Implemented 2026-11-03 (frontend and backend). Supersedes the earlier per-item confirmation/reason proposal.
 
+The current workflow creates independent courses and validates the settings carried by each draft. See section 16 of the [curriculum import plan](curriculum_document_import_plan.md) for the current contract. The catalog reuse examples below describe the original review workflow.
+
 ## Decision
 
 Remove all mandatory reason fields and per-item acknowledgement steps from new curriculum imports. Replace them with a formal, automatically generated review of the proposed import and one final **Confirm and import** action. Users correct values and choose actual domain options in Preview/Configure; they do not explain each correction in prose.

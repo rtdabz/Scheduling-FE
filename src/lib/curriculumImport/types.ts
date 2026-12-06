@@ -125,7 +125,8 @@ export interface DraftRow {
 
 export interface DraftMetadata {
   name: string;
-  program_id: number | null;
+  /** Null is department-wide. Undefined means the printed program still needs a scope choice. */
+  program_id: number | null | undefined;
   effective_school_year: string;
   cmo_number: string;
   cmo_series: string;

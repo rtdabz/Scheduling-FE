@@ -37,7 +37,7 @@ import {
   type TableReading, type TableSource,
 } from '../../lib/curriculumImport/adapters';
 import {
-  buildDraft, groupKey, groupTotals, isPlaced, localProblems, proposedImportCode, toPayload,
+  buildDraft, groupKey, groupTotals, isPlaced, localProblems, proposedImportCode, resolveImportProgram, toPayload,
   type GroupAttention,
 } from '../../lib/curriculumImport/draft';
 import { TERM_LABELS, YEAR_LABELS } from '../../lib/curriculumImport/normalize';
@@ -61,7 +61,7 @@ type StatusFilter = 'all' | ConfigureStatus;
 const EXTRACTION_BUDGET_MS = 30_000;
 
 // Classification issues go to Configure. Other course issues go to the edit table.
-const CATEGORY_CODES = new Set(['unclassified', 'category_override', 'catalog_category_mismatch']);
+const CATEGORY_CODES = new Set(['unclassified', 'category_override']);
 
 const inputClass = 'h-9 w-full rounded-lg border border-border bg-white px-3 text-[13px] text-text focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:bg-parchment disabled:text-muted';
 const primaryButton = buttonClass({ variant: 'primary' });
@@ -108,6 +108,7 @@ export default function CurriculumImportPage() {
   const [programs, setPrograms] = useState<Program[]>([]);
   const programsLoading = useRef<Promise<Program[]> | null>(null);
   const [settings, setSettings] = useState<ImportSettings | null>(null);
+  const defaultSettings = useRef<ImportSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [setupAttempt, setSetupAttempt] = useState(0);
@@ -141,6 +142,7 @@ export default function CurriculumImportPage() {
         const options = programResponse.data.filter((program) => user?.department_id == null || program.department_id === user.department_id);
         if (active) {
           setPrograms(options);
+          defaultSettings.current = loadedSettings;
           setSettings(loadedSettings);
         }
         return options;
@@ -170,12 +172,19 @@ export default function CurriculumImportPage() {
   }, []);
 
   const saveSettings = (saved: ImportSettings) => {
+    const previousRules = settings?.rules ?? [];
+    setDraft((current) => current && ({
+      ...current,
+      rows: current.rows.map((row) => {
+        if (row.category === null) return row;
+        const previous = matchingClassificationRule(row.code, previousRules)?.category;
+        const next = matchingClassificationRule(row.code, saved.rules)?.category;
+        return row.category === previous && next && next !== previous ? { ...row, category: null } : row;
+      }),
+    }));
     setSettings(saved);
     markChanged();
-    invalidateCacheGroups('settings', 'curriculum');
-    toast.success('Settings saved', draft && step !== 'done'
-      ? 'Updated the draft’s department categories and default class hours.'
-      : 'Classification rules apply to new courses.');
+    toast.success('Import settings saved', 'The updated rules and class hours apply to this import.');
     if (!rulesReviewed && !importRestriction) setRulesReviewed(true);
     else closeSettings();
   };
@@ -195,8 +204,9 @@ export default function CurriculumImportPage() {
     }
     const next = buildDraft(extraction, { filename: info.name, size_bytes: info.size, sha256: info.sha256 });
     const isProgramHead = user?.role === 'program_head';
-    const matches = availablePrograms.filter((program) => next.detected.program_code && program.code.toUpperCase() === next.detected.program_code.toUpperCase());
-    next.metadata.program_id = isProgramHead ? user?.program_id ?? null : matches.length === 1 ? matches[0].id : null;
+    next.metadata.program_id = isProgramHead
+      ? user?.program_id ?? null
+      : resolveImportProgram(next.detected, availablePrograms);
     setDraft(next);
     setValidation(null);
     setStale(true);
@@ -292,6 +302,8 @@ export default function CurriculumImportPage() {
     setBytes(null);
     setSelected(new Set());
     requestKey.current = null;
+    setSettings(defaultSettings.current);
+    setRulesReviewed(false);
     setStep('upload');
   };
 
@@ -304,7 +316,14 @@ export default function CurriculumImportPage() {
   }, [markChanged]);
 
   const setCategoryFor = (rowIds: Set<string>, category: DraftRow['category']) => {
-    setDraft((current) => (current ? { ...current, rows: current.rows.map((row) => (rowIds.has(row.row_id) ? { ...row, category } : row)) } : current));
+    setDraft((current) => current && ({
+      ...current,
+      rows: current.rows.map((row) => {
+        if (!rowIds.has(row.row_id)) return row;
+        const rule = matchingClassificationRule(row.code, settings?.rules ?? []);
+        return { ...row, category: category === rule?.category ? null : category };
+      }),
+    }));
     markChanged();
   };
 
@@ -404,12 +423,12 @@ export default function CurriculumImportPage() {
 
   const canValidate = accessBlocker === null && problems.length === 0;
   const runValidation = useCallback(async () => {
-    if (!draft || !canValidate) return;
+    if (!draft || !settings || !canValidate) return;
     const checkedVersion = draftVersion.current;
     setBusy('validate');
     setSubmitError(null);
     try {
-      const next = await curriculumImportService.validate(toPayload(draft, {}));
+      const next = await curriculumImportService.validate(toPayload(draft, settings));
       if (checkedVersion !== draftVersion.current) return;
       setValidation(next);
       setStale(false);
@@ -422,7 +441,7 @@ export default function CurriculumImportPage() {
     } finally {
       setBusy(null);
     }
-  }, [canValidate, draft]);
+  }, [canValidate, draft, settings]);
 
   useEffect(() => {
     if (step !== 'import' || !stale || busy !== null || submitError || details.open || settingsOpen || !canValidate) return;
@@ -434,7 +453,7 @@ export default function CurriculumImportPage() {
   }, [step, stale, busy, submitError, details.open, settingsOpen, canValidate, runValidation]);
 
   const commit = async () => {
-    if (!draft || !validation || stale || !validation.valid || accessBlocker) return;
+    if (!draft || !settings || !validation || stale || !validation.valid || accessBlocker) return;
     if (requestKey.current?.fingerprint !== validation.fingerprint) {
       requestKey.current = { fingerprint: validation.fingerprint, key: newRequestKey() };
     }
@@ -442,7 +461,7 @@ export default function CurriculumImportPage() {
     setSubmitError(null);
     try {
       // The single confirmation names the reviewed outcome by its fingerprint; the server checks it again.
-      const imported = await curriculumImportService.commit(toPayload(draft, {
+      const imported = await curriculumImportService.commit(toPayload(draft, settings, {
         requestKey: requestKey.current.key,
         fingerprint: validation.fingerprint,
         expectedSettingsRevision: validation.settings_revision,
@@ -489,6 +508,8 @@ export default function CurriculumImportPage() {
   const counts = validation?.counts;
   const canImport = validated && !!validation?.valid && busy === null && accessBlocker === null;
   const program = programs.find((candidate) => candidate.id === draft?.metadata.program_id) ?? null;
+  const programText = program ? programLabel(program)
+    : draft?.metadata.program_id === undefined ? 'Choose a program' : 'All programs in the department';
   const currentIndex = step === 'done' ? ORDER.length : ORDER.indexOf(step);
   const completed = new Set(ORDER.filter((_, index) => draft !== null && index < currentIndex));
   const unplaced = draft?.rows.filter((row) => !isPlaced(row)).length ?? 0;
@@ -660,7 +681,7 @@ export default function CurriculumImportPage() {
     <div className={`mt-3 overflow-hidden rounded-xl border bg-white ${metadataNeedsFix ? 'border-red-200' : 'border-border'}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
         <dl className="grid min-w-0 flex-1 basis-80 grid-cols-1 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.2fr)]">
-          <div className="min-w-0"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Program</dt><dd className="truncate font-semibold text-text">{program ? programLabel(program) : 'All programs in the department'}</dd></div>
+          <div className="min-w-0"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Program</dt><dd className="truncate font-semibold text-text">{programText}</dd></div>
           <div className="min-w-0"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">School year</dt><dd className="font-semibold tabular-nums text-text">{draft.metadata.effective_school_year.trim() || '—'}</dd></div>
           <div className="min-w-0"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Code</dt><dd className="truncate font-semibold text-text">{codeText}{!validated && proposedCode && <span className="ml-1.5 rounded bg-accent/15 px-1.5 text-[11px] font-bold text-stage-warnText">Proposed</span>}</dd></div>
         </dl>
@@ -1099,18 +1120,16 @@ export default function CurriculumImportPage() {
                         <p className="truncate text-sm font-semibold text-text">{draft.metadata.name}</p>
                         <p className="text-xs text-muted">
                           <span aria-label="Assigned internal code" className="font-semibold text-text">{validation.metadata.code}</span>
-                          {' · '}{program ? programLabel(program) : 'All programs in the department'} · {draft.metadata.effective_school_year} · <span className="capitalize">{validation.metadata.status}</span>
+                          {' · '}{programText} · {draft.metadata.effective_school_year} · <span className="capitalize">{validation.metadata.status}</span>
                         </p>
                       </div>
                       <button type="button" onClick={() => setReviewOpen(true)} className={primaryButton}>
                         <List size={15} aria-hidden="true" /> View all courses and summary
                       </button>
                     </div>
-                    <dl className="grid grid-cols-3 gap-px bg-border text-[13px] sm:grid-cols-6">
+                    <dl className="grid grid-cols-2 gap-px bg-border text-[13px] sm:grid-cols-4">
                       {[
                         { label: 'Courses', value: validation.rows.length, tone: 'text-text' },
-                        { label: 'New', value: validation.rows.filter((row) => row.catalog.action === 'create').length, tone: 'text-emerald-800' },
-                        { label: 'Reused', value: validation.rows.filter((row) => row.catalog.action === 'reuse').length, tone: 'text-primary' },
                         { label: 'Units', value: validation.totals.calculated.tu, tone: 'text-text' },
                         { label: 'Changes', value: validation.changes.filter((change) => !change.formatting).length, tone: 'text-text' },
                         { label: 'Notices', value: noticeCount, tone: noticeCount ? 'text-stage-warnText' : 'text-text' },
@@ -1155,9 +1174,9 @@ export default function CurriculumImportPage() {
             </div>
           </div>
           <div className="px-4 pb-5 pt-4 sm:px-6">
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border text-[13px] sm:grid-cols-4">
+          <dl className={`grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border text-[13px] ${result.reused_count ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
             <div className="bg-white px-4 py-2.5"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Courses created</dt><dd className="text-lg font-bold tabular-nums text-emerald-800">{result.created_count}</dd></div>
-            <div className="bg-white px-4 py-2.5"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Existing courses used</dt><dd className="text-lg font-bold tabular-nums text-primary">{result.reused_count}</dd></div>
+            {result.reused_count > 0 && <div className="bg-white px-4 py-2.5"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Existing courses used</dt><dd className="text-lg font-bold tabular-nums text-primary">{result.reused_count}</dd></div>}
             <div className="bg-white px-4 py-2.5"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Terms</dt><dd className="text-lg font-bold tabular-nums">{result.totals.populated_groups}</dd></div>
             <div className="bg-white px-4 py-2.5"><dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Total units</dt><dd className="text-lg font-bold tabular-nums">{result.totals.calculated.tu}</dd></div>
           </dl>
@@ -1195,7 +1214,7 @@ export default function CurriculumImportPage() {
         <ImportCourseHoursModal key={hoursRow.row_id} row={hoursRow} settings={settings} onClose={() => setHoursRowId(null)} onSave={changeRow} />
       )}
       {reviewOpen && draft && validated && validation && step === 'import' && (
-        <ImportReviewModal draft={draft} validation={validation} programName={program ? programLabel(program) : 'All programs in the department'} onClose={() => setReviewOpen(false)} />
+        <ImportReviewModal draft={draft} validation={validation} programName={programText} onClose={() => setReviewOpen(false)} />
       )}
       {issuesOpen && draft && (
         <ImportIssuesModal
@@ -1235,6 +1254,7 @@ export default function CurriculumImportPage() {
           draft={draft ? {
             lectureCourses: draft.rows.filter((row) => (row.lecture_units ?? 0) > 0).length,
             labCourses: draft.rows.filter((row) => (row.lab_units ?? 0) > 0).length,
+            courseCodes: draft.rows.map((row) => row.code),
           } : null}
           onClose={closeSettings}
           onSaved={saveSettings}

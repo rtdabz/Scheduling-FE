@@ -2,11 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ImportSettings } from '../../../lib/curriculumImport/types';
 
-const { service, confirm } = vi.hoisted(() => ({
-  service: { updateSettings: vi.fn() },
+const { onSaved, confirm } = vi.hoisted(() => ({
+  onSaved: vi.fn(),
   confirm: vi.fn(),
 }));
-vi.mock('../../../services/curriculum/curriculumImportService', () => ({ curriculumImportService: service }));
 vi.mock('../../../context/ToastContext', () => ({ useToast: () => ({ confirm }) }));
 
 import ImportSettingsModal from './ImportSettingsModal';
@@ -32,8 +31,7 @@ afterEach(() => {
 
 describe('curriculum import settings modal', () => {
   it('enters each rate in hours per unit, blocks rates off the scheduling grid, and saves minutes', async () => {
-    service.updateSettings.mockResolvedValue(settings({ revision: 4 }));
-    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={vi.fn()} />);
+    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={onSaved} />);
 
     expect(screen.getAllByText('Hours per unit')).toHaveLength(2);
     expect(screen.queryByText('Minutes per unit')).toBeNull();
@@ -58,17 +56,15 @@ describe('curriculum import settings modal', () => {
     expect(saveButton().disabled).toBe(false);
 
     fireEvent.click(saveButton());
-    await waitFor(() => expect(service.updateSettings).toHaveBeenCalled());
-    expect(service.updateSettings.mock.calls[0][0]).toMatchObject({ lecture_minutes_per_unit: 90, laboratory_minutes_per_unit: 180 });
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ revision: 3, lecture_minutes_per_unit: 90, laboratory_minutes_per_unit: 180 }));
   });
 
   it('accepts 0 hours and reads the rates against the curriculum being imported', async () => {
-    service.updateSettings.mockResolvedValue(settings({ revision: 4 }));
-    const { unmount } = render(<ImportSettingsModal settings={settings()} draft={{ lectureCourses: 12, labCourses: 0 }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const { unmount } = render(<ImportSettingsModal settings={settings()} draft={{ lectureCourses: 12, labCourses: 0 }} onClose={vi.fn()} onSaved={onSaved} />);
 
     // A curriculum without laboratories is detected, and its laboratory rate can be 0.
     expect(screen.getByTestId('laboratory_minutes_per_unit-draft-note').textContent)
-      .toBe('This curriculum has no laboratory units, so this rate does not affect it. Set 0 if the department has no laboratories.');
+      .toBe('This curriculum has no laboratory units, so this rate does not affect it.');
     expect(screen.queryByTestId('lecture_minutes_per_unit-draft-note')).toBeNull();
     fireEvent.change(screen.getByLabelText('Laboratory'), { target: { value: '0' } });
     expect(screen.getByText('0 hours: the laboratory of imported courses is not scheduled.')).toBeDefined();
@@ -76,8 +72,7 @@ describe('curriculum import settings modal', () => {
     expect(screen.getByText(/Example: 2 lecture \+ 1 lab unit = 2 hours \+ 0 hours = 2 hours a week/)).toBeDefined();
     expect(saveButton().disabled).toBe(false);
     fireEvent.click(saveButton());
-    await waitFor(() => expect(service.updateSettings).toHaveBeenCalled());
-    expect(service.updateSettings.mock.calls[0][0]).toMatchObject({ lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 0 });
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 0 }));
     unmount();
 
     // With laboratory courses in the curriculum, 0 warns that their laboratory goes unscheduled.
@@ -88,12 +83,11 @@ describe('curriculum import settings modal', () => {
   });
 
   it('adds an exact rule alongside a prefix with the same value and confirms deletion of saved rules', async () => {
-    const onSaved = vi.fn();
-    service.updateSettings.mockResolvedValue(settings({ revision: 4 }));
     confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={onSaved} />);
+    render(<ImportSettingsModal settings={settings()} draft={{ lectureCourses: 2, labCourses: 0, courseCodes: ['IT 103', 'IT 104'] }} onClose={vi.fn()} onSaved={onSaved} />);
 
-    expect(screen.getByText('Matches IT 101, IT 102')).toBeDefined();
+    expect(screen.getByText('Matches IT 103, IT 104')).toBeDefined();
+    expect(screen.queryByText('Matches IT 101, IT 102')).toBeNull();
     expect(screen.getByRole('columnheader', { name: 'Match type' })).toBeDefined();
     expect(screen.queryByText('Status')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
@@ -115,7 +109,7 @@ describe('curriculum import settings modal', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'IT');
     fireEvent.click(screen.getByRole('button', { name: 'Delete rule 1, IT' }));
-    await waitFor(() => expect(screen.queryByText('Matches IT 101, IT 102')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Matches IT 103, IT 104')).toBeNull());
     expect(confirm.mock.calls[1][0]).toMatchObject({ title: 'Delete classification rule?', confirmLabel: 'Delete rule', variant: 'danger' });
 
     fireEvent.click(screen.getByRole('button', { name: /Add rule/ }));
@@ -124,33 +118,19 @@ describe('curriculum import settings modal', () => {
 
     fireEvent.click(saveButton());
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(service.updateSettings).toHaveBeenCalledWith({
-      expected_revision: 3,
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({
+      revision: 3,
       lecture_minutes_per_unit: 60,
       laboratory_minutes_per_unit: 180,
       rules: [
         { match_kind: 'prefix', match_value: 'GEC', category: 'major' },
-        { match_kind: 'exact', match_value: 'gec', category: 'minor' },
+        { match_kind: 'exact', match_value: 'GEC', category: 'minor' },
       ],
-      acknowledge_overlaps: false,
-    });
-  });
-
-  it('shows server validation messages against the right rule', async () => {
-    service.updateSettings.mockRejectedValue({
-      isAxiosError: true,
-      response: { status: 422, data: { message: 'The given data was invalid.', errors: { 'rules.1.match_value': ['The prefix "GEC" is listed more than once.'] } } },
-    });
-    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={vi.fn()} />);
-    fireEvent.click(saveButton());
-    expect(await screen.findByText('The prefix "GEC" is listed more than once.')).toBeDefined();
-    expect(screen.getByRole('alert').textContent).toBe('Check the highlighted fields.');
-    expect(screen.getByLabelText('Prefix for rule 2').getAttribute('aria-invalid')).toBe('true');
+    }));
   });
 
   it('shows a longer literal prefix taking priority before saving the rule', async () => {
-    service.updateSettings.mockResolvedValue(settings({ revision: 4 }));
-    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={vi.fn()} />);
+    render(<ImportSettingsModal settings={settings()} onClose={vi.fn()} onSaved={onSaved} />);
 
     fireEvent.click(screen.getByRole('button', { name: /Add rule/ }));
     fireEvent.change(screen.getByLabelText('Prefix for rule 3'), { target: { value: ' ite ' } });
@@ -158,20 +138,19 @@ describe('curriculum import settings modal', () => {
 
     expect(screen.getByText('ITE is minor, overriding prefix IT (major)')).toBeDefined();
     expect(saveButton().disabled).toBe(true);
-    expect(service.updateSettings).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('checkbox', { name: /intentionally override/ }));
     fireEvent.click(saveButton());
-    await waitFor(() => expect(service.updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-      acknowledge_overlaps: true,
-      rules: expect.arrayContaining([{ match_kind: 'prefix', match_value: ' ite ', category: 'minor' }]),
-    })));
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({
+      rules: expect.arrayContaining([{ match_kind: 'prefix', match_value: 'ITE', category: 'minor' }]),
+    }));
   });
 
   it('is read-only for users who cannot manage settings', () => {
     const onClose = vi.fn();
-    render(<ImportSettingsModal settings={settings({ can_manage: false })} onClose={onClose} onSaved={vi.fn()} />);
-    expect(screen.getByText('Only the department Secretary or a Program Head can change these settings.')).toBeDefined();
+    render(<ImportSettingsModal settings={settings()} importRestriction="Your department’s Program Heads handle these imports." onClose={onClose} onSaved={onSaved} />);
+    expect(screen.getByText('Your department’s Program Heads handle these imports.')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Add rule/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Delete rule/ })).toBeNull();

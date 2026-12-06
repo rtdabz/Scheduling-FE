@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ImportSettings, UnreadRegion, ValidationResult } from '../../lib/curriculumImport/types';
 
 const { service, toast, onWorkbookRead } = vi.hoisted(() => ({
-  service: { getSettings: vi.fn(), updateSettings: vi.fn(), validate: vi.fn(), commit: vi.fn() },
+  service: { getSettings: vi.fn(), validate: vi.fn(), commit: vi.fn() },
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   onWorkbookRead: vi.fn<(file: File) => Promise<void>>(),
 }));
@@ -33,6 +33,7 @@ vi.mock('../../lib/curriculumImport/adapters', async (importOriginal) => {
 import fixture from '../../lib/curriculumImport/__fixtures__/tcc_bsit_pdf_text.json';
 import { extractPdf } from '../../lib/curriculumImport/adapters';
 import { extractCurriculumLayout } from '../../lib/curriculumImport/pdfLayout';
+import api from '../../lib/api';
 import CurriculumImportPage from './CurriculumImportPage';
 import { LIVE_UPDATE_EVENT } from '../../lib/liveUpdates';
 
@@ -77,9 +78,9 @@ const workbookRows = [
   ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', 'none'],
   ['1', 'First Semester', 'GEC 1', 'Understanding the Self', '2', '0', '2', 'IT 101'],
 ];
-const excelFile = (rows = workbookRows, name = 'bsit.xlsx') => new File([
+const excelFile = (rows = workbookRows, name = 'bsit.xlsx', preamble: string[][] = []) => new File([
   new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
-  JSON.stringify([{ sheet: 'Curriculum', data: [workbookHeaders, ...rows] }]),
+  JSON.stringify([{ sheet: 'Curriculum', data: [...preamble, workbookHeaders, ...rows] }]),
 ], name);
 
 const classificationDialog = () => screen.findByRole('dialog', { name: 'Review classification rules' });
@@ -110,19 +111,19 @@ afterEach(() => {
 });
 
 describe('curriculum import page', () => {
-  it('shows the department rules read-only to a Director before offering the upload', async () => {
+  it('lets a Director edit a local copy of the department rules before offering the upload', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'director', department_id: 1, permissions: ['curriculum.manage'] }));
     service.getSettings.mockResolvedValueOnce({ ...settings, rules: [{ match_kind: 'prefix', match_value: 'GEC', category: 'minor' }] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
 
     const dialog = await classificationDialog();
     expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
-    expect(within(dialog).getByLabelText('Classification for rule 1')).toHaveProperty('disabled', true);
-    expect(within(dialog).queryByRole('button', { name: 'Add rule' })).toBeNull();
+    expect(within(dialog).getByLabelText('Classification for rule 1')).toHaveProperty('disabled', false);
+    expect(within(dialog).getByRole('button', { name: 'Add rule' })).toBeDefined();
     expect(document.getElementById('curriculum-import-file')).toBeNull();
     await continueToUpload();
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Upload the curriculum file' }));
-    expect(service.updateSettings).not.toHaveBeenCalled();
+    expect(service.getSettings).toHaveBeenCalledTimes(1);
   });
 
   it('retries loading classification rules before offering the upload', async () => {
@@ -141,13 +142,10 @@ describe('curriculum import page', () => {
     expect(service.getSettings).toHaveBeenCalledTimes(2);
   });
 
-  it('lets a Program Head retry saving rules and rates before uploading', async () => {
+  it('keeps a Program Head’s rules and rates for this draft and resets them after discard', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7, permissions: ['curriculum.manage'] }));
     const editableSettings = { ...settings, can_manage: true };
-    const rule = { match_kind: 'prefix', match_value: 'GEC', category: 'minor' } as const;
     service.getSettings.mockResolvedValueOnce(editableSettings);
-    service.updateSettings.mockRejectedValueOnce(new Error('Network failure'));
-    service.updateSettings.mockResolvedValueOnce({ ...editableSettings, revision: 5, lecture_minutes_per_unit: 90, rules: [rule] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
 
     const dialog = await classificationDialog();
@@ -159,18 +157,77 @@ describe('curriculum import page', () => {
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: /lecture/i }), { target: { value: '1.5' } });
     fireEvent.click(save);
 
-    await within(dialog).findByRole('alert');
-    expect(document.getElementById('curriculum-import-file')).toBeNull();
-    expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
-    fireEvent.click(save);
-
     await screen.findByRole('heading', { name: 'Upload the curriculum file' });
-    expect(service.updateSettings).toHaveBeenLastCalledWith({
-      expected_revision: 4, lecture_minutes_per_unit: 90, laboratory_minutes_per_unit: 180, rules: [rule], acknowledge_overlaps: false,
-    });
     fireEvent.click(screen.getByRole('button', { name: 'Import settings' }));
     expect(screen.getByLabelText('Classification for rule 1')).toHaveProperty('value', 'minor');
-  });
+    expect(screen.getByLabelText('Lecture')).toHaveProperty('value', '1.5');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard draft' }, { timeout: 5000 }));
+    const fresh = await classificationDialog();
+    expect(within(fresh).queryByLabelText('Classification for rule 1')).toBeNull();
+    expect(within(fresh).getByLabelText('Lecture')).toHaveProperty('value', '1');
+  }, 20_000);
+
+  it.each([
+    ['a full program name', [['Bachelor of Science in HospitalityManagement']], 8],
+    ['a program code and major', [['Bachelor of Science in Business Administration (BsBa)'], [], ['Major in Finance']], 10],
+  ] as const)('validates in the department program identified by %s', async (_description, heading, programId) => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: [
+      { id: 8, code: 'BSHM', name: 'Bachelor of Science in Hospitality Management', department_id: 1 },
+      { id: 9, code: 'BSHM', name: 'Bachelor of Science in Hospitality Management', department_id: 2 },
+      { id: 10, code: 'BSBA', name: 'Bachelor of Science in Business Administration', major: 'Finance', department_id: 1 },
+      { id: 11, code: 'BSBA', name: 'Bachelor of Science in Business Administration', major: 'Marketing', department_id: 1 },
+    ] });
+    service.validate.mockResolvedValueOnce(validation(true));
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    await continueToUpload();
+
+    const preamble = [...heading.map((line) => [...line]), ['Effective School Year 2026-2027']];
+    fireEvent.change(document.getElementById('curriculum-import-file')!, {
+      target: { files: [excelFile(workbookRows, 'curriculum.xlsx', preamble)] },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 }));
+    expect(screen.getByLabelText(/^program$/i)).toHaveProperty('value', String(programId));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
+    await waitFor(() => expect(service.validate).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ program_id: programId }),
+    })), { timeout: 5000 });
+  }, 20_000);
+
+  it('requires an explicit scope when the printed code and name identify multiple programs', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: [
+      { id: 10, code: 'BSBA', name: 'Bachelor of Science in Business Administration', major: 'Finance', department_id: 1 },
+      { id: 11, code: 'BSBA', name: 'Bachelor of Science in Business Administration', major: 'Marketing', department_id: 1 },
+    ] });
+    service.validate.mockResolvedValueOnce(validation(true));
+    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    await continueToUpload();
+
+    fireEvent.change(document.getElementById('curriculum-import-file')!, {
+      target: { files: [excelFile(workbookRows, 'curriculum.xlsx', [
+        ['Bachelor of Science in Business Administration (BSBA)'], ['Effective School Year 2026-2027'],
+      ])] },
+    });
+    await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Import' }));
+    expect(screen.getByRole('button', { name: 'Validate' })).toHaveProperty('disabled', true);
+    expect(service.validate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View issues' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open curriculum details' }));
+    const program = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Program' });
+    expect(program.selectedOptions[0].text).toBe('Choose a program');
+    const departmentOption = within(program).getByRole<HTMLOptionElement>('option', { name: 'All programs in the department' });
+    fireEvent.change(program, { target: { value: departmentOption.value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(service.validate).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ program_id: null }),
+    })), { timeout: 5000 });
+  }, 20_000);
 
   it.each(['secretary', 'director'])('keeps a detected managed program restricted for the %s and updates after head changes', async role => {
     const user = { role, department_id: 1, permissions: ['curriculum.manage'], department_program_count: 2, can_edit_program_ids: [8] };
@@ -207,7 +264,7 @@ describe('curriculum import page', () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await screen.findByText('Curriculum Import is Locked');
     const dialog = await classificationDialog();
-    expect(Boolean(within(dialog).queryByRole('button', { name: 'Save settings' }))).toBe(canManage);
+    expect(within(dialog).queryByRole('button', { name: 'Save settings' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: /continue/i })).toBeNull();
     expect(within(dialog).getByText('Every program in your department has an active Program Head. Only the Program Heads can import their curricula.')).toBeTruthy();
     expect(document.getElementById('curriculum-import-file')).toBeNull();
@@ -254,7 +311,7 @@ describe('curriculum import page', () => {
     fireEvent.change(screen.getByLabelText('Lecture units for r1'), { target: { value: '2' } });
     expect(screen.queryByText('Blank unit')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
-    expect((screen.getByLabelText(/^program$/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Program' }).selectedOptions[0].text).toBe('All programs in the department');
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -352,6 +409,7 @@ describe('curriculum import page', () => {
 
     const committed = service.commit.mock.calls[0][0];
     expect(committed).toMatchObject({ fingerprint: 'f'.repeat(64), expected_settings_revision: 4, confirmed: true, source: { format: 'xlsx', filename: 'bsit.xlsx' } });
+    expect(committed.draft_settings).toEqual(service.validate.mock.lastCall?.[0].draft_settings);
     expect(committed.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ row_id: 'r1', title: 'Intro to Computing', source: expect.objectContaining({ title: 'Introduction to Computing' }) }),
       expect.objectContaining({ row_id: 'r2', prerequisites: 'IT 100' }),
@@ -588,7 +646,7 @@ describe('curriculum import page', () => {
     ];
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile(rows, 'configure.xlsx')] } });
-    await screen.findByRole('button', { name: /^Jump to First Year: 4 courses/ });
+    await screen.findByRole('button', { name: /^Jump to First Year: 4 courses/ }, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
@@ -710,7 +768,7 @@ describe('curriculum import page', () => {
     ];
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile(rows, 'hours.xlsx')] } });
-    await screen.findByRole('button', { name: /^Curriculum details/ });
+    await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 });
     expect(screen.queryByRole('button', { name: /^Edit hours per unit/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
 
@@ -750,9 +808,9 @@ describe('curriculum import page', () => {
     // Back to the department default clears the custom rates.
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: /^Edit hours per unit for IT 101/ }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Hours per Unit' })).getByRole('button', { name: 'Use department default' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Hours per Unit' })).getByRole('button', { name: 'Use import default' }));
     expect(screen.getByRole('button', { name: 'Edit hours per unit for IT 101: 5 h a week' })).toBeDefined();
-  });
+  }, 20_000);
 
   it('locks a program head to their program, with the details reachable from Configure', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7, permissions: ['curriculum.manage'] }));
@@ -760,7 +818,7 @@ describe('curriculum import page', () => {
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile()] } });
-    await screen.findByRole('button', { name: /^Curriculum details/ });
+    await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
     expect(screen.getByRole('heading', { name: 'Configure categories and class time' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
@@ -768,14 +826,14 @@ describe('curriculum import page', () => {
     expect(programSelect.value).toBe('7');
     expect(programSelect.disabled).toBe(true);
     expect(screen.getByText('Program heads import into their own program.')).toBeDefined();
-  });
+  }, 20_000);
 
   it('lists local problems in Step 4 and checks the draft after the corrections are closed', async () => {
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile()] } });
-    await screen.findByRole('button', { name: /^Validation results/ });
+    await screen.findByRole('button', { name: /^Validation results/ }, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /Import\s*Review and confirm/ }));
 
     // Browser-found problems are counted once and never presented as a server check.
@@ -812,7 +870,7 @@ describe('curriculum import page', () => {
     expect(document.getElementById('import-sheet-term-1-1')!.getAttribute('data-highlight')).toBe('true');
   });
 
-  it('keeps read-only Import settings in the header during the draft', async () => {
+  it('keeps editable draft settings in the header for a Director', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'director', department_id: 1, permissions: ['curriculum.manage'] }));
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await continueToUpload();
@@ -826,12 +884,11 @@ describe('curriculum import page', () => {
     expect(screen.queryByRole('button', { name: /^(Edit|View) settings$/ })).toBeNull();
     expect(screen.queryByText('Classification rules')).toBeNull();
 
-    // Without management rights the same button opens the settings read-only.
     fireEvent.click(screen.getByRole('button', { name: /import settings/i }));
     expect(screen.getByRole('dialog', { name: 'Curriculum import settings' })).toBeDefined();
-    expect(screen.getByText('Only the department Secretary or a Program Head can change these settings.')).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByText(/Changes apply to this import only/)).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   });
 
   it('applies saved rules and rates immediately, preserves course overrides, and requires a fresh review', async () => {
@@ -839,18 +896,18 @@ describe('curriculum import page', () => {
     const gecRule = { match_kind: 'prefix', match_value: 'GEC', category: 'minor' } as const;
     const original = { ...settings, can_manage: true, rules: [itRule] };
     service.getSettings.mockResolvedValueOnce(original);
-    service.updateSettings.mockResolvedValueOnce({
-      ...original, revision: 5, lecture_minutes_per_unit: 120, rules: [{ ...itRule, category: 'minor' }, gecRule],
-    });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await continueToUpload();
     fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
-    await screen.findByRole('button', { name: /^Curriculum details/ });
+    await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /^Curriculum details/ }));
     fireEvent.change(screen.getByLabelText(/curriculum name/i), { target: { value: 'BSIT 2026' } });
     fireEvent.change(screen.getByLabelText(/effective school year/i), { target: { value: '2026-2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByLabelText('Select IT 101'));
+    fireEvent.click(screen.getByRole('button', { name: 'Major' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit course GEC 1' }));
     const courseDialog = screen.getByRole('dialog', { name: 'Edit course GEC 1' });
     fireEvent.click(within(courseDialog).getByRole('button', { name: 'Major' }));
@@ -881,6 +938,7 @@ describe('curriculum import page', () => {
     fireEvent.click(within(settingsDialog).getByRole('button', { name: 'Save settings' }));
 
     await screen.findByRole('button', { name: 'Edit hours per unit for IT 101: 7 h a week' });
+    expect(toast.success).toHaveBeenCalledWith('Import settings saved', 'The updated rules and class hours apply to this import.');
     const itCourse = screen.getByRole('button', { name: 'Edit course IT 101' }).closest('tr')!;
     const gecCourse = screen.getByRole('button', { name: 'Edit course GEC 1' }).closest('tr')!;
     expect(within(itCourse).getByText('Minor')).toBeDefined();
@@ -896,12 +954,18 @@ describe('curriculum import page', () => {
     await act(async () => { finishEarlierCheck(firstCheck); });
     expect(confirmImport()).toHaveProperty('disabled', true);
     await waitFor(() => expect(service.validate).toHaveBeenCalledTimes(3));
-    await act(async () => { finishFreshCheck({ ...firstCheck, settings_revision: 5 }); });
+    await act(async () => { finishFreshCheck(firstCheck); });
     await waitFor(() => expect(confirmImport()).toHaveProperty('disabled', false));
     const [itRow, gecRow] = service.validate.mock.calls[2][0].rows;
     expect(itRow.category).toBeNull();
     expect(itRow).not.toHaveProperty('lecture_minutes_per_unit');
     expect(gecRow).toMatchObject({ category: 'major', lecture_minutes_per_unit: 90 });
+    expect(service.validate.mock.calls[2][0].draft_settings).toEqual({
+      basis_revision: original.revision,
+      lecture_minutes_per_unit: 120,
+      laboratory_minutes_per_unit: 180,
+      rules: [{ ...itRule, category: 'minor' }, gecRule],
+    });
   }, 20_000);
 
   it('shows Step 4 errors and notices as separate badges in the heading button', async () => {

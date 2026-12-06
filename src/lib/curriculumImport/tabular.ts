@@ -456,11 +456,14 @@ export const metadataFromLines = (lines: string[]): Extraction['metadata'] => {
   const all = lines.join('\n');
   const cmo = all.match(/CMO\s*(?:No\.?\s*)?(\d+)\s*,?\s*(?:s\.?|series(?:\s+of)?)\s*(\d{4})/i);
   const year = all.match(/EFFECTIVE\s+(?:SCHOOL\s+YEAR|S\.?Y\.?)\s*(\d{4})\s*-\s*(\d{4})/i);
-  const program = lines.find((line) => /\b(BACHELOR|ASSOCIATE|MASTER|DIPLOMA|DOCTOR)\b/i.test(line)) ?? null;
+  const programIndex = lines.findIndex((line) => /\b(BACHELOR|ASSOCIATE|MASTER|DIPLOMA|DOCTOR)\b/i.test(line));
+  const program = lines[programIndex] ?? null;
+  const nextHeading = program ? lines.slice(programIndex + 1).find((line) => line.trim()) : undefined;
+  const major = nextHeading?.match(/^\s*MAJOR\s+IN\s+\S.*/i)?.[0].trim();
   return {
     name: program,
-    program_text: program,
-    program_code: program?.match(/\(([A-Z]{2,})\)/)?.[1] ?? null,
+    program_text: major ? `${program} ${major}` : program,
+    program_code: program?.match(/\(\s*([A-Z][A-Z0-9-]+)\s*\)/i)?.[1].toUpperCase() ?? null,
     cmo_number: cmo?.[1] ?? null,
     cmo_series: cmo ? Number(cmo[2]) : null,
     effective_school_year: year ? `${year[1]}-${year[2]}` : null,

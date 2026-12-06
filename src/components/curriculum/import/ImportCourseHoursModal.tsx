@@ -9,7 +9,7 @@ interface ImportCourseHoursModalProps {
   row: DraftRow;
   settings: ImportSettings;
   onClose: () => void;
-  /** Null rates mean the department default. */
+  /** Null rates follow this draft's settings. */
   onSave: (rowId: string, patch: Pick<DraftRow, 'lecture_minutes_per_unit' | 'laboratory_minutes_per_unit'>) => void;
 }
 
@@ -84,7 +84,7 @@ export default function ImportCourseHoursModal({ row, settings, onClose, onSave 
         <span className="text-xs text-muted">= <strong className="tabular-nums text-text">{units === 0 ? '—' : hoursLabel(total)}</strong> a week</span>
       </div>
       <p id={`${id}-hint`} className={`mt-2 text-xs ${error ? 'font-semibold text-red-700' : 'text-muted'}`}>
-        {error ?? (units === 0 ? `No ${label.toLowerCase()} units, so this rate is not used.` : toMinutes(value) === 0 ? `0 hours: the ${label.toLowerCase()} is not scheduled.` : `Department default: ${hoursLabel(departmentRate)} per unit.`)}
+        {error ?? (units === 0 ? `No ${label.toLowerCase()} units, so this rate is not used.` : toMinutes(value) === 0 ? `0 hours: the ${label.toLowerCase()} is not scheduled.` : `Import default: ${hoursLabel(departmentRate)} per unit.`)}
       </p>
     </div>
   );
@@ -98,7 +98,7 @@ export default function ImportCourseHoursModal({ row, settings, onClose, onSave 
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <ModalButton variant="ghost" onClick={() => save(true)} disabled={!custom}>
-            Use department default
+            Use import default
           </ModalButton>
           <div className="flex items-center gap-2">
             <ModalButton onClick={onClose}>Cancel</ModalButton>
@@ -125,7 +125,7 @@ export default function ImportCourseHoursModal({ row, settings, onClose, onSave 
           <div>
             <dt className="text-muted">Required hours now</dt>
             <dd className="mt-0.5 text-sm font-bold tabular-nums text-text">{hoursLabel(currentTotal)} a week</dd>
-            <dd className="mt-0.5 text-[11px] text-muted">{custom ? 'Custom for this curriculum' : 'Department rates at import'}</dd>
+            <dd className="mt-0.5 text-[11px] text-muted">{custom ? 'Custom for this curriculum' : 'Draft import rates'}</dd>
           </div>
           <div>
             <dt className="text-muted">After applying</dt>

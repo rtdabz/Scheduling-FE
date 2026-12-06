@@ -1,7 +1,30 @@
+import { programName } from '../programLabel';
+import type { Program } from '../../types/curriculum';
 import { compactCode, editDistance, isSuspiciousCode, normalizeCode, TERM_LABELS, termOrder, YEAR_LABELS } from './normalize';
 import { plainNote } from './notes';
 import { prerequisiteTokens, type KnownCode } from './prerequisites';
-import type { DraftMetadata, DraftRow, DraftSource, Extraction, ImportDraft, PlacementTerm } from './types';
+import type { DraftMetadata, DraftRow, DraftSource, Extraction, ImportDraft, ImportSettings, PlacementTerm } from './types';
+
+const programTitleKey = (title: string): string => compactCode(title).replace(/[,.:]/g, '');
+
+/** Match the printed program against the department catalog. An unresolved heading needs a scope choice. */
+export const resolveImportProgram = (detected: Extraction['metadata'], programs: readonly Program[]): DraftMetadata['program_id'] => {
+  const code = normalizeCode(detected.program_code ?? '');
+  const heading = detected.program_text?.trim() ?? '';
+  if (!code && !heading) return null;
+
+  const codeMatches = code ? programs.filter((program) => normalizeCode(program.code) === code) : [];
+  if (codeMatches.length === 1) return codeMatches[0].id;
+
+  const title = programTitleKey(heading.replace(/\(\s*([a-z][a-z0-9-]+)\s*\)/gi, (match, abbreviation: string) =>
+    normalizeCode(abbreviation) === code ? '' : match));
+  if (!title) return undefined;
+
+  const candidates = codeMatches.length > 0 ? codeMatches : programs;
+  const nameMatches = candidates.filter((program) => [program.name ?? '', programName(program, '')].some((name) =>
+    name && (title === programTitleKey(name) || title === programTitleKey(`Bachelor of Science in ${name}`))));
+  return nameMatches.length === 1 ? nameMatches[0].id : undefined;
+};
 
 const finite = (value: number | null): number | null => (value === null || Number.isNaN(value) ? null : value);
 
@@ -75,6 +98,7 @@ export const localProblems = (draft: ImportDraft): LocalProblem[] => {
   const problems: LocalProblem[] = [];
   if (draft.rows.length === 0) problems.push({ row_id: null, field: 'rows', message: 'The draft has no course rows. Choose another file or mapping.' });
   if (!draft.metadata.name.trim()) problems.push({ row_id: null, field: 'metadata.name', message: 'Enter the curriculum name.' });
+  if (draft.metadata.program_id === undefined) problems.push({ row_id: null, field: 'metadata.program_id', message: 'Choose the program for this curriculum in Curriculum details.' });
   if (!draft.metadata.effective_school_year.trim()) problems.push({ row_id: null, field: 'metadata.effective_school_year', message: 'Enter the effective school year from the source.' });
   if (draft.metadata.cmo_series.trim() && !/^\d{4}$/.test(draft.metadata.cmo_series.trim())) {
     problems.push({ row_id: null, field: 'metadata.cmo_series', message: 'CMO series must be a four-digit year.' });
@@ -184,15 +208,21 @@ export interface PayloadOptions {
   confirmed?: boolean;
 }
 
-export const toPayload = (draft: ImportDraft, options: PayloadOptions) => ({
+export const toPayload = (draft: ImportDraft, settings: ImportSettings, options: PayloadOptions = {}) => ({
   ...(options.requestKey ? { request_key: options.requestKey } : {}),
   ...(options.fingerprint ? { fingerprint: options.fingerprint } : {}),
   ...(options.expectedSettingsRevision ? { expected_settings_revision: options.expectedSettingsRevision } : {}),
   ...(options.confirmed ? { confirmed: true } : {}),
+  draft_settings: {
+    basis_revision: settings.revision,
+    lecture_minutes_per_unit: settings.lecture_minutes_per_unit,
+    laboratory_minutes_per_unit: settings.laboratory_minutes_per_unit,
+    rules: settings.rules.map(({ match_kind, match_value, category }) => ({ match_kind: match_kind ?? 'prefix', match_value, category })),
+  },
   source: draft.unread.length > 0 ? { ...draft.source, unread: draft.unread } : draft.source,
   metadata: {
     name: draft.metadata.name.trim(),
-    program_id: draft.metadata.program_id,
+    program_id: draft.metadata.program_id ?? null,
     effective_school_year: draft.metadata.effective_school_year.trim(),
     cmo_number: blankToNull(draft.metadata.cmo_number),
     cmo_series: blankToNull(draft.metadata.cmo_series) === null ? null : Number(draft.metadata.cmo_series),

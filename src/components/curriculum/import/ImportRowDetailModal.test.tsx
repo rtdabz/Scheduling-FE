@@ -44,29 +44,29 @@ const value = (label: string) => (screen.getByLabelText(label) as HTMLInputEleme
 afterEach(cleanup);
 
 describe('edit course modal', () => {
-  it('lets the reviewer choose a category or restore the department rule', () => {
+  it('lets the reviewer choose a category or restore the import rule', () => {
     render(<Harness initial={row()} classificationRules={[{ id: 1, match_kind: 'prefix', match_value: 'IT', category: 'major' }]} />);
     const group = screen.getByRole('group', { name: 'Category' });
     const major = within(group).getByRole('button', { name: 'Major', pressed: true });
     const minor = within(group).getByRole('button', { name: 'Minor', pressed: false });
     expect(document.activeElement).toBe(major);
     expect(within(group).queryByRole('combobox')).toBeNull();
-    expect(within(group).getByText('Department rule selects Major.')).toBeDefined();
+    expect(within(group).getByText('Import rule selects Major.')).toBeDefined();
 
     fireEvent.click(minor);
     expect(minor.getAttribute('aria-pressed')).toBe('true');
     expect(major.getAttribute('aria-pressed')).toBe('false');
-    expect(within(group).getByText('Choose Major to follow the department rule.')).toBeDefined();
+    expect(within(group).getByText('Choose Major to follow the import rule.')).toBeDefined();
     fireEvent.click(major);
     expect(major.getAttribute('aria-pressed')).toBe('true');
-    expect(within(group).getByText('Department rule selects Major.')).toBeDefined();
+    expect(within(group).getByText('Import rule selects Major.')).toBeDefined();
 
     fireEvent.change(screen.getByLabelText('Course code'), { target: { value: 'IT 110' } });
     expect(major.getAttribute('aria-pressed')).toBe('true');
     fireEvent.change(screen.getByLabelText('Course code'), { target: { value: 'GEC 1' } });
     expect(major.getAttribute('aria-pressed')).toBe('false');
     expect(minor.getAttribute('aria-pressed')).toBe('false');
-    expect(within(group).getByText('No department rule matched. Choose Major or Minor.')).toBeDefined();
+    expect(within(group).getByText('No import rule matched. Choose Major or Minor.')).toBeDefined();
     fireEvent.click(minor);
     expect(minor.getAttribute('aria-pressed')).toBe('true');
   });

@@ -78,11 +78,11 @@ const firstTableRow = (rows: string[][]) => {
 /** Grid layouts are read directly; template tables need confirmed mapping when columns are missing or duplicated. */
 export const readTable = (table: TableSource): TableReading | null => {
   if (table.rows.length > MAX_TABLE_ROWS) throw new ImportFileError(`This table has more than ${MAX_TABLE_ROWS} rows; split it before importing.`);
-  const header = metadataFromLines(table.rows.slice(0, firstTableRow(table.rows)).map((row) => row.filter(Boolean).join(' ')));
 
   if (hasGridHeader(table.rows)) {
     const extraction = rowsFromGrid(table.rows, table.format, table.provenance);
     if (extraction) {
+      const header = metadataFromLines(table.rows.slice(0, firstTableRow(table.rows)).map((row) => row.filter(Boolean).join(' ')));
       return { kind: 'extraction', extraction: { ...extraction, metadata: { ...header, notes: extraction.metadata.notes }, unread: table.unread ?? [], warnings: [...table.warnings, ...extraction.warnings] } };
     }
   }
@@ -95,7 +95,8 @@ export const readTable = (table: TableSource): TableReading | null => {
 
 export const applyMapping = (table: TableSource, detection: HeaderDetection, mapping: ColumnMapping): Extraction => {
   const extraction = rowsFromTemplate(table.rows, { headerRow: detection.headerRow, mapping }, table.format, table.provenance);
-  return { ...extraction, unread: table.unread ?? [], warnings: [...table.warnings, ...extraction.warnings] };
+  const header = metadataFromLines(table.rows.slice(0, detection.headerRow).map((row) => row.filter(Boolean).join(' ')));
+  return { ...extraction, metadata: { ...header, notes: extraction.metadata.notes }, unread: table.unread ?? [], warnings: [...table.warnings, ...extraction.warnings] };
 };
 
 export const readCsv = async (text: string): Promise<TableSource> => {

@@ -144,11 +144,11 @@ export default function ImportRowDetailModal({ row, issues, bytes, classificatio
               {rule && (
                 <p id={`category-note-${id}`} className="mt-1 text-xs text-muted">
                   {row.category === null
-                    ? `Department rule selects ${COURSE_CATEGORY_LABELS[rule.category]}.`
-                    : `Choose ${COURSE_CATEGORY_LABELS[rule.category]} to follow the department rule.`}
+                    ? `Import rule selects ${COURSE_CATEGORY_LABELS[rule.category]}.`
+                    : `Choose ${COURSE_CATEGORY_LABELS[rule.category]} to follow the import rule.`}
                 </p>
               )}
-              {needsCategory && <p id={`category-note-${id}`} className="mt-1 text-xs font-semibold text-red-700">No department rule matched. Choose Major or Minor.</p>}
+              {needsCategory && <p id={`category-note-${id}`} className="mt-1 text-xs font-semibold text-red-700">No import rule matched. Choose Major or Minor.</p>}
             </fieldset>
           )}
 
