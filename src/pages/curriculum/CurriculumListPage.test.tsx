@@ -144,6 +144,33 @@ describe('Secretary curriculum status buttons', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deactivate Active One' }).disabled).toBe(false);
   });
 
+  it('blocks archiving only for active-semester schedules in both views', async () => {
+    author.allowed = true;
+    const earlier = { ...list[2], scheduled_sections_count: 1, active_semester_scheduled_sections_count: 0 };
+    const current = {
+      ...curriculum(5, 'Deactivated Two', 'deactivated'),
+      scheduled_sections_count: 1,
+      active_semester_scheduled_sections_count: 1,
+    };
+    vi.mocked(curriculumService.getCurriculumList).mockResolvedValueOnce([earlier, current]);
+    renderPage();
+    await waitFor(() => expect(within(statusButton('Deactivated')).getByText('2')).toBeTruthy());
+    fireEvent.click(statusButton('Deactivated'));
+
+    const cardArchive = (item: Curriculum) => within(screen.getByRole('button', { name: `Manage courses for ${item.name}` }))
+      .getByRole<HTMLButtonElement>('button', { name: 'Archive' });
+    const reason = 'This curriculum has schedules plotted in the active semester.';
+    expect(cardArchive(earlier).disabled).toBe(false);
+    expect(cardArchive(current).disabled).toBe(true);
+    expect(cardArchive(current).title).toBe(reason);
+
+    fireEvent.click(screen.getByTitle('List View'));
+    const rowArchive = (item: Curriculum) => screen.getByRole<HTMLButtonElement>('button', { name: `Archive ${item.name}` });
+    expect(rowArchive(earlier).disabled).toBe(false);
+    expect(rowArchive(current).disabled).toBe(true);
+    expect(rowArchive(current).title).toBe(reason);
+  });
+
   it('shows only Active and Deactivated with counts, opening on Active', async () => {
     renderPage();
 

@@ -882,7 +882,7 @@ Restore validation also covers retained room home-program allocations and course
 
 ## Curriculum creation and activation
 
-Manual creation and document import both save new curricula as **Active**. Existing curricula keep their status and section assignments. Deactivation is a separate action from the Curriculum list. Only schedules plotted from the curriculum for active sections in the active academic semester block deactivation. Once the next semester is activated, an unused curriculum can be deactivated while its earlier schedules and section assignments are retained.
+Manual creation and document import both save new curricula as **Active**. Existing curricula keep their status and section assignments. From the Curriculum list, users can deactivate an active curriculum or archive a deactivated one. Schedules plotted from the curriculum for active sections in the active academic semester block both actions. Curricula used only in earlier semesters can be deactivated and archived with their schedules and section assignments intact.
 
 ## Curriculum document import
 

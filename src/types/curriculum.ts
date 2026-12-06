@@ -179,8 +179,8 @@ export const mapApiCurriculum = (c: ApiCurriculum): Curriculum => ({
   updated_at: c.updated_at,
 });
 
-export const curriculumDeactivationBlockReason = (curriculum: Curriculum): string | undefined => {
-  if (curriculum.status === 'active' && (curriculum.active_semester_scheduled_sections_count ?? 0) > 0) {
+export const curriculumScheduleBlockReason = (curriculum: Curriculum): string | undefined => {
+  if ((curriculum.active_semester_scheduled_sections_count ?? 0) > 0) {
     return 'This curriculum has schedules plotted in the active semester.';
   }
   return undefined;

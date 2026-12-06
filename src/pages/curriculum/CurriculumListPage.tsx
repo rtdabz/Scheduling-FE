@@ -39,7 +39,7 @@ import TableActionButton from '../../components/ui/TableActionButton';
 import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
 import type { Curriculum } from '../../types/curriculum';
-import { curriculumDeactivationBlockReason, curriculumLifecycleBadge } from '../../types/curriculum';
+import { curriculumLifecycleBadge, curriculumScheduleBlockReason } from '../../types/curriculum';
 import { curriculumService } from '../../services/curriculum/curriculumService';
 import { printCurriculum } from '../../lib/curriculumPrintable';
 import { useToast } from '../../context/ToastContext';
@@ -244,7 +244,9 @@ function CurriculumManagePage() {
           const item = row.original;
           const curriculumPath = curriculumPathFor(item.id);
           const canAuthor = canManageCurriculum && canAuthorCurriculum(item);
-          const deactivationBlockReason = curriculumDeactivationBlockReason(item);
+          const isActive = item.status === 'active';
+          const statusAction = isActive ? 'Deactivate' : 'Activate';
+          const scheduleBlockReason = curriculumScheduleBlockReason(item);
           return (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
               <TableActionButton
@@ -296,28 +298,28 @@ function CurriculumManagePage() {
                   >
                     <Copy size={15} />
                   </TableActionButton>
-                      <TableActionButton
-                        label={item.status === 'active' ? 'Deactivate' : 'Activate'}
-                        variant={item.status === 'active' ? 'success' : 'danger'}
-                        disabled={Boolean(deactivationBlockReason)}
-                        title={deactivationBlockReason ?? (item.status === 'active' ? 'Deactivate' : 'Activate')}
-                        onClick={() =>
-                          handleStatusChange(item.id, item.status === 'active' ? 'deactivated' : 'active')
-                        }
-                        aria-label={`${item.status === 'active' ? 'Deactivate' : 'Activate'} ${item.name}`}
-                      >
-                        <CheckCircle2 size={15} strokeWidth={item.status === 'active' ? 2.5 : 2} />
-                      </TableActionButton>
-                      {item.status !== 'active' && (
-                        <TableActionButton
-                          label="Archive Curriculum"
-                          variant="archive"
-                          onClick={() => triggerArchiveConfirmation(item.id)}
-                          aria-label={`Archive ${item.name}`}
-                        >
-                          <Archive size={15} />
-                        </TableActionButton>
-                      )}
+                  <TableActionButton
+                    label={statusAction}
+                    variant={isActive ? 'success' : 'danger'}
+                    disabled={isActive && Boolean(scheduleBlockReason)}
+                    title={isActive ? scheduleBlockReason ?? statusAction : statusAction}
+                    onClick={() => handleStatusChange(item.id, isActive ? 'deactivated' : 'active')}
+                    aria-label={`${statusAction} ${item.name}`}
+                  >
+                    <CheckCircle2 size={15} strokeWidth={isActive ? 2.5 : 2} />
+                  </TableActionButton>
+                  {!isActive && (
+                    <TableActionButton
+                      label="Archive Curriculum"
+                      variant="archive"
+                      disabled={Boolean(scheduleBlockReason)}
+                      title={scheduleBlockReason ?? 'Archive Curriculum'}
+                      onClick={() => triggerArchiveConfirmation(item.id)}
+                      aria-label={`Archive ${item.name}`}
+                    >
+                      <Archive size={15} />
+                    </TableActionButton>
+                  )}
                 </>
               )}
             </div>

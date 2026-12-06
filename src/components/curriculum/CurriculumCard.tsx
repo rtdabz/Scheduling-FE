@@ -1,6 +1,6 @@
 import { Eye, Pencil, Copy, CheckCircle2, Archive, BookOpen } from 'lucide-react';
 import type { Curriculum } from '../../types/curriculum';
-import { curriculumDeactivationBlockReason, curriculumLifecycleBadge } from '../../types/curriculum';
+import { curriculumLifecycleBadge, curriculumScheduleBlockReason } from '../../types/curriculum';
 import { GRID_CARD_HOVER } from '../../lib/cardStyles';
 import { buttonClass } from '../ui/buttonStyles';
 
@@ -44,9 +44,8 @@ export default function CurriculumCard({
   };
 
   const lifecycleBadge = curriculumLifecycleBadge(curriculum);
-  const scheduledSections = curriculum.scheduled_sections_count ?? 0;
-  const canArchive = scheduledSections === 0;
-  const deactivationBlockReason = curriculumDeactivationBlockReason(curriculum);
+  const isActive = curriculum.status === 'active';
+  const scheduleBlockReason = curriculumScheduleBlockReason(curriculum);
 
   const deptLogo = curriculum.department?.logo;
 
@@ -155,26 +154,22 @@ export default function CurriculumCard({
             </button>
             <button
               onClick={handleStatusToggle}
-              disabled={Boolean(deactivationBlockReason)}
+              disabled={isActive && Boolean(scheduleBlockReason)}
               title={
-                curriculum.status === 'active'
-                  ? deactivationBlockReason ?? 'Withdraw this curriculum from service'
+                isActive
+                  ? scheduleBlockReason ?? 'Withdraw this curriculum from service'
                   : 'Publish this curriculum. Other active curricula in this department stay active — each year level chooses which one it follows.'
               }
-              className={buttonClass({ variant: curriculum.status === 'active' ? 'dangerSoft' : 'successSoft', size: 'sm' })}
+              className={buttonClass({ variant: isActive ? 'dangerSoft' : 'successSoft', size: 'sm' })}
             >
               <CheckCircle2 size={14} />
-              {curriculum.status === 'active' ? 'Deactivate' : 'Activate'}
+              {isActive ? 'Deactivate' : 'Activate'}
             </button>
-            {curriculum.status !== 'active' && (
+            {!isActive && (
               <button
                 onClick={() => onArchive(curriculum.id)}
-                disabled={!canArchive}
-                title={
-                  canArchive
-                    ? 'Archive this curriculum'
-                    : 'This curriculum has schedules linked to active sections.'
-                }
+                disabled={Boolean(scheduleBlockReason)}
+                title={scheduleBlockReason ?? 'Archive this curriculum'}
                 className={buttonClass({ variant: 'dangerSoft', size: 'sm' })}
               >
                 <Archive size={14} />
