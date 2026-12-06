@@ -64,6 +64,17 @@ describe('schedule PDF signatories', () => {
     for (const text of CURRENT) expect(pdf).not.toContain(text);
   });
 
+  it('prints the Dean as the final approver on a room reassignment', async () => {
+    const pdf = await pdfText({ ...input(), deanOnlyApproval: true, signatories: recorded });
+    expect(pdf).toContain('(Prepared by:)');
+    expect(pdf).toContain('(Approved by:)');
+    expect(pdf).toContain('(DIEGO DEAN');
+    expect(pdf).not.toContain('(Reviewed by:)');
+    expect(pdf).not.toContain('(Recommended by:)');
+    expect(pdf).not.toContain('(VERA VPAA');
+    expect(pdf).not.toContain('(Olivia President');
+  });
+
   it('signs each submitted row with the officials recorded on its own submission', async () => {
     const source = input();
     source.allSchedules = source.allSchedules.map((schedule) => ({ ...schedule, signatories: recorded }));

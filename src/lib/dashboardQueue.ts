@@ -76,9 +76,9 @@ export const pendingScheduleRequests = <T extends DashboardSubmission>(
     };
   });
 
-/** Room schedule reassignments the server already scoped to this reviewer; only the ones at their stage are pending. */
+/** Room schedule reassignments awaiting Dean approval. */
 export const pendingTransferRequests = (stage: ReviewStage, transfers: RoomTransferRequest[]): PendingRequest[] => transfers
-  .filter(transfer => transfer.status === PENDING_STATUS[stage])
+  .filter(transfer => stage === 'dean' && transfer.status === 'pending_dean')
   .map(transfer => {
     const waiting = waitingSinceFor(stage, transfer);
     return {

@@ -243,7 +243,7 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
     >
       <div className="space-y-6 px-4 py-5 sm:px-5">
         {importRestriction && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">{importRestriction}</p>}
-        {readOnly && <p className="rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-text">Only the department Secretary or Director can change these settings.</p>}
+        {readOnly && <p className="rounded-lg border border-border bg-white px-3 py-2 text-[13px] text-text">Only the department Secretary or a Program Head can change these settings.</p>}
         {message && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">{message}</p>}
 
         <section aria-labelledby="rules-heading">
@@ -252,7 +252,12 @@ export default function ImportSettingsModal({ settings, draft = null, onClose, o
               <h3 id="rules-heading" className="text-[15px] font-semibold text-text">
                 Classification rules <span className="font-sans text-[13px] font-normal text-muted tabular-nums">{rules.length}</span>
               </h3>
-              <p className="mt-0.5 text-[13px] text-muted">Use Prefix for a group of courses and Exact for a complete course code. Exact matches take priority, followed by the longest matching prefix.</p>
+              <p className="mt-0.5 text-[13px] text-muted">
+                Use rules to classify courses as Major or Minor.
+                Use Prefix for courses with codes that start the same way (IT matches IT 101, IT 102, and IT 103).
+                Use Exact for one course code (IT 101 matches only IT 101).
+                Exact matches take priority. If more than one Prefix matches, the longest one wins.
+              </p>
             </div>
             {!readOnly && (
               <button type="button" onClick={addRule} disabled={saving} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary bg-white px-3 text-[13px] font-bold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">

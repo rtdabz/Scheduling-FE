@@ -25,6 +25,7 @@ export interface SchedulePdfInput {
   activeSemester: Semester | null;
   printAllSections?: boolean;
   courseAddition?: boolean;
+  deanOnlyApproval?: boolean;
   /**
    * The officials recorded for this exact document (a submission or a history entry). When omitted, each
    * printed row signs with the officials recorded on its own submission, and unsigned drafts with the
@@ -253,9 +254,13 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
   );
   const signatories = [
     { label: "Prepared by:", name: preparedByName, role: preparedByTitle },
-    { label: "Reviewed by:", name: reviewed.name, role: reviewed.title },
-    { label: "Recommended by:", name: recommended.name, role: recommended.title },
-    { label: "Approved by:", name: approved.name, role: approved.title },
+    ...(input.deanOnlyApproval
+      ? [{ label: "Approved by:", name: reviewed.name, role: reviewed.title }]
+      : [
+          { label: "Reviewed by:", name: reviewed.name, role: reviewed.title },
+          { label: "Recommended by:", name: recommended.name, role: recommended.title },
+          { label: "Approved by:", name: approved.name, role: approved.title },
+        ]),
   ].map((slot) => ({ ...slot, name: slot.name || (needsCurrentOfficials ? "" : "Not recorded") }));
   const setFont = (style: "normal" | "bold" | "italic", family: "sans" | "display" = "sans") => {
     const target = family === "display" && hasDisplay
@@ -595,7 +600,7 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
 
   if (signatureSections === null) return;
 
-  const sigWidth = 267 / 4;
+  const sigWidth = 267 / signatories.length;
   // Names sit on the signature line, which is as wide as the text area. A long name is shrunk to
   // stay on one line before it is ever wrapped, so "ATTY. NADYA B. EMANO-ELIPE" is not split.
   const sigTextWidth = sigWidth - 12;
@@ -628,7 +633,7 @@ async function drawSchedule(doc: jsPDF, table: AutoTable, { hasSans, hasDisplay 
   doc.setLineWidth(0.4);
   doc.rect(15, currentY, 267, sigHeight);
 
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i < signatories.length; i++) {
     doc.line(15 + i * sigWidth, currentY, 15 + i * sigWidth, currentY + sigHeight);
   }
 

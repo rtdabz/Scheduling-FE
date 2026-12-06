@@ -27,7 +27,7 @@ export interface WorklistEligibleFaculty {
   name: string;
   employmentType?: "full-time" | "part-time";
   conflict: string | null;
-  /** Pro-Bono or workload-limit note for this class, e.g. "Pro-Bono 37/36". */
+  /** Projected Pro-Bono or workload-limit note for this instructor option. */
   loadNote?: string | null;
 }
 
@@ -40,6 +40,7 @@ export interface WorklistClass {
   sectionName: string;
   facultyId: number | null;
   facultyName: string | null;
+  proBono?: boolean;
   locked: boolean;
   meetings: WorklistMeeting[];
   eligible: WorklistEligibleFaculty[];
@@ -200,6 +201,11 @@ function WorklistRow({
             <span className="inline-flex items-center gap-1">
               <BookOpen aria-hidden="true" className="h-3 w-3 text-slate-400" />
               {item.units} units
+            </span>
+          )}
+          {isAssigned && item.proBono && (
+            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">
+              Pro-Bono
             </span>
           )}
         </div>

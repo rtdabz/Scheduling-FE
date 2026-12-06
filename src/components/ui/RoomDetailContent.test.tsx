@@ -114,6 +114,29 @@ describe('RoomDetailContent room request views', () => {
     expect(screen.queryByLabelText(/Borrowed by CAS, Monday 7:00 AM/)).toBeNull();
   });
 
+  it('keeps proposal highlights and hover details below the sticky headers when scrolling', () => {
+    const { container } = render(<RoomDetailContent
+      isLoading={false}
+      room={lectureRoom}
+      schedules={[classAt(1, 'Monday', '10:00', '13:00')]}
+      highlightSlots={[{ day: 'Monday', start_time: '10:00', end_time: '13:00' }]}
+      highlightLabel="Proposed reassignment"
+    />);
+    const scrollArea = container.querySelector<HTMLElement>('.room-detail-print-scroll')!;
+    const highlight = screen.getByTitle('Proposed reassignment · 10:00 AM - 1:00 PM');
+    const dayHeader = screen.getByText('Monday').parentElement;
+    expect(dayHeader?.style.zIndex).toBe('30');
+    expect(highlight.classList.contains('z-20')).toBe(true);
+    expect(scrollArea.classList.contains('[&_.timetable-card-tooltip]:z-[24]')).toBe(true);
+
+    const hiddenDetails = '[&_.timetable-card-tooltip]:hidden';
+    expect(scrollArea.classList.contains(hiddenDetails)).toBe(false);
+    fireEvent.scroll(scrollArea);
+    expect(scrollArea.classList.contains(hiddenDetails)).toBe(true);
+    fireEvent.mouseMove(scrollArea);
+    expect(scrollArea.classList.contains(hiddenDetails)).toBe(false);
+  });
+
   it('lists only the free time that can be requested, and requests it', () => {
     grantState.grants = [grant('Monday', '07:00', '10:00')];
     const onRequestSlot = vi.fn();

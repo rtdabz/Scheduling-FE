@@ -27,6 +27,7 @@ export function roomTransferPreview(request: RoomTransferRequest): SchedulePdfIn
     users: request.preview_users ?? [],
     activeSemester: request.preview_semester,
     signatories: request.signatories ?? null,
-    historicalDocument: !["pending_dean", "pending_vpaa"].includes(request.status),
+    historicalDocument: request.status !== 'pending_dean',
+    deanOnlyApproval: request.dean_only,
   };
 }

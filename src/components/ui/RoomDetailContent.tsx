@@ -113,7 +113,7 @@ const formatPrintHours = (minutes: number) => {
   return `${hours} ${hours === 1 ? 'hr' : 'hrs'}`;
 };
 
-interface RoomDetailContentProps {
+export interface RoomDetailContentProps {
   room: Room | null;
   schedules: Schedule[];
   isLoading: boolean;
@@ -121,6 +121,7 @@ interface RoomDetailContentProps {
   onPrint?: () => void;
   isPrinting?: boolean;
   highlightSlots?: LinkedSlot[];
+  highlightLabel?: string;
   /** Semester whose borrowing grants are shown; defaults to the active one. */
   semesterId?: number | null;
   /**
@@ -199,7 +200,7 @@ const noop = () => undefined;
 
 const NO_SLOTS: LinkedSlot[] = [];
 
-export default function RoomDetailContent({ room, schedules, isLoading, initialViewMode = 'grid', onPrint, isPrinting = false, highlightSlots = NO_SLOTS, semesterId, listMode = 'classes', onRequestSlot, borrowingClosedMessage = null, leading, actions }: RoomDetailContentProps) {
+export default function RoomDetailContent({ room, schedules, isLoading, initialViewMode = 'grid', onPrint, isPrinting = false, highlightSlots = NO_SLOTS, highlightLabel = 'Requested slot', semesterId, listMode = 'classes', onRequestSlot, borrowingClosedMessage = null, leading, actions }: RoomDetailContentProps) {
   const [activeTabDay, setActiveTabDay] = useState<string>(() => {
     if (highlightSlots[0]) return highlightSlots[0].day;
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -209,13 +210,14 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
   const scrollToHighlight = useCallback((node: HTMLDivElement | null) => {
     if (!node || scrolledToHighlight.current) return;
     scrolledToHighlight.current = true;
-    node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    node.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'smooth' });
   }, []);
   const activeDayHighlights = useMemo(
     () => highlightSlots.filter((slot) => slot.day === activeTabDay),
     [highlightSlots, activeTabDay],
   );
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(initialViewMode);
+  const [hideHoverDetails, setHideHoverDetails] = useState(false);
   const { grants: roomGrants, ready: grantsReady, error: grantsError, stale: grantsStale, retry: retryGrants } = useRoomGrants(room?.id ?? null, semesterId ?? null);
   const activeDayGrants = useMemo(
     () => roomGrants
@@ -572,7 +574,11 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
 
         {viewMode === 'grid' ? (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="room-detail-print-scroll min-h-0 flex-1 overflow-auto">
+            <div
+              className={`room-detail-print-scroll isolate min-h-0 flex-1 overflow-auto [&_.timetable-card-tooltip]:z-[24] ${hideHoverDetails ? '[&_.timetable-card-tooltip]:hidden' : ''}`}
+              onScroll={() => setHideHoverDetails(true)}
+              onMouseMove={() => setHideHoverDetails(false)}
+            >
             <WeeklyTimetableGrid
               days={DAYS}
               slotCount={timetableSlotCount}
@@ -617,12 +623,12 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                   <div
                     key={`highlight-${slot.day}-${slot.start_time}-${index}`}
                     ref={index === 0 ? scrollToHighlight : undefined}
-                    title={`Requested slot · ${formatTime(slot.start_time)} - ${formatTime(slot.end_time)}`}
-                    className="pointer-events-none relative z-30 mx-[3px] my-px rounded-lg border-2 border-[#C9952A] bg-[#C9952A]/10 ring-4 ring-[#C9952A]/25"
+                    title={`${highlightLabel} · ${formatTime(slot.start_time)} - ${formatTime(slot.end_time)}`}
+                    className="pointer-events-none relative z-20 mx-[3px] my-px rounded-lg border-2 border-[#C9952A] bg-[#C9952A]/10 ring-4 ring-[#C9952A]/25"
                     style={{ gridColumn: dayIndex + 2, gridRow: `${startSlot + 2} / span ${span}` }}
                   >
                     <span className="absolute -top-2.5 right-1.5 rounded-full bg-[#C9952A] px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-white shadow-sm">
-                      Requested slot
+                      {highlightLabel}
                     </span>
                   </div>
                 );
@@ -684,7 +690,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                     ...(borrowingClosedMessage ? [] : [{ label: 'Available', swatch: TIMETABLE_SWATCH.available }]),
                     { label: 'Occupied', swatch: TIMETABLE_SWATCH.occupied },
                     { label: 'Borrowed', swatch: TIMETABLE_SWATCH.borrowed },
-                    ...(highlightSlots.length > 0 ? [{ label: 'Requested slot', swatch: TIMETABLE_SWATCH.requested }] : []),
+                    ...(highlightSlots.length > 0 ? [{ label: highlightLabel, swatch: TIMETABLE_SWATCH.requested }] : []),
                   ],
                 },
               ]}
@@ -715,7 +721,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                   >
                     <span>{day}</span>
                     {highlightSlots.some((slot) => slot.day === day) && (
-                      <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-[#C9952A]" aria-label="Requested slot" />
+                      <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-[#C9952A]" aria-label={highlightLabel} />
                     )}
                     {count > 0 && (
                       <span
@@ -741,7 +747,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                     >
                       <span className="flex items-center gap-2 text-xs font-black uppercase tracking-wide">
                         <Clock size={14} />
-                        Requested slot
+                        {highlightLabel}
                       </span>
                       <span className="text-xs font-bold">{formatTime(slot.start_time)} - {formatTime(slot.end_time)}</span>
                     </div>
@@ -862,7 +868,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
                                 <h4 className="text-sm font-bold text-gray-800">
-                                  {sched.course?.course_name || sched.course?.course_code || 'Subject Class'}
+                                  {sched.is_masked ? 'Occupied' : sched.course?.course_name || sched.course?.course_code || 'Subject Class'}
                                 </h4>
                                 {isCurrentlyRunning && (
                                   <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
@@ -870,14 +876,14 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs text-[#5A1220] font-bold font-mono">
+                              {!sched.is_masked && <p className="text-xs text-[#5A1220] font-bold font-mono">
                                 {sched.course?.course_code} &bull; Section {sched.section?.section_name}
-                              </p>
+                              </p>}
                             </div>
 
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 bg-white border border-gray-200 px-2.5 py-1 rounded-lg w-max shadow-sm">
+                            {!sched.is_masked && <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 bg-white border border-gray-200 px-2.5 py-1 rounded-lg w-max shadow-sm">
                               {sched.mode}
-                            </span>
+                            </span>}
                           </div>
 
                           <div className="mt-3 grid grid-cols-2 gap-4 text-xs border-t border-gray-100 pt-3">
@@ -887,7 +893,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                                 {formatTime(sched.start_time)} - {formatTime(sched.end_time)}
                               </span>
                             </div>
-                            <div className="flex items-center gap-2">
+                            {!sched.is_masked && <div className="flex items-center gap-2">
                               <span className="text-gray-400 font-bold">BY</span>
                               <span className="text-gray-655 font-semibold truncate">
                                 {sched.faculty
@@ -895,7 +901,7 @@ export default function RoomDetailContent({ room, schedules, isLoading, initialV
                                   : 'No Instructor Assigned'
                                 }
                               </span>
-                            </div>
+                            </div>}
                           </div>
                         </div>
                       </div>

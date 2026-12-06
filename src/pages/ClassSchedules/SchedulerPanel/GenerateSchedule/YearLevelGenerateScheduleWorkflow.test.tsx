@@ -192,9 +192,9 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
     />);
     // Setup Courses has no Default Settings panel any more.
-    const delivery = within(await screen.findByRole("radiogroup", { name: "Delivery mode for IT 101" }));
+    const delivery = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 101" });
     expect(screen.queryByRole("button", { name: "Default Settings" })).toBeNull();
-    await waitFor(() => expect(delivery.getByRole<HTMLInputElement>("radio", { name: "On-Site" }).disabled).toBe(false));
+    await waitFor(() => expect(delivery.disabled).toBe(false));
     const savedDraft = localStorage.getItem(draftKey);
     fireEvent.click(screen.getByRole("button", { name: "Open help for this generator stage" }));
     expect(await screen.findByRole("heading", { name: /Help for this generator stage/ }, { timeout: 5000 })).toBeTruthy();
@@ -1376,14 +1376,13 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     }
     expect(screen.getByRole("button", { name: /Configure/ })).toBeTruthy();
 
-    const delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 101" }));
-    const online = delivery.getByRole<HTMLInputElement>("radio", { name: "Online" });
-    await waitFor(() => expect(online.disabled).toBe(false));
-    fireEvent.click(online);
+    const delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 101" });
+    await waitFor(() => expect(delivery.disabled).toBe(false));
+    fireEvent.change(delivery, { target: { value: "online" } });
     fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Back/ }));
-    const restoredDelivery = within(await screen.findByRole("radiogroup", { name: "Delivery mode for IT 101" }));
-    expect(restoredDelivery.getByRole<HTMLInputElement>("radio", { name: "Online" }).checked).toBe(true);
+    const restoredDelivery = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 101" });
+    expect(restoredDelivery.value).toBe("online");
 
     fireEvent.click(
       screen.getByRole("button", { name: "Close schedule generator" }),
@@ -1675,9 +1674,9 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     fireEvent.click(continueToSetup);
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "Integrated for IT 103" }));
-    const delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 103" }));
-    fireEvent.click(delivery.getByRole("radio", { name: "Hybrid" }));
-    fireEvent.click(delivery.getByRole("radio", { name: "On-Site" }));
+    const delivery = screen.getByRole("combobox", { name: "Delivery mode for IT 103" });
+    fireEvent.change(delivery, { target: { value: "hybrid" } });
+    fireEvent.change(delivery, { target: { value: "onsite" } });
     fireEvent.click(screen.getByRole("button", { name: /^Configure$/ }));
     fireEvent.change(screen.getByLabelText("Lecture Required Day"), { target: { value: "Monday" } });
     fireEvent.change(screen.getByLabelText("Laboratory Required Day"), { target: { value: "Thursday" } });

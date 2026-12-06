@@ -26,7 +26,7 @@ const GROUP_ORDER: readonly {
   {
     key: 'pending',
     label: 'Pending approval',
-    description: 'Awaiting Dean or VPAA review.',
+    description: 'Awaiting Dean review.',
     tone: 'warning',
   },
   {
@@ -38,7 +38,7 @@ const GROUP_ORDER: readonly {
   {
     key: 'rejected',
     label: 'Rejected',
-    description: 'Declined by Dean or VPAA; original schedules remained unchanged.',
+    description: 'The reviewer declined the proposed changes.',
     tone: 'danger',
   },
   {

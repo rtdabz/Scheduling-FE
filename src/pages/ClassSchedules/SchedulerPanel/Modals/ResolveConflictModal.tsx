@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Loader2, RotateCcw, ShieldAlert, Sparkles } from "lucide-react";
 import Modal from "../../../../components/ui/Modal";
 import { useToast } from "../../../../context/ToastContext";
+import { withProBonoConfirmation } from "../../../../lib/proBonoConfirmation";
 import { apiErrorMessage } from "../../../../lib/apiError";
 import {
   alreadyResolvedFrom,
@@ -91,7 +92,7 @@ export default function ResolveConflictModal({
   initialTab = "open",
   onResolved,
 }: ResolveConflictModalProps) {
-  const { toast } = useToast();
+  const { toast, confirm } = useToast();
   const [conflicts, setConflicts] = useState<ScheduleConflict[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [violations, setViolations] = useState<string[]>([]);
@@ -202,7 +203,9 @@ export default function ResolveConflictModal({
     setIsSubmitting(true);
     setViolations([]);
     try {
-      const outcome = await resolveConflict(selected.id, { ...request, expected_active_semester_id: semesterId ?? undefined });
+      const outcome = await withProBonoConfirmation(confirm, (confirmation) =>
+        resolveConflict(selected.id, { ...request, expected_active_semester_id: semesterId ?? undefined, ...confirmation }));
+      if (!outcome) return;
       replaceOpen(outcome.remaining_conflicts);
       toast.success("Conflicts", "The conflict is resolved and the change is saved.");
     } catch (err) {

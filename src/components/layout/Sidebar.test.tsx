@@ -29,6 +29,24 @@ function renderSidebar(role: 'dean' | 'vpaa') {
   render(<MemoryRouter><Sidebar isOpen onClose={() => {}} navItems={role === 'dean' ? deanNav : vpaaNav} /></MemoryRouter>);
 }
 
+it.each([
+  ['program_head', 'Bachelor in Elementary Education'],
+  ['dean', 'Program: Bachelor in Elementary Education'],
+])('shows the correct program name in the sidebar for %s', async (role, expected) => {
+  vi.mocked(api.get).mockResolvedValue({ data: [] });
+  localStorage.setItem('user', JSON.stringify({
+    id: 1,
+    role,
+    program: { code: 'BEED', name: 'Bachelor in Elementary Education' },
+  }));
+
+  await act(async () => {
+    render(<MemoryRouter><Sidebar isOpen onClose={() => {}} navItems={[]} /></MemoryRouter>);
+  });
+
+  expect(screen.getByTitle('BEED — Bachelor in Elementary Education').textContent).toBe(expected);
+});
+
 it.each(['dean', 'vpaa'] as const)('shows the %s badge before the group is opened and clears it after a live update', async (role) => {
   let serverCount = { count: 1, approval_badge_count: 2 };
   vi.mocked(api.get).mockImplementation(async (url) => ({

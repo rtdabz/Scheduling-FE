@@ -364,7 +364,8 @@ export default function Sidebar({ isOpen, pinned = true, onClose, onOpen, navIte
                 className="mt-0.5 whitespace-normal break-words text-[10px] font-medium leading-[1.2] text-[#C9952A]"
                 title={programTitle ?? sidebarProgramLabel}
               >
-                <span className="font-bold uppercase tracking-wide">Program:</span> {sidebarProgramLabel}
+                {role !== 'program_head' && <span className="font-bold uppercase tracking-wide">Program: </span>}
+                {sidebarProgramLabel}
               </span>
             )}
           </div>

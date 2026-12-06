@@ -414,8 +414,8 @@ describe('Room recovery workflow', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reassign Room Schedule' }));
     const modal = await screen.findByRole('dialog', { name: 'Reassign Room Schedule' });
-    expect(await within(modal).findByText('SCI101')).toBeTruthy();
-    expect(within(modal).getByText('Laboratory', { exact: true })).toBeTruthy();
+    const schedule = await within(modal).findByRole('row', { name: /SCI101/ });
+    expect(within(schedule).getByText('Laboratory', { exact: true })).toBeTruthy();
     expect(within(modal).getByText('Room unavailable', { exact: true })).toBeTruthy();
     expect(within(modal).getByText('Monday 8:00 AM–9:00 AM')).toBeTruthy();
   });
@@ -452,10 +452,16 @@ describe('Room recovery workflow', () => {
     expect(api.post).toHaveBeenLastCalledWith('/room-recovery/plans/plan-1/submit', { group_keys: ['single-11'] });
   });
 
-  it('caps automatically selected affected meetings at the server batch limit', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { ...data, cases: [], schedules: Array.from({ length: 31 }, (_, index) => ({ ...data.schedules[0], id: index + 1 })) } });
+  it('checks the filtered room type within the server batch limit', async () => {
+    const laboratorySchedules = Array.from({ length: 31 }, (_, index) => ({ ...data.schedules[0], id: index + 1 }));
+    const lectureSchedule = { ...data.schedules[0], id: 32, course: 'ENG201', meeting_type: 'lecture', required_room_type: 'lecture' };
+    vi.mocked(api.get).mockResolvedValue({ data: { ...data, cases: [], schedules: [lectureSchedule, ...laboratorySchedules] } });
     panel();
-    fireEvent.click(await screen.findByText('Find suitable rooms'));
+    expect(await screen.findByText('30 selected')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Laboratory' }));
+    expect(screen.getByText('30 selected')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /Select ENG201/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Find suitable rooms' }));
     await screen.findByText('Submit for approval');
     expect(api.post).toHaveBeenCalledWith('/room-recovery/preview', { schedule_ids: Array.from({ length: 30 }, (_, index) => index + 1), destination_room_ids: [], allow_time_changes: false });
   });
@@ -513,12 +519,10 @@ describe('Room recovery workflow', () => {
   });
 
   it('opens submitted requests in a separate read-only modal and returns focus to View Details', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { ...data, transfers: [pendingTransfer, { ...pendingTransfer, id: 'plan-2', status: 'pending_vpaa' }] } });
+    vi.mocked(api.get).mockResolvedValue({ data: { ...data, transfers: [pendingTransfer, { ...pendingTransfer, id: 'plan-2' }] } });
     panel();
     const view = await screen.findByRole('button', { name: 'View Details' });
-    expect(screen.getByRole('status', { name: 'Pending room schedule reassignment requests' }).textContent).toBe('2 pending requests');
-    expect(screen.getByText('Pending Dean Approval: 1')).toBeTruthy();
-    expect(screen.getByText('Pending VPAA Approval: 1')).toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Pending room schedule reassignment requests' }).textContent).toBe('Pending Dean Approval: 2');
     expect(document.querySelector('details')).toBeNull();
     view.focus(); fireEvent.click(view);
     const details = screen.getByRole('dialog', { name: 'Submitted room schedule reassignments' });
@@ -556,7 +560,7 @@ describe('Room recovery workflow', () => {
     expect(await within(table).findByText('SCI11 · A')).toBeTruthy();
     fireEvent.change(within(details).getByRole('combobox', { name: 'Rows per page' }), { target: { value: '25' } });
     await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(24));
-    fireEvent.change(within(details).getByRole('combobox', { name: 'Submitted transfer approval status' }), { target: { value: 'pending_vpaa' } });
+    fireEvent.change(within(details).getByRole('combobox', { name: 'Submitted transfer approval status' }), { target: { value: 'approved' } });
     expect(await within(table).findByText('No submitted schedules with this status.')).toBeTruthy();
     fireEvent.click(within(details).getByRole('button', { name: 'Close modal' }));
     expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeTruthy();
@@ -570,10 +574,10 @@ describe('Room recovery workflow', () => {
     panel();
     fireEvent.click(await screen.findByRole('button', { name: 'View Details' }));
     const details = screen.getByRole('dialog', { name: 'Submitted room schedule reassignments' });
-    vi.mocked(api.get).mockResolvedValue({ data: { ...data, transfers: [{ ...pendingTransfer, status: 'pending_vpaa' }] } });
+    vi.mocked(api.get).mockResolvedValue({ data: { ...data, transfers: [{ ...pendingTransfer, status: 'approved', dean_only: true }] } });
     fireEvent(window, new CustomEvent('wicars:live-update', { detail: { topics: ['approvals'] } }));
     const table = within(details).getByRole('table', { name: 'Submitted room schedule reassignment schedules' });
-    expect((await within(table).findAllByText('Pending VPAA Approval', { selector: 'span' })).length).toBeGreaterThan(0);
+    expect((await within(table).findAllByText('Approved', { selector: 'span' })).length).toBeGreaterThan(0);
     expect(screen.getByRole('dialog', { name: 'Submitted room schedule reassignments' })).toBe(details);
     expect(api.post).not.toHaveBeenCalled();
   });
@@ -1005,32 +1009,78 @@ describe('Room recovery workflow', () => {
     expect(await screen.findByText('Review affected schedules')).toBeTruthy();
   });
 
-  it('supports bulk select all and clear actions in the schedule toolbar', async () => {
+  it('filters and checks eligible schedules for each checked room type', async () => {
     vi.mocked(api.get).mockResolvedValue({
       data: {
         ...data,
         cases: [],
         schedules: [
-          data.schedules[0],
-          { ...data.schedules[0], id: 12, course: 'ENG201', section: 'B', room: 'Room 101', day: 'Tuesday', meeting_type: 'lecture', required_room_type: 'lecture', attention_reason: 'Room unavailable' },
+          { ...data.schedules[0], required_room_type: null },
+          { ...data.schedules[0], id: 12, course: 'ENG201', section: 'B', room: 'Room 101', day: 'Tuesday', required_room_type: 'lecture' },
           { ...data.schedules[0], id: 13, course: 'MATH105', section: 'C', room: 'Room 102', day: 'Wednesday', pending_transfer_id: 'plan-pending', pending_transfer_status: 'pending_dean' },
+          { ...data.schedules[0], id: 14, course: 'FLD101', mode: 'field', required_room_type: 'field' },
+          { ...data.schedules[0], id: 15, course: 'ENG202', required_room_type: 'lecture', can_reassign: false },
         ],
       },
     });
     panel();
     expect(await screen.findByText('SCI101')).toBeTruthy();
-    expect(screen.getByText('2 selected')).toBeTruthy();
+    expect(screen.getByText('3 selected')).toBeTruthy();
     expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByText('0 selected')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Find suitable rooms' }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+    const laboratory = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Laboratory' });
+    const lecture = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Lecture' });
+    fireEvent.click(laboratory);
+    expect(laboratory.checked).toBe(true);
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select SCI101/ }).checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: /Select ENG201/ })).toBeNull();
+    const pending = screen.getByRole<HTMLInputElement>('checkbox', { name: /Select MATH105/ });
+    expect(pending.disabled).toBe(true);
+    expect(pending.checked).toBe(false);
+
+    fireEvent.click(lecture);
+    expect(lecture.checked).toBe(true);
+    expect(laboratory.checked).toBe(true);
     expect(screen.getByText('2 selected')).toBeTruthy();
-    expect((screen.getByRole('checkbox', { name: /Select SCI101/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole('checkbox', { name: /Select ENG201/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole('checkbox', { name: /Select MATH105/ }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select SCI101/ }).checked).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select ENG201/ }).checked).toBe(true);
+    const restricted = screen.getByRole<HTMLInputElement>('checkbox', { name: /Select ENG202/ });
+    expect(restricted.disabled).toBe(true);
+    expect(restricted.checked).toBe(false);
+    expect(screen.queryByRole('checkbox', { name: /Select FLD101/ })).toBeNull();
+
+    fireEvent.click(laboratory);
+    expect(laboratory.checked).toBe(false);
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /Select SCI101/ })).toBeNull();
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select ENG201/ }).checked).toBe(true);
+
+    fireEvent.click(lecture);
+    expect(lecture.checked).toBe(false);
+    expect(screen.getByText('0 selected')).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select SCI101/ }).checked).toBe(false);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select ENG201/ }).checked).toBe(false);
+    expect(screen.getByRole('checkbox', { name: /Select FLD101/ })).toBeTruthy();
+  });
+
+  it('keeps both room filters available when one has no matching schedules', async () => {
+    panel();
+    const lecture = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Lecture' });
+    const laboratory = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Laboratory' });
+    expect(lecture.disabled).toBe(false);
+    fireEvent.click(lecture);
+    expect(screen.getByText('No schedules match the selected room types.')).toBeTruthy();
+    expect(screen.getByText('0 selected')).toBeTruthy();
+    expect(laboratory.disabled).toBe(false);
+    expect(lecture.disabled).toBe(false);
+    fireEvent.click(laboratory);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Select SCI101/ }).checked).toBe(true);
   });
 
   it('shows compact summary stats and supports filtering and expanding individual records in Unsuccessful Room Transfers', async () => {

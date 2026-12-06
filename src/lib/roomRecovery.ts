@@ -8,7 +8,7 @@ export interface RecoveryCase { id: number; room_code: string; reason: string; t
 export interface RecoveryRoom { id: number; room_code: string; room_type: string; status: string; department_id?: number | null; capacity?: number | null }
 // temporarily_online: a face-to-face class awaiting room reassignment after closure or revoked borrowing access.
 export interface RecoveryMeeting { id: number; course: string; section: string; room: string; room_id?: number | null; displaced_room_id?: number | null; day: string; start_time: string; end_time: string; mode?: string; temporarily_online?: boolean }
-export interface RecoverySchedule extends RecoveryMeeting { meeting_type: string | null; status: string; needs_attention: boolean; department_id?: number | null; room_status?: string | null; attention_reason?: string | null; required_room_type?: string | null; revision_required?: boolean; original_room?: string | null; displaced_at?: string | null; pending_transfer_id?: string | null; pending_transfer_status?: 'pending_dean' | 'pending_vpaa' | null; /** Program ownership: the Program Head's program, or for the office programs without one. */ can_reassign?: boolean }
+export interface RecoverySchedule extends RecoveryMeeting { meeting_type: string | null; status: string; needs_attention: boolean; department_id?: number | null; room_status?: string | null; attention_reason?: string | null; required_room_type?: string | null; revision_required?: boolean; original_room?: string | null; displaced_at?: string | null; pending_transfer_id?: string | null; pending_transfer_status?: 'pending_dean' | null; /** Program ownership: the Program Head's program, or for the office programs without one. */ can_reassign?: boolean }
 export interface RecoveryData {
   cases: RecoveryCase[];
   semester_id: number;
@@ -22,14 +22,14 @@ export interface RecoveryData {
   transfers?: RoomTransferRequest[];
 }
 export interface RecoveryRow { id: number; room_id: number | null; day: string; start_time: string; end_time: string; mode?: string }
-// apply: every meeting is still a draft, so the reassignment applies immediately. approval: already submitted, so Dean and VPAA review it.
+// apply: every meeting is still a draft. approval: at least one meeting has been submitted and requires Dean review.
 export type RecoveryWorkflow = 'apply' | 'approval';
 export const recoveryGroupWorkflow = (group: { workflow?: RecoveryWorkflow }): RecoveryWorkflow => group.workflow === 'apply' ? 'apply' : 'approval';
 export interface RecoveryPlan { plan_id: string; groups: { key: string; before: RecoveryRow[]; after: RecoveryRow[]; workflow?: RecoveryWorkflow }[]; room_codes?: Record<number, string>; room_matches?: RecoveryRoom[]; meetings?: RecoveryMeeting[]; unresolved: { schedule_ids: number[]; reason: string; reason_code?: string }[]; search_limit_reached: boolean; expires_at: string }
 export interface RoomTransferPlacement { room: string; day: string; start_time: string; end_time: string }
 export interface RoomTransferRequest {
   signatories?: ScheduleSignatories | null;
-  id: string; status: 'pending_dean' | 'pending_vpaa' | 'approved' | 'applied' | 'rejected_by_dean' | 'rejected_by_vpaa'; department_id?: number; department: string; semester_id: number;
+  id: string; status: 'pending_dean' | 'approved' | 'applied' | 'rejected_by_dean' | 'rejected_by_vpaa'; dean_only?: boolean; department_id?: number; department: string; semester_id: number;
   // Final approval also turns on Sunday classes for the department.
   enables_sunday?: boolean;
   semester_label: string; submitted_by: string; submitted_at: string; dean_reviewed_at?: string | null; reviewed_at: string | null; rejection_reason: string | null;
@@ -61,7 +61,7 @@ export const roomTransferSessionType = (change: RoomTransferChange) => {
   return [meeting === 'laboratory' ? 'Laboratory' : meeting === 'lecture' ? 'Lecture' : null, mode].filter(Boolean).join(' · ') || 'Not recorded';
 };
 export const ROOM_TRANSFER_STATUS_LABELS = {
-  pending_dean: 'Pending Dean Approval', pending_vpaa: 'Pending VPAA Approval', approved: 'Approved', applied: 'Applied (before approval workflow)',
+  pending_dean: 'Pending Dean Approval', approved: 'Approved', applied: 'Applied (before approval workflow)',
   rejected_by_dean: 'Rejected by Dean', rejected_by_vpaa: 'Rejected by VPAA',
 };
 export const roomTransferStatusClass = (status: RoomTransferRequest['status']) => status.startsWith('pending_') ? 'bg-amber-50 text-amber-900' : status.startsWith('rejected_') ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800';
@@ -70,7 +70,7 @@ export const historyStatusGroupOf = (status: RoomTransferRequest['status']): His
   status === 'applied' ? 'legacy' : status === 'approved' ? 'approved' : status.startsWith('rejected_') ? 'rejected' : 'pending';
 
 // Rooms with a reassignment in progress, keyed by room code: classes that still need a replacement room
-// (counted on the room they left) and classes in a transfer awaiting Dean or VPAA approval (source and destination).
+// (counted on the room they left) and classes in a transfer awaiting Dean approval (source and destination).
 export interface RoomReassignmentActivity { needs: number; pending: number }
 export function roomReassignmentActivity(data: Pick<RecoveryData, 'schedules' | 'transfers'>): Record<string, RoomReassignmentActivity> {
   const needs = new Map<string, Set<number>>();

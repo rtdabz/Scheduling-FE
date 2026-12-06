@@ -41,7 +41,7 @@ export default function TimetableCardTooltip({
     <div
       role={open ? "dialog" : undefined}
       onClick={open ? (e) => e.stopPropagation() : undefined}
-      className={`absolute z-50 w-64 cursor-default rounded-xl border border-slate-700 bg-slate-900/95 p-3 text-xs text-white shadow-2xl transition-all duration-200 ${
+      className={`timetable-card-tooltip absolute z-50 w-64 cursor-default rounded-xl border border-slate-700 bg-slate-900/95 p-3 text-xs text-white shadow-2xl transition-all duration-200 ${
         open
           ? "pointer-events-auto visible opacity-100"
           : "pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100"

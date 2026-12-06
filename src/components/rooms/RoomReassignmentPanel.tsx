@@ -28,6 +28,7 @@ import {
   readRoomReassignmentDraft,
   reassignmentRoomOptions,
   refreshRecommendationRooms,
+  requiredReassignmentRoomType,
   writeRoomReassignmentDraft,
   type RoomReassignmentDraft,
 } from './roomReassignmentDraft';
@@ -62,6 +63,11 @@ import './RoomReassignmentPanel.css';
 import { isDepartmentOfficeRole } from '../../lib/roles';
 
 const MAX_SELECTED_SCHEDULES = 30;
+const ROOM_TYPE_FILTERS = [
+  { type: 'laboratory', label: 'Laboratory' },
+  { type: 'lecture', label: 'Lecture' },
+] as const;
+type RoomTypeFilter = (typeof ROOM_TYPE_FILTERS)[number]['type'];
 const emptyWorkspace = { key: null, edited: false, draft: emptyRoomReassignmentDraft };
 
 const isHistorical = (data: RecoveryData) => data.active_semester_id === undefined
@@ -160,7 +166,7 @@ const scheduleStatusStyles = {
 };
 
 function ScheduleSelectionRow({ row, proposedPlacement, isSelected, isDisabled, restrictedNote, onToggle }: ScheduleRowProps) {
-  const requiredType = row.required_room_type ?? row.meeting_type;
+  const requiredType = requiredReassignmentRoomType(row);
   const assigned = !row.needs_attention;
   const revisionRequired = !assigned && (row.revision_required ?? !['draft', 'completed', 'revision', 'faculty_assignment', 'reassignment'].includes(row.status));
   const statusText = row.pending_transfer_id
@@ -281,7 +287,7 @@ function SuggestionGroupCard({
           ? 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200/80'
           : 'bg-amber-50 text-amber-900 ring-1 ring-inset ring-amber-200/80'
       }`}>
-        {workflow === 'apply' ? 'Draft schedule · Applies immediately' : 'Submitted schedule · Requires Dean and VPAA approval'}
+        {workflow === 'apply' ? 'Draft schedule · Applies immediately' : 'Submitted schedule · Requires Dean approval'}
       </p>
 
       <div className="mt-2.5 space-y-2.5">
@@ -578,6 +584,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [loadedScope, setLoadedScope] = useState('');
   const [loadedActiveKey, setLoadedActiveKey] = useState('');
   const [workspace, setWorkspace] = useState<{ key: string | null; edited: boolean; draft: RoomReassignmentDraft }>(emptyWorkspace);
+  const [roomTypeFilters, setRoomTypeFilters] = useState<RoomTypeFilter[]>([]);
   const currentWorkspace = useEffectEvent(() => workspace);
   const { selected, roomPickerOpen, destinationRoomId, plan, groups } = workspace.draft;
   const [failuresOpen, setFailuresOpen] = useState(false);
@@ -637,6 +644,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const [previousScope, setPreviousScope] = useState(linkedScope);
   if (previousScope !== linkedScope) {
     setPreviousScope(linkedScope);
+    setRoomTypeFilters([]);
     setMessage(''); setFailuresOpen(false);
     if (!open) setHistoryOpen(false);
   }
@@ -890,26 +898,38 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   );
   const affected = data?.schedules.filter(row => row.needs_attention) ?? [];
   const recentIds = recent?.scope === resultScope ? recent.ids : null;
-  const tableRows = data?.schedules.filter(row => row.needs_attention || recentIds?.has(row.id)) ?? [];
+  const matchesRoomTypeFilter = (row: RecoverySchedule) => roomTypeFilters.length === 0
+    || roomTypeFilters.some(type => type === requiredReassignmentRoomType(row));
+  const tableRows = data?.schedules.filter(row => (row.needs_attention || recentIds?.has(row.id))
+    && matchesRoomTypeFilter(row)) ?? [];
   const selectedSchedules = data?.schedules.filter(row => selected.includes(row.id)) ?? [];
+  const hiddenSelected = selectedSchedules.filter(row => !matchesRoomTypeFilter(row)).length;
   const { departmentRooms, compatibleRoomIds } = reassignmentRoomOptions(showRoomPicker ? data?.rooms ?? [] : [], selectedSchedules);
   const selectedRoom = departmentRooms.find(room => room.id === destinationRoomId && compatibleRoomIds.has(room.id));
   const destinationRoom = selectedRoom && { ...selectedRoom, room_code: plan?.room_codes?.[selectedRoom.id] ?? selectedRoom.room_code };
-  const eligibleIds = affected
-    .filter(row => !row.pending_transfer_id && row.can_reassign !== false)
-    .map(row => row.id);
-  const canSelectMore = canEdit && !busy && selected.length < MAX_SELECTED_SCHEDULES && eligibleIds.some(id => !selected.includes(id));
-
   const toggleSchedule = (id: number) => {
     selectSchedules(selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id].slice(0, MAX_SELECTED_SCHEDULES));
   };
-  const selectAllEligible = () => {
-    if (!canSelectMore) return;
-    selectSchedules([...new Set([...selected, ...eligibleIds])].slice(0, MAX_SELECTED_SCHEDULES));
+  const toggleRoomType = (type: RoomTypeFilter, checked: boolean) => {
+    const nextFilters = checked ? [...roomTypeFilters, type] : roomTypeFilters.filter(filter => filter !== type);
+    setRoomTypeFilters(nextFilters);
+    if (!canEdit || busy) return;
+
+    const kept = selectedSchedules.filter(row => {
+      const requiredType = requiredReassignmentRoomType(row);
+      return checked ? nextFilters.some(filter => filter === requiredType) : requiredType !== type;
+    }).map(row => row.id);
+    const matching = checked ? affected.filter(row => requiredReassignmentRoomType(row) === type
+      && !row.pending_transfer_id && row.can_reassign !== false).map(row => row.id) : [];
+    const nextSelection = [...new Set([...kept, ...matching])].slice(0, MAX_SELECTED_SCHEDULES);
+    if (nextSelection.length !== selected.length || nextSelection.some(id => !selected.includes(id))) {
+      selectSchedules(nextSelection);
+    }
   };
   const clearSelection = () => {
-    if (!selected.length || busy) return;
-    selectSchedules([]);
+    if (busy) return;
+    setRoomTypeFilters([]);
+    if (selected.length > 0) selectSchedules([]);
   };
   const toggleRoomPicker = () => {
     const opening = !roomPickerOpen;
@@ -919,13 +939,13 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   };
 
   const termName = term?.semester === '2nd' ? 'Second Semester' : term?.semester === '1st' ? 'First Semester' : term?.semester;
-  // Draft schedules are reassigned immediately; submitted ones are routed to Dean and VPAA. The server makes the final split.
+  // The server separates immediate draft updates from reassignments requiring Dean approval.
   const chosen = plan?.groups.filter(group => groups.includes(group.key)) ?? [];
   const proposed = new Map<number, RoomTransferPlacement>([...replacementRooms(chosen)].map(([id, row]) => [id, {
     room: roomName(row.room_id), day: row.day, start_time: row.start_time, end_time: row.end_time,
   }]));
   for (const transfer of data?.transfers ?? []) {
-    if (transfer.status !== 'pending_dean' && transfer.status !== 'pending_vpaa') continue;
+    if (transfer.status !== 'pending_dean') continue;
     for (const change of transfer.changes) {
       if (change.mode !== 'online' && change.after.room !== change.before.room) proposed.set(change.schedule_id, change.after);
     }
@@ -952,7 +972,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
   const confirmCopy = {
     apply: { title: 'Apply room schedule reassignment', message: 'Are you sure you want to apply this room schedule reassignment? The draft schedule will be updated immediately.', label: 'Apply changes' },
     approval: { title: 'Submit room schedule reassignment', message: 'Are you sure you want to submit this room schedule reassignment for approval?', label: 'Submit request' },
-    mixed: { title: 'Apply and submit room schedule reassignments', message: `${applyCount} draft ${applyCount === 1 ? 'class' : 'classes'} will be reassigned immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class' : 'classes'} will be sent for Dean and VPAA approval and stay unchanged until approved. Continue?`, label: 'Apply and submit' },
+    mixed: { title: 'Apply and submit room schedule reassignments', message: `${applyCount} draft ${applyCount === 1 ? 'class' : 'classes'} will be reassigned immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class' : 'classes'} will be sent for Dean approval. Continue?`, label: 'Apply and submit' },
   }[workflow];
 
   return <>
@@ -1047,26 +1067,25 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span role="status" className="transfer-selection-count tabular-nums">{selected.length} selected</span>
+                    <span role="status" className="transfer-selection-count tabular-nums">
+                      {selected.length} selected{hiddenSelected > 0 && ` · ${hiddenSelected} hidden by filter`}
+                    </span>
+                    {ROOM_TYPE_FILTERS.map(({ type, label }) => (
+                      <label key={type} className="transfer-toolbar-btn gap-1.5">
+                        <input type="checkbox" checked={roomTypeFilters.includes(type)}
+                          onChange={event => toggleRoomType(type, event.target.checked)} className="h-3.5 w-3.5 accent-[#5A1220]" />
+                        {label}
+                      </label>
+                    ))}
                     {affected.length > 0 && canEdit && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={!canSelectMore}
-                          onClick={selectAllEligible}
-                          className="transfer-toolbar-btn"
-                        >
-                          Select all
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || selected.length === 0}
-                          onClick={clearSelection}
-                          className="transfer-toolbar-btn"
-                        >
-                          Clear
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        disabled={busy || (selected.length === 0 && roomTypeFilters.length === 0)}
+                        onClick={clearSelection}
+                        className="transfer-toolbar-btn"
+                      >
+                        Clear
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1103,7 +1122,8 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                       <tr>
                         <td colSpan={4} className="transfer-table-empty">
                           <CheckCircle2 size={20} aria-hidden="true" />
-                          <p>{data.schedules.length === 0 ? 'No on-site schedules in this semester.' : 'No room schedule reassignments needed.'}</p>
+                          <p>{roomTypeFilters.length > 0 ? 'No schedules match the selected room types.'
+                            : data.schedules.length === 0 ? 'No on-site schedules in this semester.' : 'No room schedule reassignments needed.'}</p>
                         </td>
                       </tr>
                     )}
@@ -1172,7 +1192,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
               <div role="group" aria-label="Room schedule reassignment actions" className="transfer-workflow">
                 <div className="transfer-finder">
                   <p className="transfer-meta">
-                    Searches at each class’s scheduled day and time. Submitted schedules need Dean and VPAA approval.
+                    Searches at each class’s scheduled day and time. Submitted schedules need Dean approval.
                   </p>
                   {!canReassign && (
                     <p className="transfer-meta text-rose-700">View only. Only schedules belonging to programs you manage can be reassigned.</p>
@@ -1264,7 +1284,7 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                               </li>
                               <li className="flex items-start gap-2">
                                 <CheckCircle2 size={13} aria-hidden="true" className="mt-0.5 shrink-0 text-[#5A1220]" />
-                                <span>Separates immediate draft updates from Dean and VPAA approval requests.</span>
+                                <span>Separates immediate draft updates from requests requiring Dean approval.</span>
                               </li>
                             </ul>
                             {!selected.length && <p className="transfer-meta mt-2.5 font-medium text-slate-700">Choose schedules from the list to get started.</p>}
@@ -1327,10 +1347,10 @@ export default function RoomReassignmentPanel({ semesterId, onTransferred, onPen
                     </div>
                     <p className="transfer-meta">
                       {workflow === 'apply'
-                        ? 'Draft schedules are updated immediately. No Dean or VPAA approval is needed. Linked meetings stay together and availability is rechecked when applied.'
+                        ? 'Draft schedules are updated immediately. Linked meetings stay together and availability is rechecked when applied.'
                         : workflow === 'mixed'
-                          ? `${applyCount} draft ${applyCount === 1 ? 'class is' : 'classes are'} updated immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class stays' : 'classes stay'} unchanged until Dean and VPAA approval.`
-                          : 'Existing schedules stay unchanged until Dean and VPAA approval. Linked meetings stay together and availability is rechecked at final approval.'}
+                          ? `${applyCount} draft ${applyCount === 1 ? 'class is' : 'classes are'} updated immediately. ${approvalCount} submitted ${approvalCount === 1 ? 'class requires' : 'classes require'} Dean approval.`
+                          : 'The changes take effect when the Dean approves. Linked meetings stay together and room availability is checked again at approval.'}
                     </p>
                     {!canSubmit && (
                       <p className="transfer-meta text-rose-700">Only the department Secretary, Director or the program&apos;s Program Head can submit room schedule reassignments.</p>

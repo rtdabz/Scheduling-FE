@@ -35,7 +35,10 @@ describe('instructor actions by role', () => {
     render(<MemoryRouter><Faculty /></MemoryRouter>);
     fireEvent.click(screen.getByTitle(view));
     fireEvent.click(screen.getByText('Teacher, Dr. Cache, PhD'));
-    expect(await screen.findByRole('dialog', { name: 'Dr. Cache Teacher, PhD' })).toBeDefined();
+    const details = within(await screen.findByRole('dialog', { name: 'Dr. Cache Teacher, PhD' }));
+    expect(details.queryByText('Max units', { exact: true })).toBeNull();
+    expect(details.queryByText('Ceiling', { exact: true })).toBeNull();
+    expect(details.getByText('Teaching load this semester').nextElementSibling?.textContent).toBe('0 units');
     expect(get.mock.calls.filter(([url]) => url === '/faculties/1')).toHaveLength(1);
   });
 
@@ -59,7 +62,9 @@ describe('instructor actions by role', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Teaching Load' })).toBeNull());
     expect(put).toHaveBeenCalledWith('/faculties/1', { max_units: 24, overload_units: 3 });
-    expect(within(screen.getByRole('dialog', { name: 'Dr. Cache Teacher, PhD' })).getByText('/ 27 units')).toBeDefined();
+    const details = within(screen.getByRole('dialog', { name: 'Dr. Cache Teacher, PhD' }));
+    expect(details.getByText('Basic load', { exact: true }).nextElementSibling?.textContent).toBe('24');
+    expect(details.getByRole('img', { name: '0 units assigned · Basic 24 · Overload 3' })).toBeDefined();
   });
 
   it.each(['List View', 'Grid View'])('keeps VPAA creation available in %s with no matching instructors', async (view) => {

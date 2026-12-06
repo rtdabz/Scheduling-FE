@@ -10,29 +10,27 @@ export default function SecretaryRoomTransferRequests({ requests, isOpen, loadin
 }) {
   const [status, setStatus] = useState<Status | 'all'>('all');
   const opener = useRef<HTMLButtonElement>(null);
-  const pending = requests.filter(item => item.status === 'pending_dean' || item.status === 'pending_vpaa');
+  const pendingCount = requests.filter(item => item.status === 'pending_dean').length;
   const linked = requests.find(item => item.id === linkedId);
   const selectedStatus = linked?.status ?? status;
   if (!requests.length && !isOpen) return null;
-  const deanCount = pending.filter(item => item.status === 'pending_dean').length;
-  const vpaaCount = pending.length - deanCount;
   const close = () => { onClose(); window.setTimeout(() => opener.current?.focus(), 0); };
 
   return <>
     <section
       aria-label="Submitted room schedule reassignment requests"
       className={`mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-        pending.length > 0 ? 'border-amber-200/90 bg-amber-50/55' : 'border-slate-200 bg-white'
+        pendingCount > 0 ? 'border-amber-200/90 bg-amber-50/55' : 'border-slate-200 bg-white'
       }`}
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span
           aria-hidden="true"
           className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
-            pending.length > 0 ? 'bg-[#F5A623]/20 text-[#8A5A12]' : 'bg-slate-100 text-slate-500'
+            pendingCount > 0 ? 'bg-[#F5A623]/20 text-[#8A5A12]' : 'bg-slate-100 text-slate-500'
           }`}
         >
-          {pending.length > 0 ? <Clock size={13} /> : <Bell size={13} />}
+          {pendingCount > 0 ? <Clock size={13} /> : <Bell size={13} />}
         </span>
         <h3 className="text-xs font-bold tracking-tight text-slate-900" style={{ fontFamily: 'inherit' }}>
           Room schedule reassignment requests
@@ -41,24 +39,13 @@ export default function SecretaryRoomTransferRequests({ requests, isOpen, loadin
           role="status"
           aria-label="Pending room schedule reassignment requests"
           className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${
-            pending.length > 0
+            pendingCount > 0
               ? 'bg-white text-slate-800 ring-amber-300/70'
               : 'bg-slate-50 text-slate-600 ring-slate-200'
           }`}
         >
-          {pending.length} pending {pending.length === 1 ? 'request' : 'requests'}
+          {pendingCount > 0 ? `Pending Dean Approval: ${pendingCount}` : 'No requests awaiting approval'}
         </span>
-        {deanCount > 0 && (
-          <span className="rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-900 ring-1 ring-inset ring-amber-300/60">
-            Pending Dean Approval: {deanCount}
-          </span>
-        )}
-        {vpaaCount > 0 && (
-          <span className="rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-900 ring-1 ring-inset ring-amber-300/60">
-            Pending VPAA Approval: {vpaaCount}
-          </span>
-        )}
-        {pending.length === 0 && <span className="text-xs text-slate-500">No requests awaiting approval.</span>}
       </div>
       <button
         ref={opener}
@@ -76,7 +63,7 @@ export default function SecretaryRoomTransferRequests({ requests, isOpen, loadin
       isOpen={isOpen}
       onClose={close}
       title="Submitted room schedule reassignments"
-      description="Track Dean and VPAA approval. Your schedules stay unchanged until final approval."
+      description="Track room schedule reassignment requests and the Dean’s decisions."
       size="xl"
       className="submitted-transfers-modal"
       headerClassName="!items-center border-b border-[#F5A623]/25 bg-[#5A1220] !px-4 !py-2.5 sm:!px-5 sm:!py-3"

@@ -15,6 +15,7 @@ import {
 import api from "../../../../lib/api";
 import { EDITABLE_STATUSES } from "../../../../lib/scheduleStatuses";
 import { useToast } from "../../../../context/ToastContext";
+import { withProBonoConfirmation } from "../../../../lib/proBonoConfirmation";
 import { useWorkflowGuide } from "../../../../hooks/useWorkflowGuide";
 import { useLiveRevision } from "../../../../hooks/useLiveRefresh";
 import { getStoredUser } from "../../../../lib/storedUser";
@@ -1532,7 +1533,7 @@ function GenerateScheduleWizard({
         meeting_index: r.meeting_index ?? null,
         status: "draft",
       }));
-      const response = await api.post<{ schedules?: ApiScheduleRecord[]; instructors_released?: number }>(
+      const response = await withProBonoConfirmation(confirm, (confirmation) => api.post<{ schedules?: ApiScheduleRecord[]; instructors_released?: number }>(
         "/schedules/batch",
         {
           operations,
@@ -1544,8 +1545,10 @@ function GenerateScheduleWizard({
           replace_courses: replaceCourses,
           expected_active_semester_id: activeSemester ? Number(activeSemester.id) : undefined,
           ...componentRequiredDaysContext(run.result?.component_required_days),
+          ...confirmation,
         },
-      );
+      ));
+      if (!response) return;
       window.localStorage.removeItem(storageKey);
       // The timetable is saved: the stored progress is finished with.
       void serverDraft.clear();

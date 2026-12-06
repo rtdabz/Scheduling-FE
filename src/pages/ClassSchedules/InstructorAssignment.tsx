@@ -19,6 +19,7 @@ import {
 import axios from "axios";
 import api from "../../lib/api";
 import { useToast } from "../../context/ToastContext";
+import { withProBonoConfirmation } from "../../lib/proBonoConfirmation";
 import {
   fetchConflicts,
   fetchResolvedConflicts,
@@ -149,7 +150,7 @@ interface ApiFaculty extends PersonNameParts {
   deload_units?: number | null;
   overload_units?: number | null;
   assigned_units?: number | null;
-  approved_assigned_units?: number | null;
+  has_confirmed_pro_bono?: boolean;
   profile_picture?: string | null;
   department?: ApiDepartment | null;
   program?: { id?: number; code?: string; name?: string } | null;
@@ -175,6 +176,7 @@ interface ApiSchedule {
   course_id?: number;
   subject_id?: number;
   faculty_id: number | null;
+  pro_bono?: boolean;
   faculty_assignment_done?: boolean | number;
   instructor_assignment_incoming?: boolean;
   instructor_assignment_returnable?: boolean;
@@ -223,8 +225,6 @@ interface AssignmentResponse extends AssignmentDetails {
   schedules: ApiSchedule[];
 }
 
-type AssignmentFaculty = Faculty & { approvedAssignedUnits?: number };
-
 interface AssignmentWarning {
   rule: string;
   severity: string;
@@ -240,6 +240,7 @@ interface AssignmentLoad {
   tier_label: string;
   pro_bono?: boolean;
   pro_bono_units?: number;
+  has_confirmed_pro_bono?: boolean;
 }
 
 interface AssignmentUpdateResponse {
@@ -247,6 +248,7 @@ interface AssignmentUpdateResponse {
   schedules?: ApiSchedule[];
   warnings?: AssignmentWarning[];
   load?: AssignmentLoad | null;
+  released_loads?: Pick<AssignmentLoad, "faculty_id" | "projected_units" | "has_confirmed_pro_bono">[];
   message?: string;
 }
 
@@ -504,7 +506,7 @@ export interface InstructorAssignmentActionData {
   departmentId: number | null;
   programId: number | null;
   subjects: Subject[];
-  faculties: AssignmentFaculty[];
+  faculties: Faculty[];
   schedules: ScheduleItem[];
   bookings: ScheduleItem[];
   departments: ApiDepartment[];
@@ -513,7 +515,7 @@ export interface InstructorAssignmentActionData {
 }
 
 export default function InstructorAssignment({ renderWorkspaceActions, footerActions, onWorkspaceStateChange, workflowGuideId = "instructor-assignment", onWorkflowReady, refreshToken = 0, scrollableTimetable = true }: InstructorAssignmentProps = {}) {
-  const { toast } = useToast();
+  const { toast, confirm } = useToast();
   const user = getStoredUser() ?? {};
   const semesterCacheSuffix = useActiveSemesterCacheSuffix();
   const assignmentsCacheKey = instructorAssignmentsCacheKeyFor(user) + semesterCacheSuffix;
@@ -929,7 +931,7 @@ const selectedSchedule = assignmentSchedules.find(
     status: subject.status ?? "active",
   })), [subjects]);
 
-  const modalFaculties = useMemo<AssignmentFaculty[]>(() => faculties.map((faculty) => ({
+  const modalFaculties = useMemo<Faculty[]>(() => faculties.map((faculty) => ({
     id: String(faculty.id),
     name: formatPersonName(faculty),
     sortName: personSortName(faculty),
@@ -944,7 +946,7 @@ const selectedSchedule = assignmentSchedules.find(
     deloadUnits: faculty.deload_units ?? undefined,
     overloadUnits: faculty.overload_units ?? undefined,
     assignedUnits: faculty.assigned_units ?? undefined,
-    approvedAssignedUnits: faculty.approved_assigned_units ?? undefined,
+    hasConfirmedProBono: faculty.has_confirmed_pro_bono,
     requiredUnits: faculty.required_units ?? undefined,
     unitCeiling: faculty.unit_ceiling ?? undefined,
     status: faculty.status,
@@ -988,6 +990,7 @@ const selectedSchedule = assignmentSchedules.find(
       facultyName: getFacultyName(schedule),
       facultyId: schedule.faculty_id === null ? null : String(schedule.faculty_id),
       facultyAssignmentDone: Boolean(schedule.faculty_assignment_done),
+      proBono: Boolean(schedule.pro_bono && schedule.faculty_id !== null),
       delegationReturnedFromDepartmentId: schedule.delegation_returned_from_department_id ?? null,
       sectionTeachingDepartmentId: schedule.section_teaching_department_id ?? null,
       sectionTeachingProgramId: schedule.section_teaching_program_id ?? null,
@@ -1060,24 +1063,33 @@ const selectedSchedule = assignmentSchedules.find(
     setSavingScheduleId(schedule.id);
     setError("");
     try {
-      const response = await api.patch<AssignmentUpdateResponse>(`/instructor-assignments/${schedule.id}`, {
-        faculty_id: facultyId,
-        expected_active_semester_id: expectedSemesterId,
-      });
+      const response = await withProBonoConfirmation(confirm, (confirmation) =>
+        api.patch<AssignmentUpdateResponse>(`/instructor-assignments/${schedule.id}`, {
+          faculty_id: facultyId,
+          expected_active_semester_id: expectedSemesterId,
+          ...confirmation,
+        }));
+      if (!response) return;
       setWarnings(response.data.warnings ?? []);
 
       const load = response.data.load;
-      const nextFaculties = load
-        ? faculties.map((faculty) =>
-            faculty.id === load.faculty_id
-              ? { ...faculty, assigned_units: load.projected_units }
-              : faculty
-          )
-        : faculties;
+      const loads = new Map(response.data.released_loads?.map((released) => [released.faculty_id, released]));
+      if (load) loads.set(load.faculty_id, load);
+      const nextFaculties = faculties.map((faculty) => {
+        const updatedLoad = loads.get(faculty.id);
+        return updatedLoad ? {
+          ...faculty,
+          assigned_units: updatedLoad.projected_units,
+          has_confirmed_pro_bono: updatedLoad.has_confirmed_pro_bono ?? faculty.has_confirmed_pro_bono,
+        } : faculty;
+      });
 
       const updatedSchedules = response.data.schedules ?? [response.data.schedule];
       const updatedScheduleMap = new Map(updatedSchedules.map((updated) => [updated.id, updated]));
-      const nextSchedules = schedules.map((current) => updatedScheduleMap.get(current.id) ?? current);
+      const nextSchedules = schedules.map((current) => updatedScheduleMap.get(current.id)
+        ?? (load?.pro_bono && current.faculty_id === load.faculty_id && current.pro_bono
+          ? { ...current, pro_bono: false }
+          : current));
 
       setFaculties(nextFaculties);
       setSchedules(nextSchedules);
@@ -1097,7 +1109,7 @@ const selectedSchedule = assignmentSchedules.find(
       if (facultyId !== null && load?.pro_bono) {
         toast.warning(
           "Assigned as Pro-Bono",
-          response.data.message ?? "This class takes the instructor past their unit limit. No further classes can be assigned to them.",
+          response.data.message ?? "This class fills the instructor's remaining units.",
         );
       } else {
         toast.success(
@@ -1176,6 +1188,9 @@ const selectedSchedule = assignmentSchedules.find(
         return next ? { ...schedule, ...next } : schedule;
       }));
       invalidateAssignmentDependents();
+      if (updated.some((row) => schedules.find((schedule) => schedule.id === row.id)?.faculty_id !== row.faculty_id)) {
+        setReloadRevision((revision) => revision + 1);
+      }
       return;
     }
     setReloadRevision((revision) => revision + 1);
@@ -1354,6 +1369,7 @@ const selectedSchedule = assignmentSchedules.find(
         sectionName: primary.section?.section_name ?? "Unspecified section",
         facultyId: primary.faculty_id,
         facultyName: getFacultyName(primary),
+        proBono: meetings.some((meeting) => meeting.faculty_id === primary.faculty_id && meeting.pro_bono),
         locked: Boolean(assignmentLocked) || lockedGroups.has(key),
         meetings: meetings
           .slice()
@@ -1373,7 +1389,7 @@ const selectedSchedule = assignmentSchedules.find(
             ? "already scheduled"
             : null,
           loadNote: faculty.assignedUnits != null && faculty.unitCeiling != null && Number(faculty.id) !== primary.faculty_id
-            ? proBonoOptionNote(faculty.assignedUnits, faculty.unitCeiling, Number(primary.subject.units ?? 0))
+            ? proBonoOptionNote(faculty.assignedUnits, faculty.unitCeiling, Number(primary.subject.units ?? 0), faculty.hasConfirmedProBono)
             : null,
         })),
         restrictionNote: requiredProgramId === null

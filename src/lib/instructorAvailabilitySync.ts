@@ -10,10 +10,10 @@ type SavedAvailability = Pick<AvailabilityResponse,
 const SAVED_AVAILABILITY_EVENT = 'wicars:instructor-availability-saved';
 
 export const schedulerCacheKeyFor = (user: StoredUser | null): string =>
-  `scheduler:v22:${user?.role ?? 'user'}:${user?.id ?? user?.department_id ?? 'current'}:${user?.program_id ?? 'all'}`;
+  `scheduler:v24:${user?.role ?? 'user'}:${user?.id ?? user?.department_id ?? 'current'}:${user?.program_id ?? 'all'}`;
 
 export const instructorAssignmentsCacheKeyFor = (user: StoredUser | null): string =>
-  `page:instructor-assignments:v10:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}`;
+  `page:instructor-assignments:v12:${user?.role ?? 'user'}:${user?.department_id ?? 'all'}:${user?.program_id ?? 'all'}`;
 
 const updateExistingFaculty = <T extends { id: number | string }>(faculties: T[], facultyId: number, update: (faculty: T) => T): T[] => {
   const index = faculties.findIndex(faculty => String(faculty.id) === String(facultyId));

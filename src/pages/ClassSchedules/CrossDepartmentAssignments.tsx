@@ -10,6 +10,7 @@ import { instructorMeetingGroupKey } from './SchedulerPanel/instructorAssignment
 import WorkflowGuideButton from '../../components/help/WorkflowGuideButton';
 import LoadingSpinner from '../../components/ui/LoadingSpinner';
 import { useToast } from '../../context/ToastContext';
+import { withProBonoConfirmation } from '../../lib/proBonoConfirmation';
 import api from '../../lib/api';
 import { apiErrorMessage, apiErrorStatus } from '../../lib/apiError';
 import { publishLiveTopics } from '../../lib/liveUpdates';
@@ -34,7 +35,7 @@ type UpdatedSchedules = Parameters<InstructorAssignmentActionData['onUpdated']>[
 function CrossDepartmentActions({
   workspace, semesterId, departmentId, programId, subjects, faculties, schedules, bookings, departments, writableProgramIds, onUpdated,
 }: InstructorAssignmentActionData) {
-  const { toast } = useToast();
+  const { toast, confirm } = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [saving, setSaving] = useState<'bulk' | 'completion' | null>(null);
   const { selectedDepartmentId, completionScheduleIds, allAssigned, assignmentDone } = workspace;
@@ -64,8 +65,7 @@ function CrossDepartmentActions({
   const canManageScheduleFaculty = (schedule: ScheduleItem) => editableIds.has(schedule.id) && !programHeadOnlyIds.has(schedule.id);
   const eligibleFaculties = useMemo(
     () => faculties.filter((faculty) => departmentId !== null && Number(faculty.departmentId) === departmentId
-      && (programId === null || Number(faculty.programId) === programId))
-      .map((faculty) => ({ ...faculty, assignedUnits: faculty.approvedAssignedUnits ?? faculty.assignedUnits })),
+      && (programId === null || Number(faculty.programId) === programId)),
     [departmentId, faculties, programId],
   );
   const checkFacultyConflict = useMemo(
@@ -89,13 +89,17 @@ function CrossDepartmentActions({
     const removing = assignments[0].facultyId === null;
     setSaving('bulk');
     try {
-      const { data } = await api.patch<{ schedules?: UpdatedSchedules; schedules_updated?: number }>('/schedules/batch-faculty', {
-        expected_active_semester_id: semesterId,
-        assignments: assignments.map(({ scheduleIds, facultyId }) => ({
-          schedule_ids: [...new Set(scheduleIds)].map(Number),
-          faculty_id: facultyId === null ? null : Number(facultyId),
-        })),
-      });
+      const response = await withProBonoConfirmation(confirm, (confirmation) =>
+        api.patch<{ schedules?: UpdatedSchedules; schedules_updated?: number }>('/schedules/batch-faculty', {
+          expected_active_semester_id: semesterId,
+          assignments: assignments.map(({ scheduleIds, facultyId }) => ({
+            schedule_ids: [...new Set(scheduleIds)].map(Number),
+            faculty_id: facultyId === null ? null : Number(facultyId),
+          })),
+          ...confirmation,
+        }));
+      if (!response) return false;
+      const { data } = response;
       onUpdated(data.schedules ?? []);
       const assignedCount = data.schedules_updated ?? assignments.reduce((total, assignment) => total + assignment.scheduleIds.length, 0);
       if (removing) toast.success('Instructor Removed', 'The class no longer has an instructor and can be assigned again.');

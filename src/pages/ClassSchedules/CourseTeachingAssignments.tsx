@@ -1162,6 +1162,7 @@ function CourseListRow({ course, status, onToggle, onRemove, removing, removeDis
             label={course.program_head_managed ? PROGRAM_HEAD_MANAGED_COURSE_MESSAGE : locked ? instructorLockMessage(course) : 'Remove assignment'}
             aria-label={`Remove ${course.course_code} assignment`}
             variant="remove"
+            className="ct-remove-assignment"
             onClick={() => onRemove(course)}
             disabled={removeDisabled || locked || course.program_head_managed === true}
           >

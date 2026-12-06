@@ -105,7 +105,7 @@ describe('notificationLink', () => {
 
   it('links transfer notifications to the next approver and requester status', () => {
     expect(notificationLink('room_transfer_submitted', 'dean', { plan_id: 'plan-1' })).toBe('/dean/schedules/approval?room_transfer=plan-1#schedule-approval-list');
-    expect(notificationLink('room_transfer_dean_approved', 'vpaa', { plan_id: 'plan-1' })).toBe('/schedules/approval?room_transfer=plan-1#schedule-approval-list');
+    expect(notificationLink('room_transfer_dean_approved', 'vpaa', { plan_id: 'plan-1' })).toBeUndefined();
     expect(notificationLink('room_transfer_submitted', 'vpaa')).toBeUndefined();
     expect(notificationLink('room_transfer_dean_approved', 'dean')).toBeUndefined();
     expect(notificationLink('room_transfer_approved', 'secretary', { plan_id: 'plan-1' })).toBe('/secretary/facilities?recovery=open&room_transfer=plan-1');

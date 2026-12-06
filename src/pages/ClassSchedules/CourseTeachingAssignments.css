@@ -118,6 +118,18 @@
 .ct-action { grid-area: action; display: flex; justify-content: flex-end; }
 .ct-end { text-align: right; justify-self: stretch; }
 
+.ct-remove-assignment:enabled {
+  border-color: #d1d5db;
+  background-color: #f3f4f6;
+  color: #4b5563;
+}
+
+.ct-remove-assignment:enabled:hover {
+  border-color: #fca5a5;
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
 /* Inline field labels are only for the stacked layouts. */
 .ct-label { display: none; }
 

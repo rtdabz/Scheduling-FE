@@ -68,8 +68,12 @@ describe('roomTransferPreview', () => {
     expect(preview.selectedSectionId).toBe('10');
   });
   it.each(['pending_dean', 'approved'] as const)('passes Schedule Approval PDF input without change highlighting (%s)', status => {
-    const transfer = request(); transfer.status = status;
-    expect(Object.keys(roomTransferPreview(transfer)!).sort()).toEqual(['activeSemester', 'allSchedules', 'departments', 'historicalDocument', 'sections', 'selectedSectionId', 'signatories', 'users']);
+    const preview = roomTransferPreview({ ...request(), status, dean_only: true })!;
+    expect(Object.keys(preview).sort()).toEqual([
+      'activeSemester', 'allSchedules', 'deanOnlyApproval', 'departments', 'historicalDocument',
+      'sections', 'selectedSectionId', 'signatories', 'users',
+    ]);
+    expect(preview).toMatchObject({ deanOnlyApproval: true, historicalDocument: status === 'approved' });
   });
   it('does not fabricate missing academic information', () => {
     const transfer = request(); delete transfer.changes[0].preview_schedule;

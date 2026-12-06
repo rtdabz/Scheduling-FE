@@ -1228,7 +1228,7 @@ export default function CurriculumImportPage() {
           onClose={() => setDetails({ open: false, focus: null })}
         />
       )}
-      {settings && (settingsOpen || (!rulesReviewed && (!importRestriction || settings.can_manage))) && (
+      {settings && (settingsOpen || !rulesReviewed) && (
         <ImportSettingsModal
           settings={settings}
           // Read against the curriculum being imported, so a curriculum without laboratories says so.

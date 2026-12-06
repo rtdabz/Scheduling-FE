@@ -6,7 +6,7 @@ import EmploymentBadge from "../EmploymentBadge";
 import InstructorPickerModal from "./InstructorPickerModal";
 import { eligibleFacultiesForSubject, majorTeachingDepartmentId, requiredTeachingProgramId, subjectForSchedule } from "../facultyEligibility";
 import { AVAILABILITY_WARNING_TITLE, isAvailabilityWarning } from "../../../../lib/availabilityWindows";
-import { proBonoStatusOf } from "../../../../lib/facultyLoad";
+import { isFacultyLoadBlocked, proBonoStatusOf } from "../../../../lib/facultyLoad";
 import { useModalScrollLock } from "../../../../hooks/useModalScrollLock";
 import type { FacultyAssignmentPopupState, ScheduleItem, Subject, Faculty } from "../types";
 
@@ -97,13 +97,17 @@ export default function FacultyModal({
       ? `No instructor in the ${subject?.programCode ?? "assigned"} program is available for this major yet — set the program on the instructor's profile first.`
       : `Only ${subject?.programCode ?? "the assigned"} program instructors can teach this major.`;
   const isSameAssignedFaculty = Boolean(schedule.facultyId && facultyAssignmentPopup.facultyId === schedule.facultyId);
+  const courseFacultyIds = new Set(schedules.filter((item) =>
+    item.semesterId === schedule.semesterId && item.sectionId === schedule.sectionId && item.subjectId === schedule.subjectId
+  ).map((item) => item.facultyId));
   const incomingUnits = Number(subject?.units ?? schedule.totalUnits ?? 0);
   const selectedCeiling = selectedFaculty?.unitCeiling ?? 0;
-  const selectedAssigned = selectedFaculty?.assignedUnits ?? 0;
-  const proBonoStatus = selectedFaculty && !isSameAssignedFaculty
-    ? proBonoStatusOf(selectedAssigned, selectedCeiling, incomingUnits)
+  const selectedAssigned = selectedFaculty?.staffingAssignedUnits ?? selectedFaculty?.assignedUnits;
+  const proBonoStatus = selectedFaculty?.unitCeiling != null && selectedAssigned != null
+    && !isSameAssignedFaculty && !courseFacultyIds.has(selectedFaculty.id)
+    ? proBonoStatusOf(selectedAssigned, selectedCeiling, incomingUnits, selectedFaculty.hasConfirmedProBono)
     : "within";
-  const loadBlocked = proBonoStatus === "limit_reached" || proBonoStatus === "pro_bono_used";
+  const loadBlocked = isFacultyLoadBlocked(proBonoStatus);
   const meetingSchedules = schedules
     .filter((item) =>
       item.semesterId === schedule.semesterId &&
@@ -240,6 +244,9 @@ export default function FacultyModal({
                 <>
                   <span className="truncate">{selectedFaculty.name}</span>
                   <EmploymentBadge type={selectedFaculty.employmentType} />
+                  {isSameAssignedFaculty && schedule.proBono && (
+                    <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-800">Pro-Bono</span>
+                  )}
                 </>
               ) : (
                 <span className="truncate text-gray-400">{canManageFaculty ? "Select an instructor" : restrictionMessage}</span>
@@ -292,13 +299,15 @@ export default function FacultyModal({
             </div>
           )}
 
-          {proBonoStatus === "pro_bono" && selectedFaculty && (
+          {(proBonoStatus === "pro_bono" || proBonoStatus === "confirm_pro_bono") && selectedFaculty && (
             <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900">
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider">Pro-Bono assignment</div>
                 <div className="text-[10px] font-semibold mt-0.5 leading-relaxed">
-                  {selectedFaculty.name} has {selectedAssigned} of {selectedCeiling} units. This class brings the load to {selectedAssigned + incomingUnits}/{selectedCeiling}, which is allowed once as Pro-Bono. No further classes can be assigned to this instructor afterwards.
+                  {proBonoStatus === "confirm_pro_bono"
+                    ? `${selectedFaculty.name} would carry ${(selectedAssigned ?? 0) + incomingUnits} of ${selectedCeiling} units. Confirm to save this as the instructor’s final Pro-Bono assignment.`
+                    : `This class brings ${selectedFaculty.name} to the ${selectedCeiling}-unit limit and will be marked Pro-Bono.`}
                 </div>
               </div>
             </div>
@@ -311,8 +320,8 @@ export default function FacultyModal({
                 <div className="text-[10px] font-bold uppercase tracking-wider">Workload limit</div>
                 <div className="text-[10px] font-semibold mt-0.5 leading-relaxed">
                   {proBonoStatus === "pro_bono_used"
-                    ? `${selectedFaculty.name} already carries ${selectedAssigned} of ${selectedCeiling} units: the one Pro-Bono assignment past the limit has been used. Choose another instructor.`
-                    : `${selectedFaculty.name} has already reached the ${selectedCeiling}-unit limit, so Pro-Bono is not available. Choose another instructor.`}
+                    ? `${selectedFaculty.name} already has a final Pro-Bono assignment. Choose another instructor.`
+                    : `${selectedFaculty.name} would carry ${(selectedAssigned ?? 0) + incomingUnits} of ${selectedCeiling} units. Choose another instructor.`}
                 </div>
               </div>
             </div>
@@ -365,6 +374,7 @@ export default function FacultyModal({
           conflictFor={(facultyId) => checkFacultyConflict(facultyId, schedule.id)}
           incomingUnits={incomingUnits}
           currentFacultyId={schedule.facultyId ?? null}
+          courseFacultyIds={courseFacultyIds}
           onSelect={(facultyId) => {
             handlePopupFacultyChange(facultyId);
             setPickerScheduleId(null);

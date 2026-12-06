@@ -101,7 +101,7 @@ export default function RoomReassignmentHistoryCard({
   const submittedAt = formatRecordedTimestamp(request.submitted_at);
   const deanReviewedAt = formatRecordedTimestamp(request.dean_reviewed_at);
   const reviewedAt = formatRecordedTimestamp(request.reviewed_at);
-  const vpaaDecided = request.status === 'approved' || request.status === 'rejected_by_vpaa';
+  const vpaaDecided = !request.dean_only && (request.status === 'approved' || request.status === 'rejected_by_vpaa');
   const submitterMissing = isMissingLabel(request.submitted_by, 'Submitter unavailable');
 
   const columns = useMemo<ColumnDef<MeetingComparisonRow>[]>(() => [

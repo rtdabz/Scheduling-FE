@@ -125,7 +125,6 @@ interface FacultyMember {
   assigned_classes: AssignedClass[];
   live_schedule_count: number;
   required_units: number;
-  unit_ceiling: number;
   department_id: number;
   department: Department | null;
   program_id: number | null;
@@ -154,7 +153,6 @@ interface ApiFacultyMember {
   assigned_classes?: AssignedClass[] | null;
   live_schedule_count?: number | null;
   required_units?: number | null;
-  unit_ceiling?: number | null;
   department_id: number;
   department?: Department | null;
   program_id?: number | null;
@@ -190,10 +188,6 @@ const mapApiFaculty = (f: ApiFacultyMember): FacultyMember => ({
   assigned_classes: f.assigned_classes || [],
   live_schedule_count: f.live_schedule_count ?? 0,
   required_units: f.required_units ?? Math.max(0, (f.max_units ?? 21) - (f.deload_units || 0)),
-  unit_ceiling:
-    f.unit_ceiling ??
-    Math.max(0, (f.max_units ?? 21) - (f.deload_units || 0)) +
-      (f.overload_units || 0),
   department_id: f.department_id,
   department: f.department || null,
   program_id: f.program_id ?? null,

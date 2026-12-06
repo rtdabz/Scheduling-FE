@@ -22,8 +22,8 @@ interface Props {
   headerActions?: ReactNode;
   approveBlockedReason?: string | null;
   rejectLabel?: string;
-  onApprove: () => void;
-  onReject: () => void;
+  onApprove?: () => void;
+  onReject?: () => void;
   onClose: () => void;
   inert?: boolean;
   closeOnEscape?: boolean;

@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../context/ToastContext';
 import api from '../../lib/api';
@@ -57,4 +57,24 @@ it('shows only the Program Head’s own sections in the dashboard timetable', as
 
   expect((await screen.findByTestId('dashboard-timetable')).textContent).toBe('10');
   expect(api.get).toHaveBeenCalledWith('/initial-data', { params: expect.objectContaining({ schedule_scope: 'program' }) });
+});
+
+it('opens Schedules from the Program Head dashboard timetable', async () => {
+  localStorage.setItem('user', JSON.stringify({
+    id: 8, role: 'program_head', department_id: 6, program_id: 8, permissions: ['schedule.view'],
+  }));
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { active_semester: { id: 1 } } });
+
+  render(
+    <MemoryRouter initialEntries={['/program_head/dashboard']}>
+      <Routes>
+        <Route path="/program_head/dashboard" element={<ToastProvider><SecretaryDashboardPage role="program_head" /></ToastProvider>} />
+        <Route path="/program_head/schedules" element={<h1>Schedules</h1>} />
+        <Route path="/program_head/schedule-management" element={<h1>Schedule Management</h1>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: 'View full timetable' }));
+  expect(screen.getByRole('heading', { name: 'Schedules' })).toBeTruthy();
 });

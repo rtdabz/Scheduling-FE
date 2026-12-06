@@ -128,7 +128,7 @@ describe("AutoAssignModal instructor conflict", () => {
   });
 
   it("refuses a section that would push the instructor past the unit limit", async () => {
-    renderModal(null, { ...faculty, requiredUnits: 1, overloadUnits: 1 } as Faculty);
+    renderModal(null, { ...faculty, assignedUnits: 1, requiredUnits: 1, overloadUnits: 0 } as Faculty);
     selectInstructor();
 
     fireEvent.click(screen.getByText("BSIT 1A"));
@@ -136,6 +136,32 @@ describe("AutoAssignModal instructor conflict", () => {
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
     expect(toastError.mock.calls[0][0]).toBe("Unit limit reached");
     expect((screen.getByRole("button", { name: "Add to list" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("queues a section at the exact ceiling and previews it as Pro-Bono", () => {
+    renderModal(null, { ...faculty, assignedUnits: 27, requiredUnits: 27, overloadUnits: 3 } as Faculty);
+    selectInstructor();
+
+    fireEvent.click(screen.getByText("BSIT 1A"));
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 section to list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review (1)" }));
+
+    expect(toastError).not.toHaveBeenCalled();
+    expect(screen.getByText("Pro-Bono")).toBeTruthy();
+  });
+
+  it("shows the final Pro-Bono warning while selecting, reviewing, and confirming", () => {
+    renderModal(null, { ...faculty, assignedUnits: 29, requiredUnits: 27, overloadUnits: 3 } as Faculty);
+    selectInstructor();
+    fireEvent.click(screen.getByText("BSIT 1A"));
+
+    expect(screen.getByText("Final Pro-Bono assignment requires confirmation.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 section to list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review (1)" }));
+    expect(screen.getByText("Final Pro-Bono · confirmation required")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText("Confirm the final Pro-Bono assignments that exceed the unit limit.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save Assignments" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("filters the instructor list by name as you type", () => {

@@ -171,6 +171,8 @@ export interface Faculty {
   deloadUnits?: number;
   overloadUnits?: number;
   assignedUnits?: number;
+  staffingAssignedUnits?: number;
+  hasConfirmedProBono?: boolean;
   requiredUnits?: number;
   unitCeiling?: number;
   status?: "active" | "inactive";
@@ -239,6 +241,7 @@ export interface ScheduleItem {
   facultyName: string | null;
   facultyId: string | null;
   facultyAssignmentDone?: boolean;
+  proBono?: boolean;
   instructorAssignmentVisible?: boolean;
   /** Teaching department that handed this class back; the class then follows its offering department's rules. */
   delegationReturnedFromDepartmentId?: number | null;
@@ -420,6 +423,8 @@ export interface ApiFacultyRecord {
   assigned_units?: number | string | null;
   required_units?: number | string | null;
   unit_ceiling?: number | string | null;
+  staffing_assigned_units?: number | string | null;
+  has_confirmed_pro_bono?: boolean;
   department_id?: number;
   program_id?: number | null;
   program?: {
@@ -469,6 +474,7 @@ export interface ApiScheduleRecord {
   room_id: number | string | null;
   faculty_id?: number | string | null;
   faculty_assignment_done?: boolean | number;
+  pro_bono?: boolean | number;
   instructor_assignment_visible?: boolean;
   delegation_returned_from_department_id?: number | null;
   section_teaching_department_id?: number | null;

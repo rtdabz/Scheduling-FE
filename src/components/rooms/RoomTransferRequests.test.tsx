@@ -10,7 +10,7 @@ vi.mock('../../lib/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../../lib/liveUpdates', () => ({ publishLiveTopics: vi.fn() }));
 vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0 }));
 const transfer: RoomTransferRequest = {
-  id: 'plan-1', status: 'pending_vpaa', department: 'Science', semester_id: 1, semester_label: '2026-2027 1st',
+  id: 'plan-1', status: 'pending_dean', dean_only: true, department: 'Science', semester_id: 1, semester_label: '2026-2027 1st',
   submitted_by: 'Secretary', submitted_at: '2026-10-23T02:00:00Z', reviewed_at: null, rejection_reason: null, schedule_ids: [11],
   changes: [{ schedule_id: 11, course: 'SCI101', section: 'A',
     before: { room: 'Lab 1', day: 'Monday', start_time: '08:00', end_time: '09:00' },
@@ -18,13 +18,72 @@ const transfer: RoomTransferRequest = {
 };
 beforeEach(() => { vi.mocked(api.get).mockResolvedValue({ data: { transfers: [transfer] } }); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
-const review = (stage: 'dean' | 'vpaa' = 'vpaa') => render(<MemoryRouter><RoomTransferRequests stage={stage} /></MemoryRouter>);
+const review = () => render(<MemoryRouter><RoomTransferRequests stage="dean" /></MemoryRouter>);
 
-describe('Room schedule reassignment VPAA review', () => {
+describe('Room schedule reassignment Dean review', () => {
+  it('shows proposed classrooms with existing bookings and retries a failed room load', async () => {
+    const section = { id: 10, section_name: 'A', year_level: 1, semester: '1st' as const, department_id: 1, semester_id: 1 };
+    const first = transfer.changes[0];
+    const preview = {
+      id: first.schedule_id, room_id: 2, semester_id: 1, section_id: section.id, department_id: 1, course_id: 4, section,
+      status: 'faculty_assignment' as const, day: 'Monday', start_time: '08:00', end_time: '09:00', mode: 'on-site' as const,
+      course: { course_code: 'SCI101', course_name: 'Science' },
+    };
+    const request: RoomTransferRequest = {
+      ...transfer, preview_semester: { id: 1, academic_year: '2026-2027', semester: '1st', is_active: true },
+      preview_department: { id: 1, department_name: 'Science', department_code: 'SCI' },
+      changes: [
+        { ...first, mode: 'on-site', preview_schedule: preview },
+        { ...first, schedule_id: 12, course: 'SCI202', mode: 'on-site', after: { ...first.after, room: 'Lab 3' },
+          preview_schedule: { ...preview, id: 12, room_id: 3 } },
+      ],
+    };
+    let failRoomLoad = true;
+    vi.mocked(api.get).mockImplementation(async url => {
+      const id = Number(url.split('/').at(-1));
+      if (id === 3 && failRoomLoad) {
+        failRoomLoad = false;
+        throw Object.assign(new Error('Request failed'), { response: { status: 500, data: { message: 'SQLSTATE[42S22]: Column not found' } } });
+      }
+      return { data: {
+        room: { id, room_code: `Lab ${id}`, building: 'Building 3', room_type: 'laboratory', status: 'available', department_id: 1,
+          department: { id: 1, department_name: 'Science', department_code: 'SCI' } },
+        schedules: id === 2 ? [
+          { ...preview, id: 20, course_id: 8, course: { course_code: 'BIO101', course_name: 'Biology' } },
+          { ...preview, id: null, course_id: null, section_id: null, department_id: null, start_time: '10:00', end_time: '11:00',
+            is_masked: true, section: null, course: null },
+        ] : [],
+      } };
+    });
+
+    render(<MemoryRouter><RoomTransferRequests stage="dean" transfers={[request]} onClose={vi.fn()} /></MemoryRouter>);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Room Schedule Reassignment Details' }));
+    expect(await dialog.findByRole('heading', { name: 'Weekly Classroom Schedule', level: 2 })).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Grid View' }).getAttribute('aria-pressed')).toBe('true');
+    expect(dialog.getAllByText('Building 3').length).toBeGreaterThan(0);
+    expect(dialog.getAllByText('Proposed reassignment').length).toBeGreaterThan(0);
+    expect(dialog.getByRole('alert').textContent).toContain('overlaps an existing booking');
+    expect(dialog.getByRole('button', { name: 'Print' })).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: 'List View' }));
+    expect(dialog.getByRole('heading', { name: 'Science' })).toBeTruthy();
+    expect(dialog.getByRole('heading', { name: 'Biology' })).toBeTruthy();
+    expect(dialog.getByRole('heading', { name: 'Occupied' })).toBeTruthy();
+    fireEvent.change(dialog.getByRole('combobox', { name: 'Proposed classroom' }), { target: { value: '3' } });
+    expect((await dialog.findByRole('alert')).textContent).toContain('The classroom timetable could not be loaded.');
+    expect(dialog.queryByText(/SQLSTATE/)).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+    expect(await dialog.findByRole('heading', { name: 'Lab 3', level: 2 })).toBeTruthy();
+    expect(dialog.getAllByText('SCI202').length).toBeGreaterThan(0);
+    expect(dialog.queryByText('BIO101')).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Approve' })).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Reject' })).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('opens the existing paginated changes modal above the shared schedule preview', async () => {
     const many = { ...transfer, changes: Array.from({ length: 23 }, (_, i) => ({ ...transfer.changes[0], schedule_id: i + 1, mode: i === 22 ? 'online' : 'on-site', course: `SCI${i + 1}` })) };
     const close = vi.fn();
-    render(<MemoryRouter><RoomTransferRequests stage="vpaa" transfers={[many]} onClose={close} /></MemoryRouter>);
+    render(<MemoryRouter><RoomTransferRequests stage="dean" transfers={[many]} onClose={close} /></MemoryRouter>);
     const dialog = screen.getByRole('dialog', { name: 'Room Schedule Reassignment Details' });
     expect(within(dialog).queryByRole('table')).toBeNull();
     // The summary and sample rows live only inside View Details.
@@ -32,7 +91,7 @@ describe('Room schedule reassignment VPAA review', () => {
     expect(within(dialog).queryByText('SCI1 · A')).toBeNull();
     expect(within(dialog).queryByText(/more schedules?/)).toBeNull();
     // Status lives in View Details, not above the document.
-    expect(within(dialog).queryByText('Pending VPAA Approval')).toBeNull();
+    expect(within(dialog).queryByText('Pending Dean Approval')).toBeNull();
     const viewDetails = within(dialog).getByRole('button', { name: 'View Details' });
     expect(viewDetails.closest('header')?.querySelector('h2')?.textContent).toBe('Room Schedule Reassignment Details');
     expect(viewDetails.getAttribute('aria-haspopup')).toBe('dialog');
@@ -46,7 +105,7 @@ describe('Room schedule reassignment VPAA review', () => {
     expect(within(summary).getByText('Science')).toBeTruthy();
     expect(within(summary).getByText('2026-2027 1st')).toBeTruthy();
     expect(within(summary).getByText('Secretary')).toBeTruthy();
-    expect(within(summary).getByText('Pending VPAA Approval')).toBeTruthy();
+    expect(within(summary).getByText('Pending Dean Approval')).toBeTruthy();
     expect(within(summary).queryByText('VPAA reviewed')).toBeNull();
     expect(within(changes).getByRole('table', { name: 'Room schedule reassignment changes' })).toBeTruthy();
     expect(within(changes).getByRole('columnheader', { name: 'Session type' })).toBeTruthy();
@@ -88,7 +147,7 @@ describe('Room schedule reassignment VPAA review', () => {
 
   it('shows the original and proposed placements before approval', async () => {
     review();
-    expect(await screen.findByText(/^Pending VPAA Approval/)).toBeTruthy();
+    expect(await screen.findByText(/^Pending Dean Approval/)).toBeTruthy();
     expect(screen.getByText(/Original: Lab 1/)).toBeTruthy();
     expect(screen.getByText(/Proposed: Lab 2/)).toBeTruthy();
     expect(api.post).not.toHaveBeenCalled();
@@ -109,9 +168,8 @@ describe('Room schedule reassignment VPAA review', () => {
     expect(publishLiveTopics).toHaveBeenCalledWith(['approvals', 'schedules', 'rooms', 'notifications', 'settings']);
   });
 
-  it.each(['dean', 'vpaa'] as const)('requires a reason and displays the %s rejection after saving', async stage => {
-    vi.mocked(api.get).mockResolvedValue({ data: { transfers: [{ ...transfer, status: `pending_${stage}` }] } });
-    review(stage);
+  it('requires a reason and displays the Dean rejection after saving', async () => {
+    review();
     fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
     const dialog = screen.getByRole('dialog', { name: 'Reject room schedule reassignment' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reject transfer' }));
@@ -119,7 +177,7 @@ describe('Room schedule reassignment VPAA review', () => {
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Rejection reason' }), { target: { value: ' Keep the original room. ' } });
     vi.mocked(api.post).mockResolvedValueOnce({ data: { message: 'Rejected. Existing schedules are unchanged.' } });
-    vi.mocked(api.get).mockResolvedValue({ data: { transfers: [{ ...transfer, status: `rejected_by_${stage}`, rejection_reason: 'Keep the original room.' }] } });
+    vi.mocked(api.get).mockResolvedValue({ data: { transfers: [{ ...transfer, status: 'rejected_by_dean', rejection_reason: 'Keep the original room.' }] } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reject transfer' }));
     expect(await screen.findByText('Rejection reason: Keep the original room.')).toBeTruthy();
     expect(api.post).toHaveBeenCalledWith('/room-recovery/plans/plan-1/reject', { reason: 'Keep the original room.' });
@@ -131,7 +189,7 @@ describe('Room schedule reassignment VPAA review', () => {
     vi.mocked(api.post).mockRejectedValueOnce({ response: { data: { message: 'Availability changed. Refresh recommendations.' } } });
     fireEvent.click(screen.getByRole('button', { name: 'Approve transfer' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Availability changed.');
-    expect(screen.getByText(/^Pending VPAA Approval/)).toBeTruthy();
+    expect(screen.getByText(/^Pending Dean Approval/)).toBeTruthy();
     expect(publishLiveTopics).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Approve room schedule reassignment' })).toBeTruthy();
   });
@@ -159,24 +217,9 @@ describe('Room schedule reassignment VPAA review', () => {
     expect(screen.queryByRole('dialog', { name: 'Reject room schedule reassignment' })).toBeNull();
   });
 
-  it('uses Dean confirmation to forward a request without implying schedules were applied', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { transfers: [{ ...transfer, status: 'pending_dean' }] } });
-    review('dean');
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    expect(screen.getByText('Approve this room schedule reassignment and forward it to the VPAA? Existing schedules will remain unchanged.')).toBeTruthy();
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { message: 'Pending VPAA Approval. Existing schedules are unchanged.' } });
-    vi.mocked(api.get).mockResolvedValue({ data: { transfers: [transfer] } });
-    fireEvent.click(screen.getByRole('button', { name: 'Approve transfer' }));
-    expect(await screen.findByText(/^Pending VPAA Approval ·/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
-    expect(screen.getByText(/Original: Lab 1/)).toBeTruthy();
-  });
-
-  it.each([['dean', 'pending_vpaa'], ['vpaa', 'pending_dean']] as const)('hides controls for %s when the request is %s', async (stage, status) => {
-    vi.mocked(api.get).mockResolvedValue({ data: { transfers: [{ ...transfer, status }] } });
-    review(stage);
-    expect(await screen.findByText(/^Pending (Dean|VPAA) Approval ·/)).toBeTruthy();
+  it('hides decision controls when a Dean opens a read-only request', async () => {
+    render(<MemoryRouter><RoomTransferRequests stage="dean" transfers={[transfer]} readOnly /></MemoryRouter>);
+    expect(await screen.findByText(/^Pending Dean Approval ·/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
   });
@@ -192,10 +235,10 @@ describe('Room schedule reassignment VPAA review', () => {
 
   it('warns reviewers when final approval enables Sunday classes', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { transfers: [{ ...transfer, status: 'pending_dean', enables_sunday: true }] } });
-    review('dean');
+    review();
     expect(await screen.findByText('Final approval also enables Sunday classes for Science.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(screen.getByText(/forward it to the VPAA\? Existing schedules will remain unchanged\. This transfer moves classes to Sunday, so final approval also enables Sunday classes for Science\./)).toBeTruthy();
+    expect(screen.getByText(/apply the schedule changes\? This transfer moves classes to Sunday, so final approval also enables Sunday classes for Science\./)).toBeTruthy();
   });
 
   it('lists transfers applied before the approval workflow as approved history', () => {
@@ -206,7 +249,7 @@ describe('Room schedule reassignment VPAA review', () => {
 
   it('shows a decided request in View Details from its stored data for the Dean', async () => {
     const decided: RoomTransferRequest = {
-      ...transfer, status: 'rejected_by_vpaa', dean_reviewed_at: '2026-10-24T03:00:00Z', reviewed_at: '2026-10-25T04:00:00Z',
+      ...transfer, status: 'rejected_by_vpaa', dean_only: false, dean_reviewed_at: '2026-10-24T03:00:00Z', reviewed_at: '2026-10-25T04:00:00Z',
       rejection_reason: 'Lab 2 is reserved for the fair.',
       changes: [
         { ...transfer.changes[0], schedule_id: 21, mode: 'on-site', course: 'SCI201', section: 'B',
@@ -247,7 +290,7 @@ describe('Room schedule reassignment VPAA review', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load transfers.');
     expect(screen.queryByText('No room schedule reassignment requests.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText(/^Pending VPAA Approval/)).toBeTruthy();
+    expect(await screen.findByText(/^Pending Dean Approval/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 });

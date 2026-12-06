@@ -29,6 +29,7 @@ import RevisionDiffPanel from '../../components/scheduling/RevisionDiffPanel';
 import api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { recoveryError, roomTransferDetailChanges, type RoomTransferRequest } from '../../lib/roomRecovery';
+import { roomTransferPreview } from '../../lib/roomTransferPreview';
 import { programLabel } from '../../lib/programLabel';
 import { publishLiveTopics } from '../../lib/liveUpdates';
 import { getStoredUser } from '../../lib/storedUser';
@@ -424,7 +425,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const [isTruncated, setIsTruncated] = useState(cached?.isTruncated ?? false);
   const [reloadKey, setReloadKey] = useState(0);
   const [transferResult, setTransferResult] = useState<{ key: string; transfers: RoomTransferRequest[] } | null>(null);
-  const [linkedTransfer, setLinkedTransfer] = useState<{ key: string; transfer: RoomTransferRequest } | null>(null);
+  const [linkedTransfer, setLinkedTransfer] = useState<{ key: string; transfer: RoomTransferRequest | null } | null>(null);
+  const [approvedTransferId, setApprovedTransferId] = useState<string | null>(null);
   const [transferHistoryOpen, setTransferHistoryOpen] = useState(false);
   const [transfersError, setTransfersError] = useState('');
 
@@ -460,13 +462,16 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const requestKey = `${cacheKey}|${liveRevision}|${reloadKey}`;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const queueFresh = loadedKey === requestKey;
-  const transfersLoading = transferResult?.key !== requestKey;
-  const transfers = useMemo(() => transferResult?.key === requestKey ? transferResult.transfers : [], [transferResult, requestKey]);
-  const linkedTransferId = params.get('room_transfer');
+  const reviewsTransfers = stage === 'dean';
+  const transfersLoading = reviewsTransfers && transferResult?.key !== requestKey;
+  const transfers = useMemo(() => reviewsTransfers && transferResult?.key === requestKey ? transferResult.transfers : [], [reviewsTransfers, transferResult, requestKey]);
+  const linkedTransferId = reviewsTransfers ? approvedTransferId ?? params.get('room_transfer') : null;
   const linkedTransferKey = `${requestKey}|${linkedTransferId}`;
-  const liveLinkedTransfer = transfers.find(transfer => transfer.id === linkedTransferId);
+  const liveLinkedTransfer = transfers.find(transfer => transfer.id === linkedTransferId
+    && (approvedTransferId === null || transfer.status === 'approved'));
 
   useEffect(() => {
+    if (!reviewsTransfers) return;
     const controller = new AbortController();
     void api.get<{ transfers: RoomTransferRequest[]; active_semester_id?: number }>('/room-recovery/transfers', { signal: controller.signal })
       .then(({ data }) => {
@@ -481,7 +486,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         setTransfersError(recoveryError(error));
       });
     return () => controller.abort();
-  }, [requestKey]);
+  }, [reviewsTransfers, requestKey]);
 
   useEffect(() => {
     if (!linkedTransferId || liveLinkedTransfer || transfersLoading) return;
@@ -490,11 +495,16 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       params: { plan_id: linkedTransferId }, signal: controller.signal,
     }).then(({ data }) => {
       if (controller.signal.aborted) return;
-      const transfer = data.transfers?.find(item => item.id === linkedTransferId);
-      if (transfer) setLinkedTransfer({ key: linkedTransferKey, transfer });
-    }).catch(error => { if (!controller.signal.aborted) setTransfersError(recoveryError(error)); });
+      const transfer = data.transfers?.find(item => item.id === linkedTransferId
+        && (approvedTransferId === null || item.status === 'approved'));
+      setLinkedTransfer({ key: linkedTransferKey, transfer: transfer ?? null });
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setLinkedTransfer({ key: linkedTransferKey, transfer: null });
+      setTransfersError(recoveryError(error));
+    });
     return () => controller.abort();
-  }, [linkedTransferId, linkedTransferKey, liveLinkedTransfer, transfersLoading]);
+  }, [approvedTransferId, linkedTransferId, linkedTransferKey, liveLinkedTransfer, transfersLoading]);
 
   useEffect(() => {
     let active = true;
@@ -640,9 +650,21 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const refresh = useCallback(() => setReloadKey((key) => key + 1), []);
   const closeTransfer = useCallback(() => {
     setViewKey(null);
+    setApprovedTransferId(null);
     setParams(current => { const next = new URLSearchParams(current); next.delete('room_transfer'); return next; }, { replace: true });
   }, [setParams]);
-  const transferReviewed = useCallback(() => { closeTransfer(); refresh(); }, [closeTransfer, refresh]);
+  const transferReviewed = useCallback((requestId: string, action: 'approve' | 'reject') => {
+    if (action === 'approve') {
+      setViewKey(null);
+      setApprovedTransferId(requestId);
+      setSelectedQueueTab('approved');
+      setSelectedStatus('all');
+      setPagination(current => ({ ...current, pageIndex: 0 }));
+    } else {
+      closeTransfer();
+    }
+    refresh();
+  }, [closeTransfer, refresh]);
 
   const queueEntries = useMemo<ScheduleApproval[]>(() => [...entries, ...transfers.map((transfer): ScheduleApproval => {
     const changes = roomTransferDetailChanges(transfer);
@@ -663,7 +685,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       submittedBy: transfer.submitted_by,
       submittedAt: transfer.submitted_at,
       deanReviewedAt: transfer.dean_reviewed_at ?? null,
-      status: transfer.status === 'pending_dean' ? 'submitted' : transfer.status === 'pending_vpaa' ? 'approved_by_dean' : transfer.status === 'rejected_by_vpaa' ? 'rejected' : transfer.status === 'applied' ? 'approved' : transfer.status,
+      status: transfer.status === 'pending_dean' ? 'submitted' : transfer.status === 'rejected_by_vpaa' ? 'rejected' : transfer.status === 'applied' ? 'approved' : transfer.status,
       submissionStatus: transfer.status === 'applied' ? 'approved' : transfer.status,
       requestType: 'room_transfer',
       // A transfer changes existing schedules; the badge opens its original and proposed placements.
@@ -1251,6 +1273,10 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
   const selectClass = 'px-3.5 py-2.5 border border-gray-300 rounded-xl outline-none text-xs bg-white text-gray-800 font-sans font-bold focus:ring-1 focus:ring-[#5A1220] focus:border-[#5A1220] cursor-pointer hover:border-gray-400 transition-colors';
   const historicalTransfer = linkedTransfer?.key === linkedTransferKey ? linkedTransfer.transfer : null;
   const viewTransfer = viewEntry ? viewEntry.transfer : liveLinkedTransfer ?? historicalTransfer;
+  const showApprovedTimetable = reviewsTransfers && approvedTransferId !== null;
+  const approvedTransfer = showApprovedTimetable ? liveLinkedTransfer ?? historicalTransfer : null;
+  const approvedTimetable = useMemo(() => approvedTransfer ? roomTransferPreview(approvedTransfer) : null, [approvedTransfer]);
+  const approvedTimetableLoading = showApprovedTimetable && !approvedTransfer && linkedTransfer?.key !== linkedTransferKey;
 
   return (
     <div className="relative">
@@ -1281,7 +1307,8 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap flex-1">
           <select aria-label="Request Type" value={selectedRequestType} onChange={event => { setSelectedRequestType(event.target.value as typeof selectedRequestType); resetPage(); }} className={selectClass}>
             <option value="all">All Request Types</option>
-            {Object.entries(REQUEST_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {Object.entries(REQUEST_LABELS).filter(([value]) => reviewsTransfers || value !== 'room_transfer')
+              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           {stage === 'vpaa' && (
             <select
@@ -1322,7 +1349,7 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
       {loadError && (
         <LoadErrorBanner message={`${loadError} The queue below may be empty or out of date.`} onRetry={refresh} className="mb-4" />
       )}
-      {transfersError && <LoadErrorBanner message={`Room schedule reassignments could not be refreshed: ${transfersError} Regular schedule approvals remain available.`} onRetry={refresh} className="mb-4" />}
+      {reviewsTransfers && transfersError && <LoadErrorBanner message={`Room schedule reassignments could not be refreshed: ${transfersError} Regular schedule approvals remain available.`} onRetry={refresh} className="mb-4" />}
 
       {isTruncated && !loadError && (
         <TruncatedDataNotice className="mb-4">
@@ -1345,7 +1372,15 @@ export default function ScheduleApprovalPage({ stage }: { stage: ApprovalStage }
         />
       </div>
 
-      {viewTransfer && <RoomTransferRequests key={viewTransfer.id} transfers={[viewTransfer]} stage={stage}
+      {showApprovedTimetable && <ScheduleApprovalPreviewModal
+        open title="Approved Room Reassignment Timetable" printInput={approvedTimetable} isLoading={approvedTimetableLoading}
+        canAct={false} closeOnEscape onClose={closeTransfer}
+        emptyMessage="The approved timetable is unavailable."
+        headerActions={!approvedTimetableLoading && !approvedTimetable && (
+          <button type="button" onClick={refresh} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Retry</button>
+        )}
+      />}
+      {!showApprovedTimetable && viewTransfer && <RoomTransferRequests key={viewTransfer.id} transfers={[viewTransfer]} stage="dean"
         readOnly={!viewEntry && !liveLinkedTransfer} onClose={closeTransfer} onReviewed={transferReviewed} />}
       {transferHistoryOpen && <RoomReassignmentHistory onClose={() => setTransferHistoryOpen(false)} />}
       {viewEntry && viewTitle && !viewEntry.transfer && (

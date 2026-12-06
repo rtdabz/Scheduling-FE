@@ -49,10 +49,11 @@ describe('pendingScheduleRequests', () => {
 
 describe('pendingTransferRequests', () => {
   it('separates transfers from schedule submissions and counts moved meetings, not linked online sessions', () => {
-    const rows = pendingTransferRequests('vpaa', [transfer('a', 'pending_vpaa'), transfer('b', 'pending_dean'), transfer('c', 'approved')]);
+    const requests = [transfer('b', 'pending_dean'), transfer('c', 'approved')];
+    const rows = pendingTransferRequests('dean', requests);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ key: 'room-transfer:a', type: 'room_transfer', transferId: 'a', meetingCount: 1 });
-    expect(pendingTransferRequests('dean', [transfer('b', 'pending_dean')])[0].key).toBe('room-transfer:b');
+    expect(rows[0]).toMatchObject({ key: 'room-transfer:b', type: 'room_transfer', transferId: 'b', meetingCount: 1 });
+    expect(pendingTransferRequests('vpaa', requests)).toEqual([]);
   });
 });
 

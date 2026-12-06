@@ -65,7 +65,7 @@ afterEach(cleanup);
 describe('RoomReassignmentHistory', () => {
   it('groups and filters pending, approved, rejected, and legacy pre-workflow requests', async () => {
     const requests = [
-      baseRequest({ id: 'p-1', status: 'pending_vpaa', department: 'IT Dept' }),
+      baseRequest({ id: 'p-1', status: 'pending_dean', department: 'IT Dept' }),
       baseRequest({ id: 'a-1', status: 'approved', department: 'CS Dept' }),
       baseRequest({ id: 'r-1', status: 'rejected_by_dean', department: 'Math Dept', rejection_reason: 'Room reserved.' }),
       baseRequest({ id: 'l-1', status: 'applied', department: 'Bio Dept', reviewed_at: null }),

@@ -461,7 +461,7 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
       <Panel
         title="Department Academic Timetable"
         action="View full timetable"
-        onAction={() => navigate(paths.schedules)}
+        onAction={() => navigate(isProgramHead ? '/program_head/schedules' : paths.schedules)}
         headerExtra={<button
           type="button"
           onClick={() => setIsFullscreen(open => !open)}

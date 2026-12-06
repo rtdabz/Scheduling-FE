@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SetupCoursesStep from "./SetupCoursesStep";
 import type { Course, Section } from "../types";
@@ -112,13 +112,11 @@ describe("SetupCoursesStep", () => {
     expect((screen.getByRole("checkbox", { name: "Include IT 101 in generation" }) as HTMLInputElement).checked).toBe(false);
     expect(screen.getByText("Excluded")).toBeDefined();
     expect(screen.getByText(/of 2 Courses included/).textContent).toContain("1");
-    const delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 101" }));
-    for (const radio of delivery.getAllByRole<HTMLInputElement>("radio")) {
-      expect(radio.disabled).toBe(true);
-    }
+    const delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 101" });
+    expect(delivery.disabled).toBe(true);
   });
 
-  it("renders configuration checkboxes and eligible Delivery Mode radios for each course", () => {
+  it("renders configuration checkboxes and eligible Delivery Mode options for each course", () => {
     render(
       <SetupCoursesStep
         courses={mockCourses}
@@ -164,21 +162,18 @@ describe("SetupCoursesStep", () => {
     expect(splitCheckboxes[1].hasAttribute("disabled")).toBe(true);
     // The Duration column shows the course's Total Hours, as before.
     expect(screen.queryByText("2h lecture + 1h laboratory")).toBeNull();
-    const it103Delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 103" }));
-    expect(it103Delivery.getAllByRole("radio")).toEqual([it103Delivery.getByRole("radio", { name: "On-Site", checked: true })]);
+    const it103Delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 103" });
+    expect(Array.from(it103Delivery.options, (option) => option.text)).toEqual(["On-Site"]);
+    expect(it103Delivery.value).toBe("onsite");
 
-    const it101Delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 101" }));
-    expect(it101Delivery.getAllByRole("radio")).toEqual([
-      it101Delivery.getByRole("radio", { name: "On-Site", checked: true }),
-      it101Delivery.getByRole("radio", { name: "Online", checked: false }),
-    ]);
+    const it101Delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 101" });
+    expect(Array.from(it101Delivery.options, (option) => option.text)).toEqual(["On-Site", "Online"]);
+    expect(it101Delivery.value).toBe("onsite");
 
     // Once IT 103 is Integrated, its delivery is On-Site or Hybrid.
     fireEvent.click(integratedCheckboxes[1]);
-    expect(it103Delivery.getAllByRole("radio")).toEqual([
-      it103Delivery.getByRole("radio", { name: "On-Site", checked: true }),
-      it103Delivery.getByRole("radio", { name: "Hybrid", checked: false }),
-    ]);
+    expect(Array.from(it103Delivery.options, (option) => option.text)).toEqual(["On-Site", "Hybrid"]);
+    expect(it103Delivery.value).toBe("onsite");
   });
 
   describe("category header checkboxes", () => {
@@ -317,26 +312,21 @@ describe("SetupCoursesStep", () => {
       preferredRoomsByCourseId: {},
     });
 
-    const it101Delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 101" }));
-    const online = it101Delivery.getByRole<HTMLInputElement>("radio", { name: "Online", checked: false });
-    expect(it101Delivery.getAllByRole("radio")).toEqual([
-      it101Delivery.getByRole("radio", { name: "On-Site", checked: true }),
-      it101Delivery.getByRole("radio", { name: "Hybrid", checked: false }),
-      online,
-    ]);
+    const it101Delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 101" });
+    expect(Array.from(it101Delivery.options, (option) => option.text)).toEqual(["On-Site", "Hybrid", "Online"]);
+    expect(it101Delivery.value).toBe("onsite");
 
     // Duration should display two meetings
     expect(screen.getByText("1.5h + 1.5h")).toBeDefined();
 
     // Online Split: both meetings online, still a Split Session.
     onConfigChange.mockClear();
-    online.focus();
-    fireEvent.click(online);
-    expect(online.checked).toBe(true);
-    expect(document.activeElement).toBe(online);
-    expect(it101Delivery.getAllByRole("radio", { checked: true })).toEqual([online]);
-    const it103Delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 103" }));
-    expect(it103Delivery.getByRole<HTMLInputElement>("radio", { name: "On-Site" }).checked).toBe(true);
+    it101Delivery.focus();
+    fireEvent.change(it101Delivery, { target: { value: "online" } });
+    expect(it101Delivery.value).toBe("online");
+    expect(document.activeElement).toBe(it101Delivery);
+    const it103Delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 103" });
+    expect(it103Delivery.value).toBe("onsite");
     expect(onConfigChange).toHaveBeenCalledWith("s1", expect.objectContaining({
       gecSplitCourseIds: ["c1"],
       hybridSplitCourseIds: [],
@@ -345,7 +335,7 @@ describe("SetupCoursesStep", () => {
     expect(screen.getByText("1.5h Online + 1.5h Online")).toBeDefined();
   });
 
-  it("changes delivery mode by clicking the radio label", () => {
+  it("sets Hybrid delivery from the Integrated course dropdown", () => {
     const onConfigChange = vi.fn();
 
     render(
@@ -372,9 +362,9 @@ describe("SetupCoursesStep", () => {
     });
 
     // Hybrid moves only the lecture online: the on-site mode is dropped.
-    const it103Delivery = within(screen.getByRole("radiogroup", { name: "Delivery mode for IT 103" }));
-    fireEvent.click(it103Delivery.getByText("Hybrid"));
-    expect(it103Delivery.getByRole<HTMLInputElement>("radio", { name: "Hybrid" }).checked).toBe(true);
+    const it103Delivery = screen.getByRole<HTMLSelectElement>("combobox", { name: "Delivery mode for IT 103" });
+    fireEvent.change(it103Delivery, { target: { value: "hybrid" } });
+    expect(it103Delivery.value).toBe("hybrid");
 
     expect(onConfigChange).toHaveBeenCalledWith("s1", {
       splitCourseIds: ["c2"],

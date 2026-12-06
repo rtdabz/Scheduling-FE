@@ -61,23 +61,25 @@ describe('loadTierLabel', () => {
 });
 
 describe('proBonoStatusOf', () => {
-  it('allows one class past the limit only while capacity remains', () => {
-    expect(proBonoStatusOf(34, 36, 3)).toBe('pro_bono');
-    expect(proBonoStatusOf(37, 36, 3)).toBe('pro_bono_used');
-    expect(proBonoStatusOf(36, 36, 3)).toBe('limit_reached');
+  it('marks an exact fit and requires confirmation for one final class within two units', () => {
+    expect(proBonoStatusOf(33, 36, 3)).toBe('pro_bono');
+    expect(proBonoStatusOf(34, 36, 3)).toBe('confirm_pro_bono');
+    expect(proBonoStatusOf(35, 36, 3)).toBe('confirm_pro_bono');
+    expect(proBonoStatusOf(36, 36, 2)).toBe('confirm_pro_bono');
+    expect(proBonoStatusOf(37, 36, 3)).toBe('beyond_ceiling');
+    expect(proBonoStatusOf(36, 36, 3)).toBe('beyond_ceiling');
+    expect(proBonoStatusOf(30, 36, 3, true)).toBe('pro_bono_used');
   });
 
   it('leaves regular assignments alone', () => {
     expect(proBonoStatusOf(30, 36, 3)).toBe('within');
-    expect(proBonoStatusOf(33, 36, 3)).toBe('within');
-    expect(proBonoStatusOf(40, 0, 3)).toBe('within');
-    expect(proBonoStatusOf(37, 36, 0)).toBe('within');
+    expect(proBonoStatusOf(36, 36, 0)).toBe('within');
   });
 
   it('labels the option with the projected load', () => {
-    expect(proBonoOptionNote(34, 36, 3)).toBe('Pro-Bono 37/36');
-    expect(proBonoOptionNote(36, 36, 3)).toBe('At limit 36/36');
-    expect(proBonoOptionNote(37, 36, 3)).toBe('Pro-Bono used 37/36');
+    expect(proBonoOptionNote(33, 36, 3)).toBe('Pro-Bono 36/36');
+    expect(proBonoOptionNote(34, 36, 3)).toBe('Final Pro-Bono 37/36 · confirmation required');
+    expect(proBonoOptionNote(36, 36, 3)).toBe('Over limit 39/36');
     expect(proBonoOptionNote(12, 36, 3)).toBeNull();
   });
 });

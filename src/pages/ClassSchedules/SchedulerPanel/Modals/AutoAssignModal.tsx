@@ -12,7 +12,7 @@ import { useToast } from "../../../../context/ToastContext";
 import { facultyEligibilityForSubject, subjectForSchedule } from "../facultyEligibility";
 import { instructorMeetingGroupKey } from "../instructorAssignmentScope";
 import { AVAILABILITY_WARNING_TITLE, isAvailabilityWarning } from "../../../../lib/availabilityWindows";
-import { LOAD_TIER_LABELS, basicLoadOf, loadTierForUnits, type LoadAllowances, type LoadTier } from "../../../../lib/facultyLoad";
+import { LOAD_TIER_LABELS, basicLoadOf, isFacultyLoadBlocked, loadTierForUnits, proBonoStatusOf, type LoadAllowances, type LoadTier, type ProBonoStatus } from "../../../../lib/facultyLoad";
 import { employmentLabel } from "../employmentLabel";
 import LoadingSpinner from "../../../../components/ui/LoadingSpinner";
 import { useWorkflowDialog } from "../GenerateSchedule/useWorkflowDialog";
@@ -63,6 +63,7 @@ interface SectionGroup {
 
 interface QueuedAssignment {
   key: string;
+  classKey: string;
   facultyId: string;
   facultyName: string;
   courseCode: string;
@@ -73,6 +74,9 @@ interface QueuedAssignment {
   mode: string;
   scheduleIds: string[];
   conflict?: string | null;
+  proBono?: boolean;
+  loadStatus?: ProBonoStatus;
+  addedUnits?: number;
 }
 
 const steps = [
@@ -116,7 +120,7 @@ interface LoadDisplay {
 
 const loadDisplay = (faculty: Faculty | undefined, units: number): LoadDisplay => {
   const bands = loadBandsOf(faculty);
-  const ceiling = bands.basicLoad + Math.max(0, bands.overloadUnits);
+  const ceiling = faculty?.unitCeiling ?? bands.basicLoad + Math.max(0, bands.overloadUnits);
 
   if (ceiling <= 0) {
     return {
@@ -145,11 +149,13 @@ const loadDisplay = (faculty: Faculty | undefined, units: number): LoadDisplay =
   };
 };
 
-const exceedsCeiling = (faculty: Faculty | undefined, units: number): boolean => {
-  const { ceiling } = loadDisplay(faculty, units);
+const staffingUnits = (faculty?: Faculty): number => faculty?.staffingAssignedUnits ?? faculty?.assignedUnits ?? 0;
 
-  return ceiling > 0 && units > ceiling;
-};
+const loadClassKey = (facultyId: string, sectionId: string, courseId: string): string =>
+  `${facultyId}:${sectionId}:${courseId}`;
+
+const assignmentLoadStatus = (faculty: Faculty | undefined, current: number, incoming: number): ProBonoStatus =>
+  faculty ? proBonoStatusOf(current, loadDisplay(faculty, current).ceiling, incoming, faculty.hasConfirmedProBono) : "within";
 
 const isPastBasicLoad = (faculty: Faculty | undefined, units: number): boolean => {
   const { tier } = loadDisplay(faculty, units);
@@ -307,24 +313,40 @@ export default function AutoAssignModal({
     }));
   }, [courseOptions, groups, yearLevel]);
 
-  const facultyLoads = useMemo(() => {
+  const heldClasses = useMemo(() => new Set(schedules.flatMap((schedule) => schedule.facultyId
+    ? [loadClassKey(schedule.facultyId, schedule.sectionId, schedule.courseId)]
+    : [])), [schedules]);
+  const { facultyLoads, queuedClasses, queuedLoads } = useMemo(() => {
     const loads = new Map<string, number>();
+    const classes = new Set(heldClasses);
     faculties.forEach((faculty) => {
-      loads.set(faculty.id, faculty.assignedUnits ?? 0);
+      loads.set(faculty.id, staffingUnits(faculty));
     });
-    assignments.forEach((assignment) => {
-      loads.set(assignment.facultyId, (loads.get(assignment.facultyId) ?? 0) + assignment.units);
+    const queuedLoads = assignments.map((assignment) => {
+      const current = loads.get(assignment.facultyId) ?? 0;
+      const alreadyCounted = classes.has(assignment.classKey);
+      const addedUnits = alreadyCounted ? 0 : assignment.units;
+      classes.add(assignment.classKey);
+      loads.set(assignment.facultyId, current + addedUnits);
+      return { current, addedUnits, alreadyCounted };
     });
-    return loads;
-  }, [assignments, faculties]);
+    return { facultyLoads: loads, queuedClasses: classes, queuedLoads };
+  }, [assignments, faculties, heldClasses]);
 
   const checkedAssignments = useMemo(() => {
     if (!isOpen || draftPending || assignments.length === 0) return [];
     const scheduleById = new Map(schedules.map((schedule) => [schedule.id, schedule]));
+    const facultyById = new Map(faculties.map((faculty) => [faculty.id, faculty]));
     const schedulesOf = (assignment: QueuedAssignment) => assignment.scheduleIds
       .map((scheduleId) => scheduleById.get(scheduleId))
       .filter((schedule): schedule is ScheduleItem => !!schedule);
-    return assignments.map((assignment) => {
+    return assignments.map((assignment, index) => {
+      const faculty = facultyById.get(assignment.facultyId);
+      const { current, addedUnits, alreadyCounted } = queuedLoads[index];
+      const loadStatus = alreadyCounted ? "within" : assignmentLoadStatus(faculty, current, addedUnits);
+      const projected = current + addedUnits;
+      const proBono = loadStatus === "confirm_pro_bono"
+        || (loadStatus === "pro_bono" && projected === facultyLoads.get(assignment.facultyId));
       const own = schedulesOf(assignment);
       let conflict: string | null = null;
       for (const scheduleId of assignment.scheduleIds) {
@@ -337,9 +359,9 @@ export default function AutoAssignModal({
           && schedulesOf(other).some((schedule) => own.some((mine) => overlaps(mine, schedule))));
         if (clash) conflict = `Overlaps ${clash.courseCode} ${clash.sectionName} on the list`;
       }
-      return { ...assignment, conflict };
+      return { ...assignment, conflict, proBono, loadStatus, addedUnits };
     });
-  }, [assignments, checkFacultyConflict, draftPending, isOpen, schedules]);
+  }, [assignments, checkFacultyConflict, draftPending, faculties, facultyLoads, isOpen, queuedLoads, schedules]);
 
   /**
    * Rebuilds the saved list, keeping only unfinished work: classes that still exist, still have
@@ -364,6 +386,7 @@ export default function AutoAssignModal({
         seenKeys.add(group.key);
         restored.push({
           key: group.key,
+          classKey: loadClassKey(faculty.id, group.sectionId, group.courseId),
           facultyId: faculty.id,
           facultyName: faculty.name,
           courseCode: group.courseCode,
@@ -527,8 +550,16 @@ export default function AutoAssignModal({
     });
   });
 
-  const selectedGroups = courseGroups.filter((group) => selectedKeys.includes(group.key));
-  const selectedUnits = selectedGroups.reduce((total, group) => total + group.units, 0);
+  const courseGroupByKey = new Map(courseGroups.map((group) => [group.key, group]));
+  const selectedGroups = selectedKeys.flatMap((key) => courseGroupByKey.get(key) ?? []);
+  const classFor = (group: SectionGroup) => loadClassKey(facultyId, group.sectionId, group.courseId);
+  const selectedClasses = new Set(queuedClasses);
+  let selectedUnits = 0;
+  for (const group of selectedGroups) {
+    const key = classFor(group);
+    if (!selectedClasses.has(key)) selectedUnits += group.units;
+    selectedClasses.add(key);
+  }
   const projectedLoad = loadDisplay(selectedFaculty, currentLoad + selectedUnits);
   const isSaving = facultyActionSlotId === "bulk";
 
@@ -557,10 +588,15 @@ export default function AutoAssignModal({
       return;
     }
     if (getConflict(group)) return;
-    if (selectedFaculty && exceedsCeiling(selectedFaculty, currentLoad + selectedUnits + group.units)) {
+    const loadStatus = selectedClasses.has(classFor(group))
+      ? "within"
+      : assignmentLoadStatus(selectedFaculty, currentLoad + selectedUnits, group.units);
+    if (selectedFaculty && isFacultyLoadBlocked(loadStatus)) {
       toast.error(
         "Unit limit reached",
-        `${selectedFaculty.name} would carry ${currentLoad + selectedUnits + group.units} of ${projectedLoad.ceiling} units (basic load + overload). Choose another instructor for ${group.courseCode} ${group.sectionName}.`,
+        loadStatus === "pro_bono_used"
+          ? `${selectedFaculty.name} already has a final Pro-Bono assignment. Choose another instructor.`
+          : `${selectedFaculty.name} would carry ${currentLoad + selectedUnits + group.units} of ${projectedLoad.ceiling} units (basic load + overload). Choose another instructor for ${group.courseCode} ${group.sectionName}.`,
       );
       return;
     }
@@ -569,16 +605,20 @@ export default function AutoAssignModal({
 
   const selectableCourseGroupKeys = (() => {
     const keys: string[] = [];
+    const classes = new Set(queuedClasses);
     let units = currentLoad;
 
     courseGroups.forEach((group) => {
+      const key = classFor(group);
+      const alreadyCounted = classes.has(key);
       if (
         getIssue(group) === null
         && getConflict(group, keys) === null
-        && !exceedsCeiling(selectedFaculty, units + group.units)
+        && (alreadyCounted || !isFacultyLoadBlocked(assignmentLoadStatus(selectedFaculty, units, group.units)))
       ) {
         keys.push(group.key);
-        units += group.units;
+        if (!alreadyCounted) units += group.units;
+        classes.add(key);
       }
     });
 
@@ -607,6 +647,7 @@ export default function AutoAssignModal({
       ...current,
       ...selectedGroups.map((group) => ({
         key: group.key,
+        classKey: classFor(group),
         facultyId: selectedFaculty.id,
         facultyName: selectedFaculty.name,
         courseCode: group.courseCode,
@@ -652,9 +693,8 @@ export default function AutoAssignModal({
 
   const removeAssignment = (key: string) => setAssignments((current) => current.filter((assignment) => assignment.key !== key));
 
-  const hasBlockedAssignments = checkedAssignments.some((assignment) => assignment.conflict)
-    || [...new Set(checkedAssignments.map((assignment) => assignment.facultyId))]
-      .some((id) => exceedsCeiling(faculties.find((faculty) => faculty.id === id), facultyLoads.get(id) ?? 0));
+  const hasBlockedAssignments = checkedAssignments.some((assignment) => assignment.conflict
+    || isFacultyLoadBlocked(assignment.loadStatus));
 
   const saveAssignments = async () => {
     if (hasBlockedAssignments) return;
@@ -718,6 +758,9 @@ export default function AutoAssignModal({
                       </div>
                       <div className="assign-selection-load">
                         <p className="assign-selection-load-label">Projected load <strong className="tabular-nums">{currentLoad + selectedUnits} / {projectedLoad.ceiling} units</strong></p>
+                        {selectedUnits > 0 && currentLoad + selectedUnits > projectedLoad.ceiling && (
+                          <p className="text-xs font-semibold text-amber-800">Final Pro-Bono assignment requires confirmation.</p>
+                        )}
                         <span className="assign-load-track assign-load-track-lg" aria-hidden="true">
                           <span className={`${projectedLoad.barClass} opacity-40`} style={{ width: `${projectedLoad.percentage}%` }} />
                           <span className={`${projectedLoad.barClass} assign-load-current`} style={{ width: `${projectedLoad.ceiling > 0 ? Math.min(100, (currentLoad / projectedLoad.ceiling) * 100) : 0}%` }} />
@@ -1027,7 +1070,7 @@ function SectionTable({ groups, selectedKeys, queuedKeys, getIssue, getConflict,
           <div id={`assignment-availability-${row.original.key}`} className="assign-availability">
             <span className={`assign-status assign-status-${kind}`}>
               <StatusIcon size={13} aria-hidden="true" />
-              {{ available: 'Available', assigned: 'Assigned', queued: 'On list', unavailable: 'Unavailable' }[kind]}
+              {{ available: 'Available', assigned: row.original.schedules.some((schedule) => schedule.proBono) ? 'Pro-Bono' : 'Assigned', queued: 'On list', unavailable: 'Unavailable' }[kind]}
             </span>
             {detail && <span className="assign-status-detail" title={detail}>{detail}</span>}
             {blocks.length > 0 && <span className="assign-status-detail assign-status-detail-conflict">Conflicts with {blocks.join(", ")}</span>}
@@ -1267,6 +1310,16 @@ function AssignmentItemsTable({ items, onRemove, showTotal = false, className, s
         <>
           <p className="text-sm font-black text-slate-900">{row.original.courseCode}</p>
           <p className="assign-course-name">{row.original.courseName}</p>
+          {row.original.proBono && (
+            <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
+              {row.original.loadStatus === "confirm_pro_bono" ? "Final Pro-Bono · confirmation required" : "Pro-Bono"}
+            </span>
+          )}
+          {isFacultyLoadBlocked(row.original.loadStatus) && (
+            <p className="text-xs font-semibold text-rose-700">
+              {row.original.loadStatus === "pro_bono_used" ? "Final Pro-Bono already assigned" : "Teaching load exceeds the allowed limit"}
+            </p>
+          )}
         </>
       ),
     },
@@ -1294,7 +1347,7 @@ function AssignmentItemsTable({ items, onRemove, showTotal = false, className, s
       accessorKey: "units",
       header: "Units",
       meta: { align: "right", cellClassName: "align-top text-sm font-black tabular-nums text-slate-800" },
-      ...(showTotal ? { footer: () => <span className="font-black tabular-nums text-slate-900">{items.reduce((total, item) => total + item.units, 0)}</span> } : {}),
+      ...(showTotal ? { footer: () => <span className="font-black tabular-nums text-slate-900">{items.reduce((total, item) => total + (item.addedUnits ?? item.units), 0)}</span> } : {}),
     },
     ...(onRemove ? [{
       id: "actions",
@@ -1340,8 +1393,9 @@ function ConfirmAssignments({ assignments, faculties, facultyLoads, blocked, onE
     items: assignments.filter((assignment) => assignment.facultyId === facultyId),
   }));
   const [expandedIds, setExpandedIds] = useState<string[]>(groups[0] ? [groups[0].facultyId] : []);
-  const totalUnits = assignments.reduce((total, assignment) => total + assignment.units, 0);
+  const totalUnits = assignments.reduce((total, assignment) => total + (assignment.addedUnits ?? assignment.units), 0);
   const overloaded = groups.filter(({ facultyId, faculty }) => isPastBasicLoad(faculty, facultyLoads.get(facultyId) ?? 0));
+  const requiresProBonoConfirmation = assignments.some((assignment) => assignment.loadStatus === "confirm_pro_bono");
   const allExpanded = groups.length > 0 && expandedIds.length === groups.length;
 
   const toggleGroup = (facultyId: string) => setExpandedIds((current) => current.includes(facultyId)
@@ -1352,13 +1406,15 @@ function ConfirmAssignments({ assignments, faculties, facultyLoads, blocked, onE
     <div className="assign-confirm-content">
       <section className="assign-confirm-summary">
         <div className="flex items-start gap-3">
-          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${blocked ? 'bg-red-50 text-red-700' : overloaded.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>
-            {blocked || overloaded.length ? <AlertTriangle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${blocked ? 'bg-red-50 text-red-700' : requiresProBonoConfirmation ? 'bg-amber-50 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>
+            {blocked || requiresProBonoConfirmation ? <AlertTriangle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
           </span>
           <div>
             <h3 className="text-base font-black text-slate-900">{blocked ? 'Resolve issues before saving' : 'Ready to save'}</h3>
             <p className="mt-0.5 text-xs leading-5 text-slate-600">
-              {blocked ? assignments.some(assignment => assignment.conflict) ? 'Remove conflicting assignments before saving.' : 'Teaching load exceeds the unit limit.' : overloaded.length
+              {blocked ? assignments.some(assignment => assignment.conflict) ? 'Remove conflicting assignments before saving.' : 'Resolve the teaching load warnings before saving.' : requiresProBonoConfirmation
+                ? "Confirm the final Pro-Bono assignments that exceed the unit limit."
+                : overloaded.length
                 ? "Some loads go past Basic Load and use the overload allowance."
                 : "Every instructor stays within Basic Load."}
             </p>
@@ -1367,7 +1423,7 @@ function ConfirmAssignments({ assignments, faculties, facultyLoads, blocked, onE
         <ConfirmMetric icon={<Users className="h-4 w-4" />} value={groups.length} label={groups.length === 1 ? "Instructor" : "Instructors"} />
         <ConfirmMetric icon={<Layers3 className="h-4 w-4" />} value={assignments.length} label={assignments.length === 1 ? "Section" : "Sections"} />
         <ConfirmMetric icon={<BookOpen className="h-4 w-4" />} value={totalUnits} label="Total units" />
-        <ConfirmMetric icon={<Scale className="h-4 w-4" />} value={overloaded.length ? `${overloaded.length} past Basic` : "Balanced"} label="Load status" warn={overloaded.length > 0} />
+        <ConfirmMetric icon={<Scale className="h-4 w-4" />} value={requiresProBonoConfirmation ? "Final Pro-Bono" : overloaded.length ? `${overloaded.length} using overload` : "Within load"} label="Load status" warn={requiresProBonoConfirmation} />
       </section>
 
       <section className="flex shrink-0 flex-col gap-2">
@@ -1425,12 +1481,13 @@ function ConfirmValidationSummary({ assignments, faculties, facultyLoads }: { as
     faculties.find((item) => item.id === facultyId),
     facultyLoads.get(facultyId) ?? 0,
   )).length;
-  const totalUnits = assignments.reduce((total, assignment) => total + assignment.units, 0);
+  const totalUnits = assignments.reduce((total, assignment) => total + (assignment.addedUnits ?? assignment.units), 0);
+  const needsConfirmation = assignments.some((assignment) => assignment.loadStatus === "confirm_pro_bono");
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-600">
-      <span className={`flex items-center gap-1.5 ${overloadCount ? "text-[#8A5A12]" : ""}`}>
-        {overloadCount ? <AlertTriangle className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5 text-emerald-600" />}
-        {overloadCount ? `${plural(overloadCount, "instructor")} past Basic Load` : "All within Basic Load"}
+      <span className={`flex items-center gap-1.5 ${needsConfirmation ? "text-[#8A5A12]" : ""}`}>
+        {needsConfirmation ? <AlertTriangle className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5 text-emerald-600" />}
+        {needsConfirmation ? "Final Pro-Bono requires confirmation" : overloadCount ? `${plural(overloadCount, "instructor")} using overload` : "All within Basic Load"}
       </span>
       <span className="flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-emerald-600" /> {plural(assignments.length, "section")}</span>
       {assignments.some((assignment) => assignment.conflict) && (

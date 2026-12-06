@@ -8,11 +8,13 @@ const BANDS = [
 export default function SegmentedLoadBar({
   size = 'md',
   showLegend = false,
+  showCeiling = true,
   className = '',
   ...load
 }: LoadBands & {
   size?: 'sm' | 'md';
   showLegend?: boolean;
+  showCeiling?: boolean;
   className?: string;
 }) {
   const bands = loadBandsOf(load);
@@ -21,7 +23,7 @@ export default function SegmentedLoadBar({
   const height = size === 'sm' ? 'h-1.5' : 'h-2.5';
 
   const title = [
-    `${bands.assigned} of ${bands.ceiling} units assigned`,
+    showCeiling ? `${bands.assigned} of ${bands.ceiling} units assigned` : `${bands.assigned} units assigned`,
     `Basic ${bands.basic}`,
     bands.overload > 0 ? `Overload ${bands.overload}` : '',
     bands.beyondCeiling > 0 ? `${bands.beyondCeiling} over the limit` : '',

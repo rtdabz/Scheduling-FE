@@ -110,8 +110,8 @@ afterEach(() => {
 });
 
 describe('curriculum import page', () => {
-  it('shows the department rules read-only to a Program Head before offering the upload', async () => {
-    sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7 }));
+  it('shows the department rules read-only to a Director before offering the upload', async () => {
+    sessionStorage.setItem('user', JSON.stringify({ role: 'director', department_id: 1, permissions: ['curriculum.manage'] }));
     service.getSettings.mockResolvedValueOnce({ ...settings, rules: [{ match_kind: 'prefix', match_value: 'GEC', category: 'minor' }] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
 
@@ -141,12 +141,13 @@ describe('curriculum import page', () => {
     expect(service.getSettings).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps rule edits after a save failure and opens the upload after a successful retry', async () => {
+  it('lets a Program Head retry saving rules and rates before uploading', async () => {
+    sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7, permissions: ['curriculum.manage'] }));
     const editableSettings = { ...settings, can_manage: true };
     const rule = { match_kind: 'prefix', match_value: 'GEC', category: 'minor' } as const;
     service.getSettings.mockResolvedValueOnce(editableSettings);
     service.updateSettings.mockRejectedValueOnce(new Error('Network failure'));
-    service.updateSettings.mockResolvedValueOnce({ ...editableSettings, revision: 5, rules: [rule] });
+    service.updateSettings.mockResolvedValueOnce({ ...editableSettings, revision: 5, lecture_minutes_per_unit: 90, rules: [rule] });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
 
     const dialog = await classificationDialog();
@@ -155,6 +156,7 @@ describe('curriculum import page', () => {
     expect(save).toHaveProperty('disabled', true);
     fireEvent.change(within(dialog).getByLabelText('Prefix for rule 1'), { target: { value: 'GEC' } });
     fireEvent.change(within(dialog).getByLabelText('Classification for rule 1'), { target: { value: 'minor' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /lecture/i }), { target: { value: '1.5' } });
     fireEvent.click(save);
 
     await within(dialog).findByRole('alert');
@@ -164,7 +166,7 @@ describe('curriculum import page', () => {
 
     await screen.findByRole('heading', { name: 'Upload the curriculum file' });
     expect(service.updateSettings).toHaveBeenLastCalledWith({
-      expected_revision: 4, lecture_minutes_per_unit: 60, laboratory_minutes_per_unit: 180, rules: [rule], acknowledge_overlaps: false,
+      expected_revision: 4, lecture_minutes_per_unit: 90, laboratory_minutes_per_unit: 180, rules: [rule], acknowledge_overlaps: false,
     });
     fireEvent.click(screen.getByRole('button', { name: 'Import settings' }));
     expect(screen.getByLabelText('Classification for rule 1')).toHaveProperty('value', 'minor');
@@ -199,13 +201,13 @@ describe('curriculum import page', () => {
     expect(service.commit).not.toHaveBeenCalled();
   }, 20_000);
 
-  it.each(['secretary', 'director'])('allows %s to edit rules while imports are locked in an entirely headed department', async role => {
+  it.each([['secretary', true], ['director', false]] as const)('shows the settings for %s while imports are locked in an entirely headed department', async (role, canManage) => {
     sessionStorage.setItem('user', JSON.stringify({ role, department_id: 1, department_program_count: 2, can_edit_program_ids: [] }));
-    service.getSettings.mockResolvedValueOnce({ ...settings, can_manage: true });
+    service.getSettings.mockResolvedValueOnce({ ...settings, can_manage: canManage });
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await screen.findByText('Curriculum Import is Locked');
     const dialog = await classificationDialog();
-    expect(within(dialog).getByRole('button', { name: 'Save settings' })).toBeTruthy();
+    expect(Boolean(within(dialog).queryByRole('button', { name: 'Save settings' }))).toBe(canManage);
     expect(within(dialog).queryByRole('button', { name: /continue/i })).toBeNull();
     expect(within(dialog).getByText('Every program in your department has an active Program Head. Only the Program Heads can import their curricula.')).toBeTruthy();
     expect(document.getElementById('curriculum-import-file')).toBeNull();
@@ -811,6 +813,7 @@ describe('curriculum import page', () => {
   });
 
   it('keeps read-only Import settings in the header during the draft', async () => {
+    sessionStorage.setItem('user', JSON.stringify({ role: 'director', department_id: 1, permissions: ['curriculum.manage'] }));
     render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
     await continueToUpload();
     expect(screen.queryByText('No matching file?')).toBeNull();
@@ -826,7 +829,7 @@ describe('curriculum import page', () => {
     // Without management rights the same button opens the settings read-only.
     fireEvent.click(screen.getByRole('button', { name: /import settings/i }));
     expect(screen.getByRole('dialog', { name: 'Curriculum import settings' })).toBeDefined();
-    expect(screen.getByText('Only the department Secretary or Director can change these settings.')).toBeDefined();
+    expect(screen.getByText('Only the department Secretary or a Program Head can change these settings.')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   });

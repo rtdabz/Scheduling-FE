@@ -19,7 +19,6 @@ export interface FacultyDetailsRecord extends PersonNameParts {
   overload_units: number;
   assigned_units: number;
   required_units: number;
-  unit_ceiling: number;
   assigned_subjects: { id: number; subject_code?: string; subject_name?: string; course_code?: string; course_name?: string }[];
   assigned_classes: { id: number; section_name: string }[];
   department: { department_code: string; department_name: string } | null;
@@ -46,7 +45,6 @@ export default function FacultyDetailsModal({ faculty, teachingLoadUnavailable =
     : null;
   const remaining = basicLoad - assigned;
   const aboveCeiling = assigned > basicLoad + Math.max(0, faculty.overload_units);
-  const ceiling = faculty.unit_ceiling;
   const bands = loadBandsOf({
     assignedUnits: assigned,
     maxUnits: faculty.max_units,
@@ -60,11 +58,9 @@ export default function FacultyDetailsModal({ faculty, teachingLoadUnavailable =
   ].filter(Boolean).join(' + ');
 
   const allowances: { label: string; value: number; hint?: string }[] = [
-    { label: 'Max units', value: faculty.max_units },
     { label: 'Deload', value: faculty.deload_units, hint: 'subtracted' },
     { label: 'Basic load', value: basicLoad },
     { label: 'Overload', value: faculty.overload_units, hint: 'allowance' },
-    { label: 'Ceiling', value: faculty.unit_ceiling },
   ];
 
   return (
@@ -98,7 +94,7 @@ export default function FacultyDetailsModal({ faculty, teachingLoadUnavailable =
                     <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Teaching load this semester</p>
                     <p className="mt-1 text-2xl font-black tabular-nums text-slate-900">
                       {assigned}
-                      <span className="text-base font-semibold text-slate-400"> / {ceiling} units</span>
+                      <span className="text-base font-semibold text-slate-400"> units</span>
                     </p>
                   </div>
                   <span className={`rounded-md border px-2 py-1 text-xs font-bold ${tier ? LOAD_TIER_BADGE_CLASSES[tier] : 'border-slate-200 bg-slate-100 text-slate-600'}`}>
@@ -112,6 +108,7 @@ export default function FacultyDetailsModal({ faculty, teachingLoadUnavailable =
                   deloadUnits={faculty.deload_units}
                   overloadUnits={faculty.overload_units}
                   showLegend
+                  showCeiling={false}
                 />
                 <p className="mt-1.5 text-xs text-slate-500">
                   {basicLoad <= 0
@@ -123,7 +120,7 @@ export default function FacultyDetailsModal({ faculty, teachingLoadUnavailable =
                         : `${breakdown} units.`}
                 </p>
     
-                <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-5">
+                <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3">
                   {allowances.map(({ label, value, hint }) => (
                     <div key={label} className="rounded-lg bg-slate-50 px-2.5 py-1.5">
                       <dt className="truncate text-[11px] font-semibold text-slate-500">{label}</dt>

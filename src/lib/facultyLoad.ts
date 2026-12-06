@@ -33,29 +33,30 @@ export const LOAD_TIER_BADGE_CLASSES: Record<LoadTier, string> = {
   beyond_ceiling: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
-/**
- * What assigning one more class would mean for an instructor's load, mirroring
- * `SchedulingPolicy::proBonoDecision()` on the server. An instructor below the
- * ceiling may take one Pro-Bono class that carries them past it; at or past the
- * ceiling nothing more can be assigned.
- */
-export type ProBonoStatus = 'within' | 'pro_bono' | 'limit_reached' | 'pro_bono_used';
+export type ProBonoStatus = 'within' | 'pro_bono' | 'confirm_pro_bono' | 'pro_bono_used' | 'beyond_ceiling';
 
-export const proBonoStatusOf = (assignedUnits: number, ceiling: number, incomingUnits: number): ProBonoStatus => {
-  if (ceiling <= 0 || incomingUnits <= 0 || assignedUnits + incomingUnits <= ceiling) return 'within';
-  if (assignedUnits > ceiling) return 'pro_bono_used';
-  if (assignedUnits === ceiling) return 'limit_reached';
-  return 'pro_bono';
+export const proBonoStatusOf = (assignedUnits: number, ceiling: number, incomingUnits: number, hasConfirmedProBono = false): ProBonoStatus => {
+  const projected = assignedUnits + incomingUnits;
+  if (hasConfirmedProBono) return 'pro_bono_used';
+  if (assignedUnits > ceiling) return 'beyond_ceiling';
+  if (incomingUnits <= 0 || projected < ceiling) return 'within';
+  if (projected === ceiling) return 'pro_bono';
+  if (projected - ceiling <= 2) return 'confirm_pro_bono';
+  return 'beyond_ceiling';
 };
 
+export const isFacultyLoadBlocked = (status?: ProBonoStatus): boolean =>
+  status === 'beyond_ceiling' || status === 'pro_bono_used';
+
 /** A short note for an instructor option, or null when the class fits normally. */
-export const proBonoOptionNote = (assignedUnits: number, ceiling: number, incomingUnits: number): string | null => {
-  const status = proBonoStatusOf(assignedUnits, ceiling, incomingUnits);
+export const proBonoOptionNote = (assignedUnits: number, ceiling: number, incomingUnits: number, hasConfirmedProBono = false): string | null => {
+  const status = proBonoStatusOf(assignedUnits, ceiling, incomingUnits, hasConfirmedProBono);
   const projected = assignedUnits + incomingUnits;
 
   if (status === 'pro_bono') return `Pro-Bono ${projected}/${ceiling}`;
-  if (status === 'limit_reached') return `At limit ${assignedUnits}/${ceiling}`;
-  if (status === 'pro_bono_used') return `Pro-Bono used ${assignedUnits}/${ceiling}`;
+  if (status === 'confirm_pro_bono') return `Final Pro-Bono ${projected}/${ceiling} · confirmation required`;
+  if (status === 'pro_bono_used') return 'Final Pro-Bono already assigned';
+  if (status === 'beyond_ceiling') return `Over limit ${projected}/${ceiling}`;
   return null;
 };
 

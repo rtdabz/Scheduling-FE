@@ -12,11 +12,11 @@ import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
 import type { ApiScheduleRecord } from './SchedulerPanel/types';
 import type FacultyModal from './SchedulerPanel/Modals/FacultyModal';
 
-const { get, patch, post, autoAssign } = vi.hoisted(() => ({
-  get: vi.fn(), patch: vi.fn(), post: vi.fn(), autoAssign: vi.fn(),
+const { get, patch, post, autoAssign, confirm } = vi.hoisted(() => ({
+  get: vi.fn(), patch: vi.fn(), post: vi.fn(), autoAssign: vi.fn(), confirm: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({ default: { get, patch, post } }));
-vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn() } }) }));
+vi.mock('../../context/ToastContext', () => ({ useToast: () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() }, confirm }) }));
 vi.mock('../../hooks/useWorkflowGuide', () => ({ useWorkflowGuide: vi.fn() }));
 vi.mock('../../hooks/useLiveRefresh', () => ({ useLiveRevision: () => 0 }));
 vi.mock('../../lib/liveUpdates', () => ({ publishLiveTopics: vi.fn() }));
@@ -115,6 +115,36 @@ const expandSection = (name = 'BLIS 1A') => {
   // Sections are always open; just confirm the section rendered.
   expect(screen.getByRole('region', { name: `Section ${name}` })).toBeTruthy();
 };
+
+it.each([true, false])('retries an over-limit assignment only after explicit confirmation (%s)', async (proceed) => {
+  payload.schedules = [schedule(1, { faculty_id: null, faculty: null })];
+  const message = 'IT Instructor would carry 32 of 30 units.';
+  patch.mockRejectedValueOnce({ response: { status: 422, data: {
+    message,
+    pro_bono_confirmation_required: { token: 'signed-projection' },
+  } } });
+  confirm.mockResolvedValueOnce(proceed);
+
+  render(<InstructorAssignment />);
+  await openDepartment();
+  fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Class 1' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: 'Select sample instructor' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Save instructor selection' }));
+
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+    message, confirmLabel: 'Proceed', cancelLabel: 'Cancel',
+  })));
+  if (proceed) {
+    await waitFor(() => expect(patch).toHaveBeenNthCalledWith(2, '/instructor-assignments/1', {
+      faculty_id: 10, expected_active_semester_id: 1, pro_bono_confirmation: 'signed-projection',
+    }));
+  } else {
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  }
+});
 
 it('clears only server availability refusals covered by the refreshed windows', async () => {
   payload.schedules = [

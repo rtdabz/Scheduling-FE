@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import {
   AlertCircle,
   BookMarked,
@@ -107,11 +107,10 @@ const DeliveryModeContext = createContext<{
   onChange: (course: Course, mode: DeliveryMode) => void;
 } | null>(null);
 
-// A stable cell renderer keeps focus on the radio when a selection updates the table.
+// A stable cell renderer keeps focus on the dropdown when a selection updates the table.
 function DeliveryModeCell({ row }: CellContext<SetupCourseTableRow, unknown>) {
   const { course, config, included } = row.original;
   const controls = useContext(DeliveryModeContext);
-  const name = useId();
   if (!controls) throw new Error("DeliveryModeCell requires DeliveryModeContext");
 
   if (config.component === "field" && !isFieldSchedulingEligible(course)) {
@@ -130,31 +129,18 @@ function DeliveryModeCell({ row }: CellContext<SetupCourseTableRow, unknown>) {
   }
 
   const selected = modes.includes(config.delivery) ? config.delivery : "onsite";
-  const disabled = actionsDisabled || !included;
   return (
-    <div
-      role="radiogroup"
+    <select
       aria-label={`Delivery mode for ${course.code}`}
-      className="inline-flex items-center divide-x divide-slate-300 align-middle"
+      value={selected}
+      disabled={actionsDisabled || !included}
+      onChange={(event) => onChange(course, event.currentTarget.value as DeliveryMode)}
+      className={`w-28 cursor-pointer rounded-lg border border-slate-300 py-1.5 pl-2.5 pr-2 align-middle text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50 ${deliveryModeTones[selected]}`}
     >
       {modes.map((mode) => (
-        <label
-          key={mode}
-          className={`inline-flex min-h-6 items-center gap-1 whitespace-nowrap px-1.5 text-[11px] font-bold first:rounded-l last:rounded-r ${deliveryModeTones[mode]} ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
-        >
-          <input
-            type="radio"
-            name={name}
-            value={mode}
-            checked={selected === mode}
-            disabled={disabled}
-            onChange={() => onChange(course, mode)}
-            className="h-3.5 w-3.5 shrink-0 accent-current focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          />
-          {deliveryModeLabels[mode]}
-        </label>
+        <option key={mode} value={mode}>{deliveryModeLabels[mode]}</option>
       ))}
-    </div>
+    </select>
   );
 }
 

@@ -44,7 +44,7 @@ vi.mock('../../hooks/useLiveRefresh', async () => {
   const subscribe = (listener: () => void) => { mocks.live.listeners.add(listener); return () => { mocks.live.listeners.delete(listener); }; };
   return { useLiveRevision: () => useSyncExternalStore(subscribe, () => mocks.live.revision) };
 });
-vi.mock('../../lib/storedUser', () => ({ getStoredUser: () => mocks.user }));
+vi.mock('../../lib/storedUser', () => ({ getStoredUser: () => mocks.user, hasStoredCapability: () => false }));
 vi.mock('../../lib/cacheGroups', () => ({ invalidateCacheGroups: vi.fn() }));
 
 // The real mapper needs a full scheduler payload; this one maps only the fields the page prints and the
@@ -86,14 +86,17 @@ vi.mock('../ClassSchedules/SchedulerPanel/hooks/initialDataMapper', () => {
 // The preview embeds a generated PDF; report what it was given instead.
 type PreviewProps = {
   title: string; checks?: ReactNode; headerActions?: ReactNode; inert?: boolean; onClose: () => void; status?: string; statusLabel?: string;
-  canAct: boolean; printInput: { allSchedules: unknown[] } | null; onReject: () => void; onApprove: () => void;
+  canAct: boolean; printInput: { allSchedules: { id: string; roomName?: string }[] } | null; onReject?: () => void; onApprove?: () => void;
+  isLoading?: boolean;
   approveBlockedReason?: string | null; closeOnEscape?: boolean;
   emptyMessage?: string;
 };
 vi.mock('../../components/scheduling/ScheduleApprovalPreviewModal', () => ({
-  default: (props: PreviewProps) => props.title === 'Room Schedule Reassignment Details' ? (
+  default: (props: PreviewProps) => ['Room Schedule Reassignment Details', 'Approved Room Reassignment Timetable'].includes(props.title) ? (
     <div role="dialog" aria-label={props.title} aria-hidden={props.inert || undefined} inert={props.inert || undefined}>
       {props.headerActions}{props.checks}<span>{`${props.printInput?.allSchedules.length ?? 0} meetings`}</span>
+      {props.isLoading && <span role="status">Loading timetable</span>}
+      {props.printInput?.allSchedules.map(meeting => <span key={meeting.id}>{meeting.roomName}</span>)}
       {props.canAct && <><button onClick={props.onApprove}>Approve</button><button onClick={props.onReject}>Reject</button></>}
       <button aria-label="Close preview" onClick={props.onClose}>Close</button>
     </div>
@@ -615,13 +618,31 @@ const transfer = (status: RoomTransferRequest['status'], id = 'transfer-1'): Roo
   ],
 });
 
+function approvedTransferWithTimetable(): RoomTransferRequest {
+  const request = transfer('approved');
+  const section = { id: 10, section_name: 'IT-1A', semester_id: 1, semester: '1st' as const, year_level: 1, department_id: 1 };
+  const changes = request.changes.map(change => ({ ...change, preview_schedule: {
+    id: change.schedule_id, semester_id: 1, section_id: section.id, course_id: change.schedule_id, department_id: 1,
+    room_id: change.mode === 'online' ? null : 2, status: 'faculty_assignment' as const, day: change.after.day,
+    start_time: change.after.start_time, end_time: change.after.end_time,
+    mode: change.mode === 'online' ? 'online' as const : 'on-site' as const,
+    section, course: { course_code: change.course },
+  } }));
+  return {
+    ...request, dean_only: true, changes,
+    preview_semester: { id: 1, academic_year: '2026-2027', semester: '1st', is_active: true },
+    preview_department: { id: 1, department_name: request.department, department_code: 'IT' },
+    preview_schedules: [{ ...changes[0].preview_schedule, id: 102, room_id: 3, room: { room_code: 'R3' } }],
+  };
+}
+
 describe('Unified schedule and room schedule reassignment approval queue', () => {
   afterEach(() => cleanup());
   beforeEach(() => {
     clearDataCache(); vi.clearAllMocks(); mocks.apiGet.mockReset(); mocks.apiPost.mockReset().mockResolvedValue({ data: {} });
     mocks.confirm.mockReset().mockResolvedValue(false);
   });
-  function queue(stage: 'dean' | 'vpaa', requests = [transfer(`pending_${stage}`)], link = '') {
+  function queue(stage: 'dean' | 'vpaa', requests = [transfer('pending_dean')], link = '') {
     mocks.user = { role: stage, department_id: stage === 'dean' ? 1 : undefined };
     const schedules = payload(`pending_${stage}`, stage === 'dean' ? 'submitted' : 'approved_by_dean');
     schedules.data.schedules.push({ ...schedules.data.schedules[0], id: 101, course_id: 6, mode: 'online', room: null as unknown as { room_code: string } });
@@ -638,14 +659,14 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     return screen.findByRole('dialog', { name: 'Room Schedule Reassignment Details' });
   }
 
-  it.each(['dean', 'vpaa'] as const)('fills transfer rows in the %s table like schedule approvals', async stage => {
-    const request = transfer(`pending_${stage}`);
+  it('fills transfer rows in the Dean table like schedule approvals', async () => {
+    const request = transfer('pending_dean');
     const section = { id: 10, section_name: 'IT-1A', semester_id: 1, semester: '1st' as const, year_level: 1, department_id: 1, program_id: 7,
       program: { id: 7, code: 'BSIT', name: 'Information Technology', major: null } };
     request.changes = request.changes.map(change => ({ ...change, preview_schedule: { id: change.schedule_id, semester_id: 1, section_id: 10, course_id: 5,
       department_id: 1, room_id: null, status: 'faculty_assignment', day: change.after.day, start_time: change.after.start_time, end_time: change.after.end_time,
       mode: change.mode === 'online' ? 'online' as const : 'on-site' as const, section } }));
-    queue(stage, [request]);
+    queue('dean', [request]);
     await waitFor(() => expect(within(mainTable()).getByText('Room Schedule Reassignment')).toBeTruthy());
     const cells = within(transferRow()).getAllByRole('cell').map(cell => cell.textContent);
     expect(cells[0]).toBe('Room Schedule Reassignment');
@@ -656,8 +677,8 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(await screen.findByRole('dialog', { name: 'Room Schedule Reassignment Details' })).toBeTruthy();
   });
 
-  it.each(['dean', 'vpaa'] as const)('combines both request types in the %s table and lists linked online sessions in transfer details', async stage => {
-    queue(stage);
+  it('combines both request types in the Dean table and lists linked online sessions in transfer details', async () => {
+    queue('dean');
     const details = await openTransfer();
     expect(screen.queryByRole('region', { name: 'Room schedule reassignment requests' })).toBeNull();
     expect(within(details).queryByRole('region', { name: 'Changes Summary' })).toBeNull();
@@ -669,7 +690,7 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(summary.textContent).toContain('1affected meeting');
     expect(summary.textContent).toContain('1linked online session');
     expect(within(summary).getByText('Information Technology')).toBeTruthy();
-    expect(within(summary).getByText(`Pending ${stage === 'dean' ? 'Dean' : 'VPAA'} Approval`)).toBeTruthy();
+    expect(within(summary).getByText('Pending Dean Approval')).toBeTruthy();
     expect(within(changes).getByText('PHYSICAL-CLASS')).toBeTruthy();
     expect(within(changes).getByText('Room changed')).toBeTruthy();
     expect(within(changes).getByText('R1')).toBeTruthy();
@@ -686,40 +707,68 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(screen.getByTestId('preview').textContent).toContain('canAct:true');
     fireEvent.click(screen.getByRole('button', { name: 'Preview approve' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm Approve' }));
-    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(`/departments/1/approve-by-${stage}`, { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken }));
+    await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith('/departments/1/approve-by-dean', { schedule_submission_id: 7, expected_active_semester_id: 1, review_token: reviewToken }));
     expect(mocks.confirm).not.toHaveBeenCalled();
     expect(mocks.apiPost).not.toHaveBeenCalledWith(expect.stringContaining('/room-recovery/'), expect.anything());
   });
 
-  it.each(['dean', 'vpaa'] as const)('confirms a %s transfer once and updates its shared status tab', async stage => {
-    const server = queue(stage);
+  it('applies a Dean-approved transfer once and opens the updated timetable', async () => {
+    const server = queue('dean');
     const details = await openTransfer();
     fireEvent.click(within(details).getByRole('button', { name: 'Approve' }));
     const confirmation = screen.getByRole('dialog', { name: 'Approve room schedule reassignment' });
-    if (stage === 'dean') expect(within(confirmation).getByText(/forward it to the VPAA.*remain unchanged/)).toBeTruthy();
+    expect(within(confirmation).getByText(/apply the schedule changes/)).toBeTruthy();
     expect(mocks.apiPost).not.toHaveBeenCalled();
-    mocks.apiPost.mockImplementation(async () => { server.requests = [transfer(stage === 'dean' ? 'pending_vpaa' : 'approved')]; return { data: { message: 'Approved.' } }; });
+    mocks.apiPost.mockImplementation(async () => { server.requests = [approvedTransferWithTimetable()]; return { data: { message: 'Approved.', status: 'approved', applied: true } }; });
     const approve = within(confirmation).getByRole('button', { name: 'Approve transfer' });
     fireEvent.click(approve); fireEvent.click(approve);
+    const timetable = within(await screen.findByRole('dialog', { name: 'Approved Room Reassignment Timetable' }));
+    expect(await timetable.findByText('R2')).toBeTruthy();
+    expect(timetable.getByText('R3')).toBeTruthy();
+    expect(timetable.getByText('3 meetings')).toBeTruthy();
+    expect(timetable.queryByRole('button', { name: /Approve|Reject/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Schedule Approved/ }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(timetable.getByRole('button', { name: 'Close preview' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.body.style.overflow).not.toBe('hidden'));
     await waitFor(() => expect(screen.getByRole('button', { name: /^Pending Approval/ }).textContent).toContain('1'));
     expect(mocks.apiPost).toHaveBeenCalledTimes(1);
     expect(mocks.apiPost).toHaveBeenCalledWith('/room-recovery/plans/transfer-1/approve', {});
-    fireEvent.click(screen.getByRole('button', { name: /^Schedule Approved/ }));
     await waitFor(() => expect(within(mainTable()).getByText('Room Schedule Reassignment')).toBeTruthy());
-    expect(within(mainTable()).getByText(stage === 'dean' ? 'Pending VPAA Approval' : 'Approved')).toBeTruthy();
+    expect(within(mainTable()).getByText('Approved')).toBeTruthy();
   });
 
-  it.each(['dean', 'vpaa'] as const)('requires a reason and moves a %s transfer into Rejected', async stage => {
-    const server = queue(stage);
+  it('retries loading the approved timetable without resubmitting the transfer decision', async () => {
+    queue('dean', [transfer('pending_dean')], '?room_transfer=transfer-1');
+    const details = within(await screen.findByRole('dialog', { name: 'Room Schedule Reassignment Details' }));
+    const getQueue = mocks.apiGet.getMockImplementation()!;
+    let canLoad = false;
+    mocks.apiGet.mockImplementation((url: string, options?: { params?: { plan_id?: string } }) => {
+      if (url !== '/room-recovery/transfers' || !options?.params?.plan_id) return getQueue(url, options);
+      return canLoad ? Promise.resolve({ data: { transfers: [approvedTransferWithTimetable()] } }) : Promise.reject(new Error('offline'));
+    });
+    mocks.apiPost.mockResolvedValue({ data: { message: 'Approved.', status: 'approved', applied: true } });
+    fireEvent.click(details.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve transfer' }));
+    const timetable = within(await screen.findByRole('dialog', { name: 'Approved Room Reassignment Timetable' }));
+    const retry = await timetable.findByRole('button', { name: 'Retry' });
+    canLoad = true;
+    fireEvent.click(retry);
+    expect(await timetable.findByText('R2')).toBeTruthy();
+    expect(mocks.apiPost).toHaveBeenCalledTimes(1);
+    fireEvent.click(timetable.getByRole('button', { name: 'Close preview' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('requires a reason and moves a transfer rejected by the Dean into Rejected', async () => {
+    const server = queue('dean');
     fireEvent.click(within(await openTransfer()).getByRole('button', { name: 'Reject' }));
     const confirmation = screen.getByRole('dialog', { name: 'Reject room schedule reassignment' });
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Reject transfer' }));
     expect(within(confirmation).getByRole('alert').textContent).toContain('reason is required');
     expect(mocks.apiPost).not.toHaveBeenCalled();
     fireEvent.change(within(confirmation).getByRole('textbox'), { target: { value: ' Keep the current room. ' } });
-    mocks.apiPost.mockImplementation(async () => { server.requests = [{ ...transfer(`rejected_by_${stage}`), rejection_reason: 'Keep the current room.' }]; return { data: { message: 'Rejected.' } }; });
+    mocks.apiPost.mockImplementation(async () => { server.requests = [{ ...transfer('rejected_by_dean'), rejection_reason: 'Keep the current room.' }]; return { data: { message: 'Rejected.' } }; });
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Reject transfer' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: /^Rejected/ }));
@@ -730,19 +779,26 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(mocks.apiPost).toHaveBeenCalledWith('/room-recovery/plans/transfer-1/reject', { reason: 'Keep the current room.' });
   });
 
-  it('uses existing pagination and resets it when filtering request types or departments', async () => {
-    queue('vpaa', Array.from({ length: 22 }, (_, index) => ({ ...transfer('pending_vpaa', `transfer-${index}`), department_id: index < 11 ? 1 : 2 })));
+  it('uses existing pagination and resets it when the Dean filters request types', async () => {
+    queue('dean', Array.from({ length: 22 }, (_, index) => transfer('pending_dean', `transfer-${index}`)));
     await waitFor(() => expect(within(mainTable()).getAllByRole('row')).toHaveLength(11));
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(screen.getByText('11-20')).toBeTruthy();
     fireEvent.change(screen.getByRole('combobox', { name: 'Request Type' }), { target: { value: 'room_transfer' } });
     expect(screen.getByText('1-10')).toBeTruthy();
     expect(within(mainTable()).queryByText('Schedule Approval')).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Department' }), { target: { value: '1' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '25' } });
-    await waitFor(() => expect(within(mainTable()).getAllByRole('row')).toHaveLength(12));
+    await waitFor(() => expect(within(mainTable()).getAllByRole('row')).toHaveLength(23));
     fireEvent.click(screen.getByRole('button', { name: 'Reset Filters' }));
     await waitFor(() => expect(within(mainTable()).getAllByRole('row')).toHaveLength(24));
+  });
+
+  it('keeps VPAA schedule approvals available when opening an old room reassignment link', async () => {
+    queue('vpaa', [transfer('pending_dean')], '?room_transfer=transfer-1');
+    expect(await within(await screen.findByRole('table', { name: 'Schedule submissions' })).findByText('Schedule Approval')).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'Room Schedule Reassignment' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Room Schedule Reassignment Details' })).toBeNull();
+    expect(mocks.apiGet).not.toHaveBeenCalledWith('/room-recovery/transfers', expect.anything());
   });
 
   it('opens notification-linked details and closing them does not reopen the modal', async () => {
@@ -771,14 +827,10 @@ describe('Unified schedule and room schedule reassignment approval queue', () =>
     expect(within(mainTable()).queryByText('Room Schedule Reassignment')).toBeNull();
   });
 
-  it('filters forwarded and finally approved room requests using the existing Status filter', async () => {
-    queue('dean', [transfer('pending_vpaa'), transfer('approved', 'approved-transfer')]);
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Schedule Approved/ }).textContent).toContain('2'));
+  it('lists Dean-approved room requests in the Approved tab', async () => {
+    queue('dean', [transfer('pending_dean'), transfer('approved', 'approved-transfer')]);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Schedule Approved/ }).textContent).toContain('1'));
     fireEvent.click(screen.getByRole('button', { name: /^Schedule Approved/ }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'approved_by_dean' } });
-    expect(within(mainTable()).getAllByRole('row')).toHaveLength(2);
-    expect(within(mainTable()).getByText('Pending VPAA Approval')).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'approved' } });
     expect(within(mainTable()).getAllByRole('row')).toHaveLength(2);
     expect(within(mainTable()).getByText('Approved')).toBeTruthy();
   });
@@ -888,12 +940,13 @@ describe.each(['dean', 'vpaa'] as const)('%s review lifecycle against a changing
   it('closes an open preview after a full recall and ignores a held approve callback', async () => {
     await openPreview();
     const heldCallback = mocks.preview!.onApprove;
+    expect(heldCallback).toBeDefined();
 
     server.queue = states.full();
     bumpLive();
     await waitFor(() => expect(screen.queryByTestId('preview')).toBeNull());
 
-    act(() => heldCallback());
+    act(() => heldCallback?.());
     expect(approveDialog()).toBeNull();
     expect(mocks.toastWarning).toHaveBeenCalledWith('Schedule Changed', expect.stringContaining('changed'));
     expect(mocks.apiPost).not.toHaveBeenCalled();

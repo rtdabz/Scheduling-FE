@@ -18,7 +18,7 @@ export default function RoomTransferChangesSummary({ request }: { request: RoomT
   const changes = roomTransferDetailChanges(request);
   const moved = roomTransferMovedCount(request);
   const online = changes.length - moved;
-  const vpaaDecided = request.status === 'approved' || request.status === 'rejected_by_vpaa';
+  const vpaaDecided = !request.dean_only && (request.status === 'approved' || request.status === 'rejected_by_vpaa');
   const StatusIcon = request.status.startsWith('pending_') ? Clock : request.status.startsWith('rejected_') ? XCircle : CheckCircle2;
   const facts = recorded([
     ['Department', request.department],

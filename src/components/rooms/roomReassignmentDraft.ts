@@ -35,13 +35,15 @@ export function writeRoomReassignmentDraft(key: string, draft: RoomReassignmentD
   }
 }
 
+export const requiredReassignmentRoomType = (schedule: RecoverySchedule) => schedule.required_room_type ?? schedule.meeting_type;
+
 export function reassignmentRoomOptions(rooms: RecoveryRoom[], schedules: RecoverySchedule[]) {
   const departmentId = schedules[0]?.department_id;
   const departmentRooms = departmentId != null && schedules.every(row => row.department_id === departmentId)
     ? rooms.filter(room => room.department_id === departmentId && room.status === 'available')
     : [];
   const compatibleRoomIds = new Set(departmentRooms
-    .filter(room => schedules.every(schedule => (schedule.required_room_type ?? schedule.meeting_type) === room.room_type))
+    .filter(room => schedules.every(schedule => requiredReassignmentRoomType(schedule) === room.room_type))
     .map(room => room.id));
   return { departmentRooms, compatibleRoomIds };
 }

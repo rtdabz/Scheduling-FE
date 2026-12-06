@@ -61,7 +61,7 @@ const scheduleSignature = (items: ScheduleItem[]): string =>
       [
         item.id, item.dayIndex, item.startSlot, item.durationSlots,
         item.roomId, item.sectionId, item.courseId || item.subjectId,
-        item.facultyId ?? "", item.status, item.mode,
+        item.facultyId ?? "", item.proBono, item.status, item.mode,
         item.instructorAssignmentVisible,
       ].join("|"),
     )
@@ -71,6 +71,7 @@ const scheduleSignature = (items: ScheduleItem[]): string =>
 import { isCustomDayPattern, relocatedPairPattern, requiredRoomTypeForMeeting, useConflict } from "./useConflict";
 import { useDragDrop } from "./useDragDrop";
 import { useToast } from "../../../../context/ToastContext";
+import { withProBonoConfirmation } from "../../../../lib/proBonoConfirmation";
 import api from "../../../../lib/api";
 import { EDITABLE_STATUSES } from "../../../../lib/scheduleStatuses";
 import { fetchConflicts, fetchResolvedConflicts, resolvedScheduleIds } from "../../../../lib/conflicts";
@@ -1985,11 +1986,17 @@ export const useScheduler = () => {
         .slice(targetDays.length)
         .map((schedule) => Number(schedule.id));
 
-      const response = await api.post<AtomicScheduleResponse>('/schedules/batch', {
-        expected_active_semester_id: activeSemester.id,
-        operations,
-        delete_ids: deleteIds
-      });
+      const response = await withProBonoConfirmation(confirm, (confirmation) =>
+        api.post<AtomicScheduleResponse>('/schedules/batch', {
+          expected_active_semester_id: activeSemester.id,
+          operations,
+          delete_ids: deleteIds,
+          ...confirmation,
+        }));
+      if (!response) {
+        shouldCloseModal = false;
+        return;
+      }
       const savedScheduleRecords = response.data.schedules ?? [];
       const deletedScheduleRecordIds = response.data.deleted_schedule_ids ?? [];
       const resolvedConflictCount = response.data.resolved_conflicts?.length ?? 0;
@@ -2060,7 +2067,7 @@ export const useScheduler = () => {
         toast.error("Operation Failed", "Could not save the schedule to the database.");
       }
       shouldCloseModal = false;
-
+    } finally {
       const restore: ManualSchedulingSettings | null = placementSaved ? null : settingsBeforePlacement;
       if (restore !== null) {
         try {
@@ -2076,7 +2083,6 @@ export const useScheduler = () => {
           );
         }
       }
-    } finally {
       setIsModalLoading(false);
       if (shouldCloseModal) {
         setDropContext(null);
@@ -2532,6 +2538,7 @@ export const useScheduler = () => {
   type FacultyMutationOutcome =
     | { status: "ok"; schedules: ScheduleItem[] }
     | { status: "restricted"; message: string }
+    | { status: "cancelled" }
     | { status: "resynced" }
     | { status: "failed"; message: string };
 
@@ -2560,12 +2567,14 @@ export const useScheduler = () => {
       const faculty_id = facultyId === null ? null : Number(facultyId);
       const expected_active_semester_id = activeSemester?.id;
       // Delegated classes use teaching-department permissions; ordinary local edits retain their history path.
-      const response = delegated
-        ? await api.patch<FacultyAssignResponse>("/schedules/batch-faculty", {
+      const response = await withProBonoConfirmation(confirm, (confirmation) => delegated
+        ? api.patch<FacultyAssignResponse>("/schedules/batch-faculty", {
           assignments: [{ schedule_ids: [Number(slotId)], faculty_id }],
           expected_active_semester_id,
+          ...confirmation,
         })
-        : await api.put<FacultyAssignResponse>(`/schedules/${slotId}`, { faculty_id, expected_active_semester_id });
+        : api.put<FacultyAssignResponse>(`/schedules/${slotId}`, { faculty_id, expected_active_semester_id, ...confirmation }));
+      if (!response) return { status: "cancelled" };
       const resData = response.data;
       const rawList: ApiScheduleRecord[] = resData.schedules
         ?? (resData.schedule ? [resData.schedule] : (resData.id ? [resData as ApiScheduleRecord] : []));
@@ -2612,7 +2621,7 @@ export const useScheduler = () => {
         setPopupValidationError(outcome.message);
         return;
       }
-      if (outcome.status === "resynced") return;
+      if (outcome.status === "resynced" || outcome.status === "cancelled") return;
       if (outcome.status === "failed") {
         toast.error(facultyFailureTitle(facultyId), outcome.message);
       } else {
@@ -2724,13 +2733,16 @@ export const useScheduler = () => {
         }
       }
 
-      const response = await api.patch<{ schedules?: ApiScheduleRecord[]; schedules_updated?: number }>("/schedules/batch-faculty", {
-        expected_active_semester_id: activeSemester?.id,
-        assignments: assignments.map((assignment) => ({
-          schedule_ids: assignment.scheduleIds.map(Number),
-          faculty_id: Number(assignment.facultyId),
-        })),
-      });
+      const response = await withProBonoConfirmation(confirm, (confirmation) =>
+        api.patch<{ schedules?: ApiScheduleRecord[]; schedules_updated?: number }>("/schedules/batch-faculty", {
+          expected_active_semester_id: activeSemester?.id,
+          assignments: assignments.map((assignment) => ({
+            schedule_ids: assignment.scheduleIds.map(Number),
+            faculty_id: Number(assignment.facultyId),
+          })),
+          ...confirmation,
+        }));
+      if (!response) return false;
 
       const assignedCount = response.data.schedules_updated ?? assignments.reduce((total, assignment) => total + assignment.scheduleIds.length, 0);
 

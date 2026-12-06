@@ -100,6 +100,13 @@ from the instructor's designations. Users with access to instructor records can
 still view teaching loads and history. Availability editing follows the
 existing instructor-assignment permissions.
 
+The regular teaching limit is the instructor’s basic load plus permitted
+overload. Assignments that reach the limit can be saved directly. One final
+course may exceed the limit by up to two units, with explicit confirmation.
+That course is marked Pro-Bono and blocks further assignments while it remains
+assigned. For a batch, only its last new course for the instructor may exceed
+the limit.
+
 ## Academic period in live views and reports
 
 The Master Calendar, Sections, approval badge, and Department Management section
@@ -181,13 +188,17 @@ the action commits; a delivery failure never changes the action's response.
 Closing a room changes its availability institution-wide. Only bookings in the active
 period and enabled upcoming periods that have not ended are moved online for reassignment.
 Past and archived timetables keep their recorded room assignments.
+In **Reassign Room Schedule**, the **Laboratory** and **Lecture** checkboxes filter
+the list and check matching eligible schedules, up to 30 total. Unchecking a type
+removes its schedules from the selection. With both filters unchecked, the list
+shows all room types.
 **Find suitable rooms** searches at each class's scheduled day and time. It applies
 validated replacements to eligible drafts automatically and shows the assigned
 room in the schedule table. Each search checks the current room inventory, considers
 recently added or updated department rooms first, and lists other suitable rooms
 once, even when the batch proposes a different room. The search
 excludes rooms already claimed for that time by pending transfers. Submitted classes
-show a proposed room and follow Dean and VPAA approval. Classes in **Reassignment**
+show a proposed room that takes effect when the department Dean approves it. Classes in **Reassignment**
 can use this workflow for a room change at their original day and time, with their
 assigned instructor and schedule stage retained. The **Transfer** action
 refreshes the rooms assigned to the classes’ department. **Preview transfer** checks
@@ -887,7 +898,7 @@ Implemented from [curriculum_document_import_plan](curriculum_document_import_pl
 - Credits stay in whole units (the course schema is integer); fractional credits are rejected. New courses store credits in the legacy `lecture_hours`/`lab_hours`/`units` fields exactly as manual encoding does, so scheduling behaves identically. Per-placement minutes are frozen from the department's rates (`lecture_minutes = lec × rate`, `laboratory_minutes = lab × rate`; total credits are independent of minutes).
 - The scheduler still uses the legacy 60/180 minutes-per-unit derivation. Saving other rates is allowed, but every import under them must acknowledge that the recorded minutes are not yet used for scheduling.
 - A row describing total hours (for example `Practicum (486 hours)`) must have an explicit basis: `weekly` from credits, or `total_hours` (no weekly minutes). Both require review. Weekly hours are never inferred from total hours. The scheduler does not yet honour `total_hours`; such a course would still be scheduled from its credits, so it should not be scheduled until a supported basis exists.
-- **Import Curriculum** opens classification rules before file upload. The department Secretary or Director can edit the rules and conversion rates. Other `curriculum.manage` holders can review them and continue with the existing settings. The department office can still save settings when every program has a Program Head. In that case Program Heads handle imports. **Import settings** reopens the settings during the import. Saving replaces rates and rules atomically with an expected revision and rejects duplicate normalized values within each match type. Confirmation applies when a longer prefix sets a different category from a shorter prefix. Saving refreshes rule-based categories and default class hours in the current draft. Manual categories and custom rates take precedence. The server checks the current settings when users validate on **Review and import** and again when they confirm the import.
+- **Import Curriculum** opens classification rules before file upload. The department Secretary and Program Heads can edit the shared department rules and conversion rates. Directors can review the settings and continue if they have a program they can import into. When every program has a Program Head, the Secretary can still save settings and Program Heads handle the imports. **Import settings** reopens the settings during the import. Saving replaces rates and rules atomically with an expected revision and rejects duplicate normalized values within each match type. Confirmation applies when a longer prefix sets a different category from a shorter prefix. Saving refreshes rule-based categories and default class hours in the current draft. Manual categories and custom rates take precedence. The server checks the current settings when users validate on **Review and import** and again when they confirm the import.
 - Commit reruns authorization and validation inside one transaction with the department row locked, rejects a changed settings revision or a changed draft/catalog fingerprint (409), and rolls back everything on any failure. A repeated `request_key` with the same body returns the recorded outcome; with a different body it conflicts.
 
 ## Person names: title and credentials

@@ -189,6 +189,7 @@ export const mapApiScheduleToItem = (item: ApiScheduleRecord): ScheduleItem => {
       ? String(item.faculty_id ?? item.faculty?.id)
       : null,
     facultyAssignmentDone: Boolean(item.faculty_assignment_done),
+    proBono: Boolean(item.pro_bono && (item.faculty_id ?? item.faculty?.id) != null),
     instructorAssignmentVisible: item.instructor_assignment_visible,
     delegationReturnedFromDepartmentId: item.delegation_returned_from_department_id ?? null,
     sectionTeachingDepartmentId: item.section_teaching_department_id ?? null,
@@ -301,6 +302,8 @@ export const mapApiFaculty = (f: InitialDataResponse["faculties"][number]): Facu
   deloadUnits: numberOrUndefined(f.deload_units),
   overloadUnits: numberOrUndefined(f.overload_units),
   assignedUnits: numberOrUndefined(f.assigned_units),
+  staffingAssignedUnits: numberOrUndefined(f.staffing_assigned_units),
+  hasConfirmedProBono: f.has_confirmed_pro_bono,
   requiredUnits: numberOrUndefined(f.required_units),
   unitCeiling: numberOrUndefined(f.unit_ceiling),
   status: f.status,

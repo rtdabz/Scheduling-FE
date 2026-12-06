@@ -13,7 +13,7 @@ export function RoomReassignBadge({ activity }: { activity?: RoomReassignmentAct
   if (!activity || (activity.needs === 0 && activity.pending === 0)) return null;
   const detail = [
     activity.needs > 0 && `${classCount(activity.needs)} need a replacement room`,
-    activity.pending > 0 && `${classCount(activity.pending)} awaiting Dean or VPAA approval`,
+    activity.pending > 0 && `${classCount(activity.pending)} awaiting Dean approval`,
   ].filter(Boolean).join(' · ');
   return (
     <span
