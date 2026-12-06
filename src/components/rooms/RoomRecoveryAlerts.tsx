@@ -5,7 +5,7 @@ import { getRecovery, recoveryError, recoveryLink, type RecoveryData } from '../
 import { useLiveRevision } from '../../hooks/useLiveRefresh';
 import { buttonClass } from '../ui/buttonStyles';
 
-export default function RoomRecoveryAlerts({ onReview }: { onReview?: () => void } = {}) {
+export default function RoomRecoveryAlerts({ compact = false, onReview }: { compact?: boolean; onReview?: () => void } = {}) {
   const [result, setResult] = useState<{ periodRevision: number; data: RecoveryData } | null>(null);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -29,6 +29,22 @@ export default function RoomRecoveryAlerts({ onReview }: { onReview?: () => void
       {error} <button type="button" onClick={() => setRefresh(v => v + 1)} className="underline">Retry</button>
     </p>
   );
+  if (compact) {
+    return <>
+      {retry}
+      {needsAttention && (
+        <section className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#F5A623]/40 bg-white px-3 py-2 sm:px-4" aria-label="Room and Laboratory Alerts">
+          <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold leading-5 text-[#5A1220]">
+            <AlertTriangle size={18} className="shrink-0 text-amber-700" aria-hidden="true" />
+            Room and Laboratory Alerts
+          </h2>
+          <Link to={recoveryLink(undefined, data.semester_id)} className={buttonClass({ variant: 'secondary' })}>
+            View All <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </section>
+      )}
+    </>;
+  }
   if (onReview) {
     const count = data?.pending_count ?? new Set(data?.cases.flatMap(item => item.schedule_ids)).size;
     return <>

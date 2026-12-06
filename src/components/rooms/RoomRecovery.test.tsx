@@ -707,6 +707,7 @@ describe('Room recovery workflow', () => {
     const link = await screen.findByText('Review affected schedules');
     expect(link.getAttribute('href')).toBe('/secretary/facilities?recovery=2&recovery_semester=1');
     expect(screen.getByText(/Lab 1: 1 meeting/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Room and Laboratory Alerts' })).toBeNull();
   });
 
   it('hides the alert banner until issues need attention and hides it again when resolved', async () => {

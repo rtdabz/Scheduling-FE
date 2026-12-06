@@ -547,7 +547,7 @@ export default function SecretaryDashboardPage({ role = 'secretary' }: Secretary
   }
 
   return <div id="dashboard-overview" className="space-y-4 pb-8 text-text">
-    {canViewSchedules && <RoomRecoveryAlerts />}
+    {canViewSchedules && <RoomRecoveryAlerts compact />}
     {(loadError || statusError) && <div className={`flex flex-wrap items-center gap-3 rounded-xl px-4 py-3 text-[13px] font-medium text-stage-warnText ${BANDS.warn}`}>
       <AlertTriangle className="h-4 w-4 shrink-0"/>
       <span className="flex-1">{loadError || statusError}</span>
