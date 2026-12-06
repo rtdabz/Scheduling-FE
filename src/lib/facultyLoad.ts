@@ -41,8 +41,7 @@ export const proBonoStatusOf = (assignedUnits: number, ceiling: number, incoming
   if (assignedUnits > ceiling) return 'beyond_ceiling';
   if (incomingUnits <= 0 || projected < ceiling) return 'within';
   if (projected === ceiling) return 'pro_bono';
-  if (projected - ceiling <= 2) return 'confirm_pro_bono';
-  return 'beyond_ceiling';
+  return assignedUnits < ceiling ? 'confirm_pro_bono' : 'beyond_ceiling';
 };
 
 export const isFacultyLoadBlocked = (status?: ProBonoStatus): boolean =>

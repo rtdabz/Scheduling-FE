@@ -61,11 +61,13 @@ describe('loadTierLabel', () => {
 });
 
 describe('proBonoStatusOf', () => {
-  it('marks an exact fit and requires confirmation for one final class within two units', () => {
+  it('marks an exact fit and uses the final course units when crossing the limit', () => {
     expect(proBonoStatusOf(33, 36, 3)).toBe('pro_bono');
     expect(proBonoStatusOf(34, 36, 3)).toBe('confirm_pro_bono');
     expect(proBonoStatusOf(35, 36, 3)).toBe('confirm_pro_bono');
-    expect(proBonoStatusOf(36, 36, 2)).toBe('confirm_pro_bono');
+    expect(proBonoStatusOf(35, 36, 4)).toBe('confirm_pro_bono');
+    expect(proBonoStatusOf(34, 36, 6)).toBe('confirm_pro_bono');
+    expect(proBonoStatusOf(36, 36, 2)).toBe('beyond_ceiling');
     expect(proBonoStatusOf(37, 36, 3)).toBe('beyond_ceiling');
     expect(proBonoStatusOf(36, 36, 3)).toBe('beyond_ceiling');
     expect(proBonoStatusOf(30, 36, 3, true)).toBe('pro_bono_used');

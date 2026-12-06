@@ -102,11 +102,13 @@ still view teaching loads and history. Availability editing follows the
 existing instructor-assignment permissions.
 
 The regular teaching limit is the instructor’s basic load plus permitted
-overload. Assignments that reach the limit can be saved directly. One final
-course may exceed the limit by up to two units, with explicit confirmation.
-That course is marked Pro-Bono and blocks further assignments while it remains
-assigned. For a batch, only its last new course for the instructor may exceed
-the limit.
+overload. Assignments that reach the limit can be saved directly. Once an
+instructor reaches the limit, further courses that add units are blocked.
+While the load is below the limit, one final course can cross it by the portion
+of its units that exceeds the remaining capacity. Saving that course requires
+explicit confirmation and marks it as Pro-Bono. It blocks further assignments
+while it remains assigned. For a batch that exceeds the limit, the load before
+its last new course must be below the limit.
 
 ## Academic period in live views and reports
 
