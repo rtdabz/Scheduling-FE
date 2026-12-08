@@ -250,11 +250,11 @@ function Hero() {
             Tagoloan Community College
           </p>
           <h1 className="animate-fadeInUp mt-6 font-display text-4xl font-bold leading-[1.1] text-white drop-shadow-md sm:text-5xl xl:text-6xl">
-            <span className="block">Smarter Academic Scheduling.</span>
+            <span className="block">Simpler Academic Scheduling.</span>
             <span className="block text-accent-light">Better Campus Coordination.</span>
           </h1>
           <p className="animate-fadeInUp mx-auto mt-6 max-w-xl text-base leading-relaxed text-[#E8D5C4] sm:text-lg lg:mx-0">
-            An intelligent academic scheduling platform designed to simplify schedule management, identify conflicts, and provide informed scheduling recommendations for Tagoloan Community College.
+            TCCSched uses Rule-Based Logic to detect scheduling conflicts and a CSP (Constraint Satisfaction Problem) solver to find valid rooms and time slots when generating class schedules.
           </p>
           <div className="animate-fadeInUp mt-9 flex flex-col items-center gap-3 sm:flex-row sm:justify-center lg:justify-start">
             <GetStartedButton className="w-full sm:w-auto" />
@@ -590,7 +590,7 @@ function Team() {
           <SectionHeading
             eyebrow="Behind the System"
             title="Meet the Team Behind TCCSched"
-            description="Behind every feature and solution is a team working together through collaboration, creativity, and dedication. Meet the people behind TCCSched who helped bring an intelligent academic scheduling platform to life."
+            description="Behind every feature and solution is a team working together through collaboration, creativity, and dedication. Meet the people behind TCCSched who helped bring the academic scheduling platform to life."
           />
         </Reveal>
 
@@ -639,7 +639,7 @@ function FinalCta() {
       <div className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-[min(42rem,90vw)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/15 blur-3xl" aria-hidden="true" />
       <Reveal className="relative mx-auto max-w-3xl px-4 text-center sm:px-6">
         <h2 className="font-display text-3xl font-bold leading-tight text-white sm:text-5xl">Ready to Simplify Academic Scheduling?</h2>
-        <p className="mx-auto mt-5 max-w-xl text-lg text-[#E8D5C4]">Experience a more organized and intelligent approach to academic scheduling with TCCSched.</p>
+        <p className="mx-auto mt-5 max-w-xl text-lg text-[#E8D5C4]">Organize class timetables and resolve scheduling conflicts with TCCSched.</p>
         <GetStartedButton size="lg" className="mt-10 w-full sm:w-auto" />
         <p className="mt-5 text-sm text-[#E8D5C4]">For authorized Tagoloan Community College personnel.</p>
       </Reveal>

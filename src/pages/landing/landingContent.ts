@@ -167,18 +167,18 @@ export interface Feature {
 export const FEATURES: Feature[] = [
   {
     icon: CalendarCog,
-    title: 'Intelligent Academic Scheduling',
+    title: 'Academic Schedule Planning',
     description: 'Plan section timetables from curriculum, courses, rooms and instructor assignments in a single guided workspace.',
   },
   {
     icon: ShieldAlert,
     title: 'Rule-Based Conflict Detection',
-    description: 'Overlapping rooms, instructors and sections are detected against defined scheduling rules before a schedule is submitted.',
+    description: 'Rule-Based Logic checks for room, instructor and section conflicts before a schedule is submitted.',
   },
   {
     icon: Sparkles,
-    title: 'CSP-Based Recommendations',
-    description: 'A constraint satisfaction solver suggests valid rooms and time slots, so offices start from options that already fit.',
+    title: 'CSP-Based Schedule Generation',
+    description: 'The CSP solver finds room and time-slot combinations that satisfy requirements such as room type and availability.',
   },
   {
     icon: CalendarRange,
@@ -206,7 +206,7 @@ export interface Step {
 export const STEPS: Step[] = [
   { icon: ListChecks, title: 'Prepare scheduling information', description: 'Set up curriculum, courses, sections, rooms and instructor assignments for the semester.' },
   { icon: ClipboardCheck, title: 'Validate requirements', description: 'Check each section against required hours, room types and instructor availability.' },
-  { icon: Sparkles, title: 'Generate recommendations', description: 'Let the solver propose placements that satisfy the scheduling constraints.' },
+  { icon: Sparkles, title: 'Generate recommendations', description: 'Get suggested rooms and time slots that fit the scheduling constraints.' },
   { icon: ShieldAlert, title: 'Review and resolve conflicts', description: 'Inspect flagged overlaps and adjust rooms, times or instructors before submitting.' },
   { icon: FileCheck2, title: 'Submit and approve', description: 'Submit to the Dean for review, then to the VPAA for final approval and publication.' },
 ];
