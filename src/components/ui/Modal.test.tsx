@@ -89,3 +89,21 @@ describe('Modal focus management', () => {
     expect(screen.getByText('Hidden helper').parentElement?.className).toContain('relative');
   });
 });
+
+it('keeps the page scroll locked until the last open modal closes', () => {
+  const dialogs = (parentOpen: boolean, childOpen: boolean) => (
+    <>
+      <Modal isOpen={parentOpen} onClose={vi.fn()} title="Parent"><p>Parent content</p></Modal>
+      <Modal isOpen={childOpen} onClose={vi.fn()} title="Child"><p>Child content</p></Modal>
+    </>
+  );
+  const root = document.documentElement;
+  const view = render(dialogs(true, true));
+  expect(root.classList.contains('modal-scroll-locked')).toBe(true);
+
+  view.rerender(dialogs(true, false));
+  expect(root.classList.contains('modal-scroll-locked')).toBe(true);
+
+  view.rerender(dialogs(false, false));
+  expect(root.classList.contains('modal-scroll-locked')).toBe(false);
+});

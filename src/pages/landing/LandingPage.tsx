@@ -9,6 +9,7 @@ import {
   ADVISER,
   FEATURES,
   LOGIN_PATH,
+  MENTOR,
   NAV_LINKS,
   ROLES,
   SCREENSHOTS,
@@ -546,7 +547,7 @@ function TeamProfileModal({ member, onClose }: { member: TeamMember | null; onCl
   }, [closing, onClose]);
 
   if (!member) return null;
-  const isAdviser = member === ADVISER;
+  const roleHeading = member === ADVISER || member === MENTOR ? 'Role in the project' : 'Responsibilities';
 
   return (
     <Modal
@@ -558,11 +559,12 @@ function TeamProfileModal({ member, onClose }: { member: TeamMember | null; onCl
       closeLabel="Close profile"
       headerClassName="bg-gradient-to-r from-[#640d14] via-[#4e0a10] to-[#36060b]"
       titleClassName="font-display text-xl font-bold leading-tight text-white"
-      className={`transition-[opacity,transform] duration-150 ease-out ${closing ? 'scale-[0.97] opacity-0' : 'motion-safe:animate-modalIn'}`}
+      className={`my-auto transition-[opacity,transform] duration-150 ease-out ${closing ? 'scale-[0.97] opacity-0' : 'motion-safe:animate-modalIn'}`}
+      bodyClassName="overscroll-y-contain"
     >
       <div className="space-y-5 p-5 empty:hidden sm:p-6">
         {member.responsibilities && member.responsibilities.length > 0 && (
-          <ProfileSection title={isAdviser ? 'Role in the project' : 'Responsibilities'}>
+          <ProfileSection title={roleHeading}>
             <ul className="space-y-2">
               {member.responsibilities.map((item) => (
                 <li key={item} className="flex gap-2.5">
@@ -590,7 +592,7 @@ function Team() {
 
   return (
     <section id="team" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
-      <div className="mx-auto max-w-[1600px] px-4 sm:px-6">
+      <div className="mx-auto max-w-[1400px] px-4 sm:px-6">
         <Reveal>
           <SectionHeading
             eyebrow="Behind the System"
@@ -600,11 +602,17 @@ function Team() {
         </Reveal>
 
         <Reveal className="mt-14">
-          <article className="relative mx-auto max-w-xl cursor-pointer rounded-3xl border border-accent/40 bg-white p-6 text-center shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:p-7">
-            <span className="inline-flex rounded-full bg-primary px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-accent-light">{ADVISER.role}</span>
-            <h3 className="mt-3 font-display text-2xl font-bold leading-tight text-text">{ADVISER.name}</h3>
-            <ViewProfileButton member={ADVISER} onOpen={setSelected} />
-          </article>
+          <ul className="mx-auto grid max-w-xl gap-4 sm:max-w-4xl sm:grid-cols-2 sm:gap-5">
+            {[ADVISER, MENTOR].map((member) => (
+              <li key={member.role}>
+                <article className="relative h-full cursor-pointer rounded-3xl border border-accent/40 bg-white p-6 text-center shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:p-7">
+                  <span className="inline-flex rounded-full bg-primary px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-accent-light">{member.role}</span>
+                  <h3 className="mt-3 font-display text-2xl font-bold leading-tight text-text">{member.name}</h3>
+                  <ViewProfileButton member={member} onOpen={setSelected} />
+                </article>
+              </li>
+            ))}
+          </ul>
         </Reveal>
 
         <div className="mx-auto mt-12 flex max-w-xs items-center gap-3" aria-hidden="true">
@@ -613,12 +621,12 @@ function Team() {
           <span className="h-px flex-1 bg-border" />
         </div>
 
-        <ul className="mx-auto mt-8 flex max-w-md flex-wrap justify-center gap-3 sm:max-w-xl sm:gap-4 lg:max-w-5xl min-[1600px]:max-w-none min-[1600px]:gap-3">
+        <ul className="mx-auto mt-8 grid max-w-md grid-cols-1 gap-3 sm:max-w-2xl sm:grid-cols-2 sm:gap-4 lg:max-w-4xl lg:grid-cols-3 min-[1400px]:max-w-none min-[1400px]:grid-cols-6 min-[1400px]:gap-3">
           {TEAM.map((member, index) => (
-            <li key={member.role} className="w-full sm:w-64 lg:w-56 min-[1600px]:w-52">
+            <li key={member.role}>
               <Reveal delay={index * 60} className="h-full">
-                <article className="relative flex h-full cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-border bg-white px-3 py-4 text-center shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 min-[1600px]:px-2.5">
-                  <h3 className="font-display text-[15px] font-bold leading-snug text-text sm:text-base min-[1600px]:text-sm min-[1600px]:tracking-tight">
+                <article className="relative flex h-full cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-border bg-white px-3 py-4 text-center shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 min-[1400px]:px-2.5">
+                  <h3 className="font-display text-[15px] font-bold leading-snug text-text sm:text-base min-[1400px]:text-sm min-[1400px]:tracking-tight">
                     {member.name}
                   </h3>
                   <p className="rounded-full bg-primary/[0.07] px-2 py-0.5 text-xs font-semibold text-primary">{member.role}</p>

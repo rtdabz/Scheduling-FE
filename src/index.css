@@ -63,6 +63,12 @@
     overflow-x: hidden;
   }
 
+  html.modal-scroll-locked,
+  html.modal-scroll-locked body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   img, svg, video, canvas { max-width: 100%; }
   button, input, select, textarea { max-width: 100%; }
 

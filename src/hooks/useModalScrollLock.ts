@@ -1,17 +1,16 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 
 let openModalCount = 0;
-let originalBodyOverflow = '';
 
 export function useModalScrollLock(open: boolean) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
+    const root = document.documentElement;
     if (openModalCount++ === 0) {
-      originalBodyOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
+      root.classList.add('modal-scroll-locked');
     }
     return () => {
-      if (--openModalCount === 0) document.body.style.overflow = originalBodyOverflow;
+      if (--openModalCount === 0) root.classList.remove('modal-scroll-locked');
     };
   }, [open]);
 }

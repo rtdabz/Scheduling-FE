@@ -258,7 +258,7 @@ export interface TeamMember {
   linkedin?: string;
 }
 
-/** Shown on its own, above the development team. */
+/** Shown above the development team. */
 export const ADVISER: TeamMember = {
   name: 'Kay Rejoice C. Waga',
   role: 'Project Adviser',
@@ -266,6 +266,11 @@ export const ADVISER: TeamMember = {
     'Guides the team, reviews their progress, and asks to see the demo right after someone says, "Trust me, it works."',
   ],
   contribution: 'Helped shape TCCSched into a scheduling system the team could build and defend. Every time the team called a feature "self-explanatory," she asked them to explain it.',
+};
+
+export const MENTOR: TeamMember = {
+  name: 'Kent Russell Casiño',
+  role: 'Project Mentor',
 };
 
 /** Preserve the team's display order and the spelling and initials they provided. */
@@ -277,10 +282,6 @@ export const TEAM: TeamMember[] = [
       'Overthinking project decisions, pretending everything is under control, and reminding everyone about deadlines while silently questioning his life choices.',
     ],
     contribution: 'Provided emotional support to the team through dark aesthetics, questionable decisions, and the occasional "kaya pa ba?" while making sure the project actually gets done.',
-  },
-  {
-    name: 'Kent Russel Casiño',
-    role: 'Project Mentor',
   },
   {
     name: 'Bacarro, Rexyl Ann A.',
