@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, ExternalLink, LogIn, Mail, Menu, X } from 'lucide-react';
 import Modal from '../../components/ui/Modal';
@@ -55,7 +55,7 @@ function Reveal({ children, className = '', delay = 0 }: { children: ReactNode; 
     <div
       ref={ref}
       style={{ transitionDelay: shown ? `${delay}ms` : undefined }}
-      className={`transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${shown ? 'translate-y-0 opacity-100' : 'translate-y-5 opacity-0'} print:translate-y-0 print:opacity-100 ${className}`}
+      className={`motion-safe:transition-[opacity,transform] motion-safe:duration-700 motion-safe:ease-[cubic-bezier(0.16,1,0.3,1)] ${shown ? 'opacity-100' : 'motion-safe:translate-y-5 motion-safe:opacity-0'} motion-safe:focus-within:translate-y-0 motion-safe:focus-within:opacity-100 motion-safe:focus-within:transition-none print:!transform-none print:!opacity-100 ${className}`}
     >
       {children}
     </div>
@@ -79,7 +79,7 @@ function GetStartedButton({ className = '', size = 'md' }: { className?: string;
 function SectionHeading({ eyebrow, title, description, invert = false }: { eyebrow: string; title: string; description?: string; invert?: boolean }) {
   return (
     <div className="mx-auto max-w-2xl text-center">
-      <p className={`text-xs font-bold uppercase tracking-[0.18em] ${invert ? 'text-accent-light' : 'text-accent'}`}>{eyebrow}</p>
+      <p className={`text-xs font-bold uppercase tracking-[0.18em] ${invert ? 'text-accent-light' : 'text-accent-dark'}`}>{eyebrow}</p>
       <h2 className={`mt-3 font-display text-3xl font-bold leading-tight sm:text-4xl ${invert ? 'text-white' : 'text-text'}`}>{title}</h2>
       {description && <p className={`mt-4 text-base leading-relaxed ${invert ? 'text-[#E8D5C4]' : 'text-muted'}`}>{description}</p>}
     </div>
@@ -125,6 +125,7 @@ function NavBar() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [activeId, setActiveId] = useState(NAV_SECTION_IDS[0]);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let frame = 0;
@@ -154,7 +155,12 @@ function NavBar() {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpen(false);
+      menuButtonRef.current?.focus({ preventScroll: true });
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
@@ -192,7 +198,9 @@ function NavBar() {
             <LogIn className="h-4 w-4" aria-hidden="true" /> Login
           </Link>
           <button
+            ref={menuButtonRef}
             type="button"
+            data-repeatable-click
             onClick={() => setOpen((value) => !value)}
             aria-expanded={open}
             aria-controls="landing-mobile-nav"
@@ -205,7 +213,7 @@ function NavBar() {
       </nav>
 
       {open && (
-        <div id="landing-mobile-nav" className="animate-dropdownIn border-t border-white/10 px-4 pb-5 pt-2 lg:hidden">
+        <nav id="landing-mobile-nav" aria-label="Mobile" className="max-h-[calc(100dvh-4rem-1px)] overflow-y-auto overscroll-y-contain border-t border-white/10 px-4 pb-5 pt-2 motion-safe:animate-dropdownIn lg:hidden">
           <ul className="space-y-1">
             {NAV_LINKS.map((link) => (
               <li key={link.href}>
@@ -220,10 +228,10 @@ function NavBar() {
               </li>
             ))}
           </ul>
-          <Link to={LOGIN_PATH} className="mt-3 flex h-11 items-center justify-center gap-2 rounded-xl border border-white/25 text-sm font-semibold text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+          <Link to={LOGIN_PATH} className="mt-3 flex h-11 items-center justify-center gap-2 rounded-xl border border-white/25 text-sm font-semibold text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:hidden">
             <LogIn className="h-4 w-4" aria-hidden="true" /> Login
           </Link>
-        </div>
+        </nav>
       )}
     </header>
   );
@@ -242,29 +250,29 @@ function CampusBackdrop({ priority = false }: { priority?: boolean }) {
 
 function Hero() {
   return (
-    <section id="home" className="relative scroll-mt-16 overflow-hidden bg-[#4e0a10] pb-24 pt-32 sm:pt-36 lg:pb-32">
+    <section id="home" tabIndex={-1} className="relative scroll-mt-16 overflow-hidden bg-[#4e0a10] pb-24 pt-32 focus:outline-none sm:pt-36 lg:pb-32">
       <CampusBackdrop priority />
       <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-4 sm:px-6 lg:grid-cols-[1fr_1.15fr] lg:px-8">
         <div className="text-center lg:text-left">
-          <p className="animate-fadeInUp inline-flex items-center gap-2 rounded-full border border-accent/30 bg-[#5A1220]/60 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-[#E8D5C4] backdrop-blur-sm">
+          <p className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-[#5A1220]/60 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-[#E8D5C4] backdrop-blur-sm motion-safe:animate-fadeInUp">
             Tagoloan Community College
           </p>
-          <h1 className="animate-fadeInUp mt-6 font-display text-4xl font-bold leading-[1.1] text-white drop-shadow-md sm:text-5xl xl:text-6xl">
+          <h1 className="mt-6 font-display text-4xl font-bold leading-[1.1] text-white drop-shadow-md motion-safe:animate-fadeInUp sm:text-5xl xl:text-6xl">
             <span className="block">Simpler Academic Scheduling.</span>
             <span className="block text-accent-light">Better Campus Coordination.</span>
           </h1>
-          <p className="animate-fadeInUp mx-auto mt-6 max-w-xl text-base leading-relaxed text-[#E8D5C4] sm:text-lg lg:mx-0">
+          <p className="mx-auto mt-6 max-w-xl text-base leading-relaxed text-[#E8D5C4] motion-safe:animate-fadeInUp sm:text-lg lg:mx-0">
             TCCSched uses Rule-Based Logic to detect scheduling conflicts and a CSP (Constraint Satisfaction Problem) solver to find valid rooms and time slots when generating class schedules.
           </p>
-          <div className="animate-fadeInUp mt-9 flex flex-col items-center gap-3 sm:flex-row sm:justify-center lg:justify-start">
+          <div className="mt-9 flex flex-col items-center gap-3 motion-safe:animate-fadeInUp sm:flex-row sm:justify-center lg:justify-start">
             <GetStartedButton className="w-full sm:w-auto" />
-            <a href="#features" className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/30 bg-white/5 px-6 text-[15px] font-semibold text-white backdrop-blur-sm transition-colors hover:border-white/60 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-auto">
-              Explore Features
+            <a href="#showcase" className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/30 bg-white/5 px-6 text-[15px] font-semibold text-white backdrop-blur-sm transition-colors hover:border-white/60 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-auto">
+              View Product Tour
             </a>
           </div>
         </div>
 
-        <div className="animate-fadeInUp relative [animation-delay:150ms] [animation-fill-mode:both]">
+        <div className="relative motion-safe:animate-fadeInUp motion-safe:[animation-delay:150ms] motion-safe:[animation-fill-mode:both]">
           <div className="absolute -inset-6 rounded-[2rem] bg-accent/20 blur-3xl" aria-hidden="true" />
           <BrowserFrame name={viewName(SCREENSHOTS[0], SCREENSHOTS[0].views[0])} view={SCREENSHOTS[0].views[0]} eager className="relative" />
         </div>
@@ -297,15 +305,14 @@ function Showcase() {
   };
 
   return (
-    <section id="showcase" className="scroll-mt-16 bg-parchment py-24">
+    <section id="showcase" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <Reveal>
           <SectionHeading eyebrow="Product tour" title="The actual system, screen by screen" description={ALL_SCREENSHOTS_READY ? 'Every view below is captured from TCCSched itself.' : 'A look at the main screens of TCCSched.'} />
         </Reveal>
 
         <Reveal className="mt-10">
-          <div className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
-          <div role="tablist" aria-label="System screens" onKeyDown={onTabKeyDown} className="mx-auto flex w-max gap-1 rounded-full border border-border bg-white p-1 shadow-sm">
+          <div role="tablist" aria-label="System screens" data-repeatable-click onKeyDown={onTabKeyDown} className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-1 rounded-2xl border border-border bg-white p-1 shadow-sm lg:rounded-full">
             {SCREENSHOTS.map((item, index) => (
               <button
                 key={item.id}
@@ -317,28 +324,27 @@ function Showcase() {
                 tabIndex={index === active ? 0 : -1}
                 ref={(element) => { tabRefs.current[index] = element; }}
                 onClick={() => selectTab(index)}
-                className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${index === active ? 'bg-primary text-white shadow-sm' : 'text-text hover:bg-parchment hover:text-primary'}`}
+                className={`min-h-11 min-w-0 rounded-full px-3 py-2 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark sm:min-h-0 sm:px-4 ${index === active ? 'bg-primary text-white shadow-sm' : 'text-text hover:bg-parchment hover:text-primary'}`}
               >
                 {item.label}
               </button>
             ))}
           </div>
-          </div>
 
-          <div id="showcase-panel" role="tabpanel" aria-labelledby={`showcase-tab-${shot.id}`} className="mt-10 grid items-center gap-10 lg:grid-cols-[1fr_2fr]">
-            <div key={shot.id} className="animate-fadeInUp text-center lg:text-left">
+          <div id="showcase-panel" role="tabpanel" tabIndex={0} aria-labelledby={`showcase-tab-${shot.id}`} className="mt-10 grid items-center gap-10 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark focus-visible:ring-offset-4 focus-visible:ring-offset-parchment lg:grid-cols-[1fr_2fr]">
+            <div key={shot.id} className="text-center motion-safe:animate-fadeInUp lg:text-left">
               <h3 className="font-display text-2xl font-bold text-text">{shot.title}</h3>
               <p className="mt-3 leading-relaxed text-muted">{shot.caption}</p>
               {hasViews && (
                 <div className="mt-6">
-                  <div role="group" aria-label={`${shot.label} views`} className="flex flex-col gap-2">
+                  <div role="group" aria-label={`${shot.label} views`} data-repeatable-click className="flex flex-col gap-2">
                     {shot.views.map((item, index) => (
                       <button
                         key={item.label}
                         type="button"
                         aria-pressed={item === view}
                         onClick={() => setViewIndex(index)}
-                        className={`rounded-xl border px-4 py-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${item === view ? 'border-primary/30 bg-white shadow-sm' : 'border-transparent hover:border-border hover:bg-white/60'}`}
+                        className={`rounded-xl border px-4 py-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark ${item === view ? 'border-primary/30 bg-white shadow-sm' : 'border-transparent hover:border-border hover:bg-white/60'}`}
                       >
                         <span className={`block text-sm font-bold ${item === view ? 'text-primary' : 'text-text'}`}>{item.label}</span>
                         {item.caption && <span className="mt-0.5 block text-[13px] leading-snug text-muted">{item.caption}</span>}
@@ -348,7 +354,7 @@ function Showcase() {
                 </div>
               )}
             </div>
-            <BrowserFrame key={`frame-${shot.id}-${view.label}`} name={viewName(shot, view)} view={view} className="animate-fadeInUp" />
+            <BrowserFrame key={`frame-${shot.id}-${view.label}`} name={viewName(shot, view)} view={view} className="motion-safe:animate-fadeInUp" />
           </div>
         </Reveal>
       </div>
@@ -358,7 +364,7 @@ function Showcase() {
 
 function Features() {
   return (
-    <section id="features" className="scroll-mt-16 bg-white py-24">
+    <section id="features" tabIndex={-1} className="scroll-mt-16 bg-white py-24 focus:outline-none">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <Reveal>
           <SectionHeading eyebrow="Core features" title="Everything an academic office needs to schedule with confidence" />
@@ -383,7 +389,7 @@ function Features() {
 
 function HowItWorks() {
   return (
-    <section id="how-it-works" className="scroll-mt-16 bg-parchment py-24">
+    <section id="how-it-works" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <Reveal>
           <SectionHeading eyebrow="How it works" title="From preparation to final approval" description="The same five stages every department follows each semester." />
@@ -402,8 +408,8 @@ function HowItWorks() {
                   </span>
                   <div className="flex-1 rounded-2xl border border-border bg-white p-5 shadow-sm lg:mt-5 lg:w-full">
                     <div className="flex items-center gap-2 lg:justify-center">
-                      <step.icon className="h-4 w-4 text-accent" aria-hidden="true" />
-                      <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent">Step {index + 1}</span>
+                      <step.icon className="h-4 w-4 text-accent-dark" aria-hidden="true" />
+                      <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent-dark">Step {index + 1}</span>
                     </div>
                     <h3 className="mt-2 font-bold leading-snug text-text">{step.title}</h3>
                     <p className="mt-1.5 text-sm leading-relaxed text-muted">{step.description}</p>
@@ -420,7 +426,7 @@ function HowItWorks() {
 
 function Roles() {
   return (
-    <section id="roles" className="relative scroll-mt-16 overflow-hidden bg-gradient-to-br from-[#640d14] via-[#4e0a10] to-[#36060b] py-24">
+    <section id="roles" tabIndex={-1} className="relative scroll-mt-16 overflow-hidden bg-gradient-to-br from-[#640d14] via-[#4e0a10] to-[#36060b] py-24 focus:outline-none">
       <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-accent/10 blur-3xl" aria-hidden="true" />
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <Reveal>
@@ -452,10 +458,10 @@ function Roles() {
 
 function About() {
   return (
-    <section id="about" className="scroll-mt-16 bg-white py-24">
+    <section id="about" tabIndex={-1} className="scroll-mt-16 bg-white py-24 focus:outline-none">
       <div className="mx-auto grid max-w-7xl items-center gap-14 px-4 sm:px-6 lg:grid-cols-2 lg:px-8">
         <Reveal>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">About TCCSched</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent-dark">About TCCSched</p>
           <h2 className="mt-3 font-display text-3xl font-bold leading-tight text-text sm:text-4xl">Academic scheduling, built for Tagoloan Community College</h2>
           <p className="mt-5 leading-relaxed text-muted">
             TCCSched replaces scattered spreadsheets and manual cross-checking with one shared system for planning class schedules. Department offices build timetables, the system checks them against scheduling rules and suggests valid placements, and Deans and the VPAA review and approve them in a clear, recorded sequence.
@@ -485,7 +491,7 @@ function ProfileLinks({ member }: { member: TeamMember }) {
   return (
     <div className="flex flex-wrap gap-2">
       {([['GitHub', member.github], ['LinkedIn', member.linkedin]] as const).map(([label, href]) => href && (
-        <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={`${member.name} on ${label} (opens in a new tab)`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:border-primary hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+        <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={`${member.name} on ${label} (opens in a new tab)`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:border-primary hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark">
           {label} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         </a>
       ))}
@@ -513,13 +519,11 @@ function ViewProfileButton({ member, onOpen }: { member: TeamMember; onOpen: (me
 function ProfileSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.16em] text-accent">{title}</h3>
+      <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.16em] text-accent-dark">{title}</h3>
       <div className="mt-2 text-[15px] leading-relaxed text-text">{children}</div>
     </section>
   );
 }
-
-const Pending = () => <p className="text-sm italic text-muted">To be provided by the development team.</p>;
 
 const CLOSE_ANIMATION_MS = 160;
 
@@ -556,22 +560,24 @@ function TeamProfileModal({ member, onClose }: { member: TeamMember | null; onCl
       titleClassName="font-display text-xl font-bold leading-tight text-white"
       className={`transition-[opacity,transform] duration-150 ease-out ${closing ? 'scale-[0.97] opacity-0' : 'motion-safe:animate-modalIn'}`}
     >
-      <div className="space-y-5 p-5 sm:p-6">
-        <ProfileSection title={isAdviser ? 'Role in the project' : 'Responsibilities'}>
-          {member.responsibilities?.length ? (
+      <div className="space-y-5 p-5 empty:hidden sm:p-6">
+        {member.responsibilities && member.responsibilities.length > 0 && (
+          <ProfileSection title={isAdviser ? 'Role in the project' : 'Responsibilities'}>
             <ul className="space-y-2">
               {member.responsibilities.map((item) => (
                 <li key={item} className="flex gap-2.5">
-                  <Check className="mt-1 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                  <Check className="mt-1 h-4 w-4 shrink-0 text-accent-dark" aria-hidden="true" />
                   <span>{item}</span>
                 </li>
               ))}
             </ul>
-          ) : <Pending />}
-        </ProfileSection>
-        <ProfileSection title="Contribution to TCCSched">
-          {member.contribution ? <p>{member.contribution}</p> : <Pending />}
-        </ProfileSection>
+          </ProfileSection>
+        )}
+        {member.contribution && (
+          <ProfileSection title="Contribution to TCCSched">
+            <p>{member.contribution}</p>
+          </ProfileSection>
+        )}
         <ProfileLinks member={member} />
       </div>
     </Modal>
@@ -583,9 +589,8 @@ function Team() {
   const closeProfile = useCallback(() => setSelected(null), []);
 
   return (
-    <section id="team" className="scroll-mt-16 bg-parchment py-24">
-      {/* Wider than other sections so six cards fit each full name on one line. */}
-      <div className="mx-auto max-w-[1400px] px-4 sm:px-6">
+    <section id="team" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
+      <div className="mx-auto max-w-[1600px] px-4 sm:px-6">
         <Reveal>
           <SectionHeading
             eyebrow="Behind the System"
@@ -595,7 +600,7 @@ function Team() {
         </Reveal>
 
         <Reveal className="mt-14">
-          <article className="relative mx-auto max-w-xl cursor-pointer rounded-3xl border border-accent/40 bg-white p-6 text-center shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:p-7">
+          <article className="relative mx-auto max-w-xl cursor-pointer rounded-3xl border border-accent/40 bg-white p-6 text-center shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:p-7">
             <span className="inline-flex rounded-full bg-primary px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-accent-light">{ADVISER.role}</span>
             <h3 className="mt-3 font-display text-2xl font-bold leading-tight text-text">{ADVISER.name}</h3>
             <ViewProfileButton member={ADVISER} onOpen={setSelected} />
@@ -604,19 +609,16 @@ function Team() {
 
         <div className="mx-auto mt-12 flex max-w-xs items-center gap-3" aria-hidden="true">
           <span className="h-px flex-1 bg-border" />
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-accent">Development Team</span>
+          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-accent-dark">Development Team</span>
           <span className="h-px flex-1 bg-border" />
         </div>
 
-        {/*
-          Six columns only where each card is wide enough for the longest name (about 1400px).
-        */}
-        <ul className="mx-auto mt-8 grid max-w-md grid-cols-1 gap-3 sm:max-w-2xl sm:grid-cols-2 sm:gap-4 lg:max-w-4xl lg:grid-cols-3 min-[1400px]:max-w-none min-[1400px]:grid-cols-6 min-[1400px]:gap-3">
+        <ul className="mx-auto mt-8 flex max-w-md flex-wrap justify-center gap-3 sm:max-w-xl sm:gap-4 lg:max-w-5xl min-[1600px]:max-w-none min-[1600px]:gap-3">
           {TEAM.map((member, index) => (
-            <li key={member.role}>
+            <li key={member.role} className="w-full sm:w-64 lg:w-56 min-[1600px]:w-52">
               <Reveal delay={index * 60} className="h-full">
-                <article className="relative flex h-full cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-border bg-white px-3 py-4 text-center shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 min-[1400px]:px-2.5">
-                  <h3 className="font-display text-[15px] font-bold leading-snug text-text sm:text-base min-[1400px]:text-sm min-[1400px]:tracking-tight">
+                <article className="relative flex h-full cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-border bg-white px-3 py-4 text-center shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 min-[1600px]:px-2.5">
+                  <h3 className="font-display text-[15px] font-bold leading-snug text-text sm:text-base min-[1600px]:text-sm min-[1600px]:tracking-tight">
                     {member.name}
                   </h3>
                   <p className="rounded-full bg-primary/[0.07] px-2 py-0.5 text-xs font-semibold text-primary">{member.role}</p>
@@ -692,13 +694,41 @@ function Footer() {
 }
 
 export default function LandingPage() {
-  // Smooth in-page anchor scrolling while the landing page is mounted, unless motion is reduced.
+  useLayoutEffect(() => {
+    // The browser may look for the fragment before this lazy route mounts.
+    const { hash } = window.location;
+    if (!hash) return;
+    let fragment: string;
+    try {
+      fragment = decodeURIComponent(hash.slice(1));
+    } catch {
+      return;
+    }
+    const target = document.getElementById(fragment);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'instant' });
+    target.focus({ preventScroll: true });
+
+    if (document.fonts.status !== 'loading') return;
+    // Web fonts can move the section after the initial scroll. Yield to any user interaction.
+    const pending = new AbortController();
+    const cancel = () => pending.abort();
+    for (const type of ['pointerdown', 'keydown', 'wheel']) {
+      window.addEventListener(type, cancel, { passive: true, signal: pending.signal });
+    }
+    void document.fonts.ready.then(() => {
+      if (!pending.signal.aborted && window.location.hash === hash && document.activeElement === target) {
+        target.scrollIntoView({ behavior: 'instant' });
+      }
+      cancel();
+    });
+    return cancel;
+  }, []);
+
   useEffect(() => {
-    if (prefersReducedMotion()) return;
     const root = document.documentElement;
-    const previous = root.style.scrollBehavior;
-    root.style.scrollBehavior = 'smooth';
-    return () => { root.style.scrollBehavior = previous; };
+    root.classList.add('motion-safe:scroll-smooth');
+    return () => root.classList.remove('motion-safe:scroll-smooth');
   }, []);
 
   useEffect(() => {

@@ -268,10 +268,7 @@ export const ADVISER: TeamMember = {
   contribution: 'Helped shape TCCSched into a scheduling system the team could build and defend. Every time the team called a feature "self-explanatory," she asked them to explain it.',
 };
 
-/**
- * Exactly six, in this order; they share one row on desktop. Names and positions are the official
- * ones provided by the team; keep their spelling and initials.
- */
+/** Preserve the team's display order and the spelling and initials they provided. */
 export const TEAM: TeamMember[] = [
   {
     name: 'Cardinez, Dessa Mae Krism B.',
@@ -280,6 +277,10 @@ export const TEAM: TeamMember[] = [
       'Overthinking project decisions, pretending everything is under control, and reminding everyone about deadlines while silently questioning his life choices.',
     ],
     contribution: 'Provided emotional support to the team through dark aesthetics, questionable decisions, and the occasional "kaya pa ba?" while making sure the project actually gets done.',
+  },
+  {
+    name: 'Kent Russel Casiño',
+    role: 'Project Mentor',
   },
   {
     name: 'Bacarro, Rexyl Ann A.',

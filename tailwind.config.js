@@ -31,6 +31,7 @@ export default {
         accent: {
           DEFAULT: '#C9952A',
           light:   '#F5C842',
+          dark:    '#8B6116',
         },
         sidebar: {
           DEFAULT: '#4e0a10',
