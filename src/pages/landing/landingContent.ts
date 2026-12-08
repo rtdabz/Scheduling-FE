@@ -15,13 +15,6 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
-import carloPhoto from '../../assets/team/carlo-villarosa.jpg';
-import carrexPhoto from '../../assets/team/carrex-salcedo.jpg';
-import dessaPhoto from '../../assets/team/dessa-cardinez.jpg';
-import adviserPhoto from '../../assets/team/kay-rejoice-waga.jpg';
-import kylePhoto from '../../assets/team/kyle-vestal.jpg';
-import rexylPhoto from '../../assets/team/rexyl-bacarro.jpg';
-import richiePhoto from '../../assets/team/richie-dadubo.jpg';
 
 /**
  * Real screenshots of the system, picked up by file name from src/assets/landing/
@@ -257,33 +250,18 @@ export const ABOUT_POINTS: { icon: LucideIcon; title: string; description: strin
 export interface TeamMember {
   name: string;
   role: string;
-  /** Short personal introduction, shown in the profile dialog. */
-  intro?: string;
   /** What they were responsible for in the project, one item per line. */
   responsibilities?: string[];
   /** Their specific contribution to TCCSched. */
   contribution?: string;
-  /** Imported image URL. Leave null to show the placeholder portrait. */
-  photo: string | null;
-  /** CSS object-position for the portrait crop, e.g. '50% 30%'. Defaults to '50% 25%' (face in the upper third). */
-  photoPosition?: string;
   github?: string;
   linkedin?: string;
 }
-
-/*
- * Clicking a card opens a profile dialog. Unset profile details display "To be provided".
- * Import team-provided photos from src/assets/team/. Portraits are displayed in a 4:5 frame,
- * and `photoPosition` sets the crop when the default position needs adjustment.
- */
 
 /** Shown on its own, above the development team. */
 export const ADVISER: TeamMember = {
   name: 'Kay Rejoice C. Waga',
   role: 'Project Adviser',
-  photo: adviserPhoto,
-  photoPosition: '50% 33%',
-  intro: 'Project adviser with a talent for spotting the one bullet point the team was hoping to explain later.',
   responsibilities: [
     'Guides the team, reviews their progress, and asks to see the demo right after someone says, "Trust me, it works."',
   ],
@@ -292,15 +270,12 @@ export const ADVISER: TeamMember = {
 
 /**
  * Exactly six, in this order; they share one row on desktop. Names and positions are the official
- * ones provided by the team; keep their spelling and initials. Add `photo`, `intro`,
- * `responsibilities` and `contribution` per person as the team provides them.
+ * ones provided by the team; keep their spelling and initials.
  */
 export const TEAM: TeamMember[] = [
   {
     name: 'Cardinez, Dessa Mae Krism B.',
     role: 'Project Manager',
-    photo: dessaPhoto,
-    intro: 'Former emo kid. Current project manager. Still emotionally unavailable, but available for meetings. Once communicated through sad songs, now communicates through deadlines.',
     responsibilities: [
       'Overthinking project decisions, pretending everything is under control, and reminding everyone about deadlines while silently questioning his life choices.',
     ],
@@ -309,8 +284,6 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Bacarro, Rexyl Ann A.',
     role: 'Technical Writer',
-    photo: rexylPhoto,
-    intro: 'A certified document warrior who turns confusion into paragraphs. Probably has more words in Microsoft Word than words spoken in real life.',
     responsibilities: [
       "Writing, editing, and documenting everything the developers don't want to explain. Making sure even the most confusing system features sound like they make sense.",
     ],
@@ -319,8 +292,6 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Villarosa, John Carlo T.',
     role: 'System Analyst 1',
-    photo: carloPhoto,
-    intro: "A professional overthinker who can turn one simple requirement into 15 possible scenarios. Looks like he's analyzing the system, but sometimes he's just analyzing life.",
     responsibilities: [
       'Questioning requirements, analyzing workflows, identifying problems, and asking developers why something that looks simple suddenly needs three meetings.',
     ],
@@ -329,8 +300,6 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Salcedo, Carrex Lawren M.',
     role: 'System Analyst 2',
-    photo: carrexPhoto,
-    intro: "A system analyst by title, a sleeping beauty by lifestyle. Looks like he's solving world problems, but there's a 50% chance he's just thinking about what to eat later. His greatest talent? Making relaxation look like a full-time profession.",
     responsibilities: [
       'Analyzing system requirements, reviewing workflows, suggesting improvements, and occasionally entering power-saving mode without warning. Expert in deep thinking, especially when nobody is asking.',
     ],
@@ -339,8 +308,6 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Vestal, Lochinvar Kyle C.',
     role: 'Programmer 1',
-    photo: kylePhoto,
-    intro: 'A programmer by profession, a bug creator by accident, and a professional "it works on my laptop" specialist. Looks innocent in pictures, but his code has probably committed crimes against humanity.',
     responsibilities: [
       'Writing code, breaking things that were perfectly fine, fixing bugs he accidentally introduced, and staring at the screen for 30 minutes just to discover he forgot one semicolon.',
     ],
@@ -349,8 +316,6 @@ export const TEAM: TeamMember[] = [
   {
     name: 'Dadubo, Richie T.',
     role: 'Programmer 2',
-    photo: richiePhoto,
-    intro: 'Backend programmer and part-time database detective. A 500 error is his version of a text that says "we need to talk."',
     responsibilities: [
       'Builds APIs, keeps the database in line, and reminds the timetable that one instructor cannot teach in three rooms at 8 a.m., even if the spreadsheet says so.',
     ],

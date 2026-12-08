@@ -115,12 +115,20 @@ interface AssignmentRestrictions {
 }
 interface PageData {
   courses: CourseRow[];
+  curricula: CurriculumOption[];
+  curriculumId: number | null;
   departments: DepartmentOption[];
   programs: { id: number; department_id: number; code: string; name?: string | null; major?: string | null }[];
   currentDepartmentId: number | null;
   hasActiveCurriculum: boolean;
   activeSemester: ActiveSemester | null;
   restrictions: AssignmentRestrictions | null;
+}
+
+interface CurriculumOption {
+  id: number;
+  code: string;
+  name: string;
 }
 
 interface ActiveSemester {
@@ -131,6 +139,8 @@ interface ActiveSemester {
 
 interface IndexResponse {
   courses?: CourseRow[];
+  curricula?: CurriculumOption[];
+  curriculum_id?: number | null;
   cross_department_unlocked?: boolean;
   departments?: DepartmentOption[];
   current_department_id?: number | null;
@@ -140,7 +150,7 @@ interface IndexResponse {
   assignment_restrictions?: AssignmentRestrictions | null;
 }
 
-const courseAssignmentsCacheKey = 'page:course-teaching-assignments:v13';
+const courseAssignmentsCacheKey = 'page:course-teaching-assignments:v14';
 
 const SEMESTER_LABELS: Record<string, string> = { '1st': '1st Semester', '2nd': '2nd Semester', summer: 'Summer' };
 const fullSemesterLabel = (semester: ActiveSemester | null) => (semester
@@ -184,7 +194,10 @@ export default function CourseTeachingAssignments() {
   const officeLocked = officeManagesNoProgram();
   const { toast } = useToast();
   const confirm = usePeriodConfirmation();
-  const cacheKey = courseAssignmentsCacheKey + useActiveSemesterCacheSuffix();
+  const semesterKey = useActiveSemesterCacheSuffix();
+  const [curriculumSelection, setCurriculumSelection] = useState<{ semesterKey: string; id: number } | null>(null);
+  const requestedCurriculumId = curriculumSelection?.semesterKey === semesterKey ? curriculumSelection.id : null;
+  const cacheKey = courseAssignmentsCacheKey + semesterKey + (requestedCurriculumId === null ? '' : `:curriculum:${requestedCurriculumId}`);
   const isSecretary = getStoredUserRole() === 'secretary';
   const dialogHeader = isSecretary ? {} : {
     headerClassName: 'ct-dialog-header',
@@ -192,12 +205,14 @@ export default function CourseTeachingAssignments() {
   };
   const cached = getCachedData<PageData>(cacheKey);
   const [courses, setCourses] = useState<CourseRow[]>(cached?.courses ?? []);
+  const [curricula, setCurricula] = useState<CurriculumOption[]>(cached?.curricula ?? []);
+  const [curriculumId, setCurriculumId] = useState<number | null>(cached?.curriculumId ?? null);
   const [departments, setDepartments] = useState<DepartmentOption[]>(cached?.departments ?? []);
   const [programs, setPrograms] = useState<PageData['programs']>(cached?.programs ?? []);
   const [currentDepartmentId, setCurrentDepartmentId] = useState<number | null>(cached?.currentDepartmentId ?? null);
   const [hasActiveCurriculum, setHasActiveCurriculum] = useState(cached?.hasActiveCurriculum ?? true);
   const [activeSemester, setActiveSemester] = useState<ActiveSemester | null>(cached?.activeSemester ?? null);
-  const loadedSemesterId = useRef(activeSemester?.id ?? null);
+  const loadedContext = useRef({ semesterId: activeSemester?.id ?? null, curriculumId });
   const [restrictions, setRestrictions] = useState<AssignmentRestrictions | null>(cached?.restrictions ?? null);
   const [target, setTarget] = useState<string | null>(null);
   const [targetProgramId, setTargetProgramId] = useState('');
@@ -223,9 +238,9 @@ export default function CourseTeachingAssignments() {
     }
   };
 
-  const liveRevision = useLiveRevision(['assignments', 'courses', 'curriculum', 'approvals', 'schedules', 'sections', 'users'], true);
-  const semesterRevision = useLiveRevision(['settings']);
-  const approvalKey = `${semesterRevision}:${reloadToken}`;
+  const liveRevision = useLiveRevision(['assignments', 'courses', 'approvals', 'schedules', 'users'], true);
+  const contextRevision = useLiveRevision(['settings', 'curriculum', 'sections']);
+  const approvalKey = `${semesterKey}:${contextRevision}:${reloadToken}`;
   const checkingApproval = approval?.key !== approvalKey;
 
   useEffect(() => {
@@ -234,10 +249,15 @@ export default function CourseTeachingAssignments() {
     let active = true;
     void Promise.resolve().then(async () => {
       if (!active) return;
-      const response = await api.get<IndexResponse>('/course-teaching-assignments', { signal: controller.signal });
+      const response = await api.get<IndexResponse>('/course-teaching-assignments', {
+        signal: controller.signal,
+        ...(requestedCurriculumId === null ? {} : { params: { curriculum_id: requestedCurriculumId } }),
+      });
       if (!active) return;
       const data: PageData = {
         courses: Array.isArray(response.data.courses) ? response.data.courses : [],
+        curricula: response.data.curricula ?? [],
+        curriculumId: response.data.curriculum_id ?? null,
         departments: Array.isArray(response.data.departments) ? response.data.departments : [],
         programs: Array.isArray(response.data.programs) ? response.data.programs : [],
         currentDepartmentId: response.data.current_department_id ?? null,
@@ -248,11 +268,15 @@ export default function CourseTeachingAssignments() {
       setApproval({ key: approvalKey, unlocked: response.data.cross_department_unlocked === true });
       setCachedData(cacheKey, data);
       const nextSemesterId = data.activeSemester?.id ?? null;
-      if (loadedSemesterId.current !== nextSemesterId) {
-        loadedSemesterId.current = nextSemesterId;
+      if (loadedContext.current.semesterId !== nextSemesterId || loadedContext.current.curriculumId !== data.curriculumId) {
+        loadedContext.current = { semesterId: nextSemesterId, curriculumId: data.curriculumId };
         setSelectedIds([]);
+        setCourseId('all');
+        setYearLevel(null);
       }
       setCourses(data.courses);
+      setCurricula(data.curricula);
+      setCurriculumId(data.curriculumId);
       setDepartments(data.departments);
       setPrograms(data.programs);
       setCurrentDepartmentId(data.currentDepartmentId);
@@ -269,7 +293,21 @@ export default function CourseTeachingAssignments() {
       active = false;
       controller.abort();
     };
-  }, [approvalKey, cacheKey, liveRevision, officeLocked]);
+  }, [approvalKey, cacheKey, liveRevision, officeLocked, requestedCurriculumId]);
+
+  const requestContext = {
+    ...(activeSemester ? { expected_active_semester_id: activeSemester.id } : {}),
+    ...(curriculumId === null ? {} : { curriculum_id: curriculumId }),
+  };
+  const isCurrentContext = () => loadedContext.current.semesterId === (activeSemester?.id ?? null)
+    && loadedContext.current.curriculumId === curriculumId;
+
+  const selectCurriculum = (value: string) => {
+    setCurriculumSelection({ semesterKey, id: Number(value) });
+    setSelectedIds([]);
+    setCourses([]);
+    setLoading(true);
+  };
 
   const ownDepartment = departments.find((department) => department.id === currentDepartmentId) ?? null;
   const availableDepartments = useMemo(
@@ -317,7 +355,7 @@ export default function CourseTeachingAssignments() {
         schedule_ids: [section.schedule_id],
         teaching_department_id: target.departmentId,
         teaching_program_id: target.programId,
-        ...(activeSemester ? { expected_active_semester_id: activeSemester.id } : {}),
+        ...requestContext,
       });
       toast.success('Section assigned', response.data.message ?? `${course.course_code} (${section.section_name}) assigned.`);
       invalidateCacheGroups('schedules');
@@ -466,10 +504,10 @@ export default function CourseTeachingAssignments() {
       }
       : course));
 
-    setCourses(next);
+    if (isCurrentContext()) setCourses(next);
     invalidateCacheGroups('schedules');
-    setCachedData<PageData>(cacheKey, { courses: next, departments, programs, currentDepartmentId, hasActiveCurriculum, activeSemester, restrictions });
-    setSelectedIds((current) => current.filter((id) => !savedIds.includes(id)));
+    setCachedData<PageData>(cacheKey, { courses: next, curricula, curriculumId, departments, programs, currentDepartmentId, hasActiveCurriculum, activeSemester, restrictions });
+    if (isCurrentContext()) setSelectedIds((current) => current.filter((id) => !savedIds.includes(id)));
   };
 
   const saveAssignments = async () => {
@@ -495,7 +533,7 @@ export default function CourseTeachingAssignments() {
         course_ids: selectedCourses.map((course) => course.id),
         teaching_department_id: effectiveTargetDepartment.id,
         teaching_program_id: selectedProgram?.id ?? null,
-        ...(activeSemester ? { expected_active_semester_id: activeSemester.id } : {}),
+        ...requestContext,
       });
       savedIds.push(...(response.data.course_ids ?? []));
       toast.success(
@@ -529,7 +567,7 @@ export default function CourseTeachingAssignments() {
     setRemovingId(course.id);
     try {
       await api.delete(`/course-teaching-assignments/${course.id}`, {
-        data: { expected_active_semester_id: activeSemester?.id },
+        data: requestContext,
       });
       const next = courses.map((row) => (row.id === course.id
         ? {
@@ -542,9 +580,9 @@ export default function CourseTeachingAssignments() {
           teaching_program_name: null,
         }
         : row));
-      setCourses(next);
+      if (isCurrentContext()) setCourses(next);
       invalidateCacheGroups('schedules');
-      setCachedData<PageData>(cacheKey, { courses: next, departments, programs, currentDepartmentId, hasActiveCurriculum, activeSemester, restrictions });
+      setCachedData<PageData>(cacheKey, { courses: next, curricula, curriculumId, departments, programs, currentDepartmentId, hasActiveCurriculum, activeSemester, restrictions });
       toast.success('Assignment removed', `${course.course_code} is no longer assigned to ${teacher}.`);
     } catch (removeError) {
       refreshAfterSemesterChange(removeError);
@@ -576,7 +614,7 @@ export default function CourseTeachingAssignments() {
     try {
       const response = await api.post<{ course_ids?: number[]; locked_course_ids?: number[] }>('/course-teaching-assignments/batch-remove', {
         course_ids: removableAssigned.map((course) => course.id),
-        ...(activeSemester ? { expected_active_semester_id: activeSemester.id } : {}),
+        ...requestContext,
       });
       const removedIds = response.data.course_ids ?? [];
       const next = courses.map((row) => (removedIds.includes(row.id)
@@ -590,9 +628,9 @@ export default function CourseTeachingAssignments() {
           teaching_program_name: null,
         }
         : row));
-      setCourses(next);
+      if (isCurrentContext()) setCourses(next);
       invalidateCacheGroups('schedules');
-      setCachedData<PageData>(cacheKey, { courses: next, departments, programs, currentDepartmentId, hasActiveCurriculum, activeSemester, restrictions });
+      setCachedData<PageData>(cacheKey, { courses: next, curricula, curriculumId, departments, programs, currentDepartmentId, hasActiveCurriculum, activeSemester, restrictions });
       const skipped = response.data.locked_course_ids?.length ?? 0;
       toast.success(
         'Assignments removed',
@@ -635,7 +673,7 @@ export default function CourseTeachingAssignments() {
       if (summaryOpen) return [{ id: 'summary', element: '.course-teaching-summary', title: 'Review saved assignments', description: 'This summary shows saved teaching assignments by college or program. It does not include unsaved checkbox selections.' }];
       if (returnedOpen) return [{ id: 'returned', element: '#returned-sections-dialog', title: 'Assign returned sections', description: 'Review each section and its origin department, then choose an eligible teaching college and program. Assign moves only that section. The remaining sections keep their existing teaching assignment.' }];
       if (error) return [{ id: 'unavailable', element: '#course-teaching-page', title: 'Assignments could not be refreshed', description: 'Course and department information may be missing or outdated. Reload the page to retry before assigning courses.' }];
-      if (!hasActiveCurriculum || availableDepartments.length === 0) return [{ id: 'prerequisites', element: '#course-teaching-courses', title: 'Course assignment setup is required', description: !hasActiveCurriculum ? 'Your department needs an active curriculum before its courses can be assigned. Publish a curriculum, then return to this page.' : 'No teaching colleges are available. Complete department setup, then reload this page.' }];
+      if (!hasActiveCurriculum || availableDepartments.length === 0) return [{ id: 'prerequisites', element: '#course-teaching-courses', title: 'Course assignment setup is required', description: !hasActiveCurriculum ? 'Check the curriculum assigned to the active sections in Academic Scheduling.' : 'No teaching colleges are available. Complete department setup, then reload this page.' }];
       return [
         { id: 'target', element: '#course-teaching-target', title: 'Check the teaching college', description: 'The selected college will teach the courses you choose. Changing the college clears unsaved course selections; keep the current choice while reviewing help if you have work in progress.' },
         { id: 'year', element: '#course-teaching-year', title: 'Work on one year level', description: 'These year buttons show how many curriculum courses belong to each year. Changing the year clears unsaved selections.' },
@@ -784,6 +822,16 @@ export default function CourseTeachingAssignments() {
 
           <main className="flex min-h-0 min-w-0 flex-col gap-3">
             <div id="course-teaching-filters" className="flex shrink-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3">
+              {curricula.length > 1 && (
+                <Select
+                  id="course-teaching-curriculum"
+                  label="Curriculum"
+                  value={String(loading && requestedCurriculumId !== null ? requestedCurriculumId : curriculumId)}
+                  onChange={selectCurriculum}
+                  disabled={loading || saving || removingId !== null || removingAll || sectionBusyId !== null}
+                  options={curricula.map(({ id, code, name }) => [String(id), `${code} - ${name}`])}
+                />
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div id="course-teaching-year" className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Year level">
                   {YEAR_LEVELS.map((year) => {
@@ -875,7 +923,7 @@ export default function CourseTeachingAssignments() {
                 emptyState={
                   <p className="text-sm font-semibold text-slate-500">
                     {!hasActiveCurriculum
-                      ? `${ownDepartment?.department_code ?? 'Your department'} has no active curriculum, so there are no courses to assign yet. Publish one to manage its courses here.`
+                      ? 'No curriculum is available for this scheduling context. Check the curriculum assigned to the active sections.'
                       : yearCourses.length === 0
                         ? `No courses in ${YEAR_LABELS[activeYear]} of ${ownDepartment?.department_code ?? 'your department'}'s curriculum${activeSemester ? ` for ${fullSemesterLabel(activeSemester)}` : ''}.`
                         : 'No courses match this filter.'}

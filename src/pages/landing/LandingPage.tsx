@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Check, ExternalLink, LogIn, Mail, Menu, UserRound, X } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, LogIn, Mail, Menu, X } from 'lucide-react';
 import Modal from '../../components/ui/Modal';
 import logo from '../../assets/logo.jpg';
 import campusBg from '../../assets/campus-bg.webp';
@@ -480,36 +480,10 @@ function About() {
   );
 }
 
-/** Portrait with a consistent crop, or a placeholder until a real photo is provided. */
-function Portrait({ member, compact = false }: { member: TeamMember; compact?: boolean }) {
-  return (
-    <div className="relative aspect-[4/5] overflow-hidden bg-gradient-to-br from-[#640d14] to-[#36060b]">
-      {member.photo ? (
-        <img
-          src={member.photo}
-          alt={`Portrait of ${member.name}`}
-          width={480}
-          height={600}
-          loading="lazy"
-          decoding="async"
-          style={{ objectPosition: member.photoPosition ?? '50% 25%' }}
-          className="h-full w-full object-cover transition-transform duration-500 motion-safe:group-hover:scale-[1.04]"
-        />
-      ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-2 text-center text-[#E8D5C4]/70">
-          <UserRound className={compact ? 'h-10 w-10' : 'h-14 w-14'} strokeWidth={1.25} aria-hidden="true" />
-          <span className={`font-semibold uppercase tracking-widest ${compact ? 'hidden text-[10px] sm:inline' : 'text-xs'}`}>Photo coming soon</span>
-        </div>
-      )}
-      <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-accent to-accent-light" aria-hidden="true" />
-    </div>
-  );
-}
-
-function ProfileLinks({ member, className = '' }: { member: TeamMember; className?: string }) {
+function ProfileLinks({ member }: { member: TeamMember }) {
   if (!member.github && !member.linkedin) return null;
   return (
-    <div className={`flex flex-wrap gap-2 ${className}`}>
+    <div className="flex flex-wrap gap-2">
       {([['GitHub', member.github], ['LinkedIn', member.linkedin]] as const).map(([label, href]) => href && (
         <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={`${member.name} on ${label} (opens in a new tab)`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text transition-colors hover:border-primary hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
           {label} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -582,37 +556,23 @@ function TeamProfileModal({ member, onClose }: { member: TeamMember | null; onCl
       titleClassName="font-display text-xl font-bold leading-tight text-white"
       className={`transition-[opacity,transform] duration-150 ease-out ${closing ? 'scale-[0.97] opacity-0' : 'motion-safe:animate-modalIn'}`}
     >
-      <div className="grid gap-6 p-5 sm:grid-cols-[200px_1fr] sm:p-6">
-        <div className="mx-auto w-44 sm:mx-0 sm:w-full">
-          <div className="overflow-hidden rounded-2xl shadow-md ring-4 ring-accent/25">
-            <Portrait member={member} />
-          </div>
-          <p className="mt-3 text-center">
-            <span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${isAdviser ? 'bg-primary text-accent-light' : 'bg-primary/[0.07] text-primary'}`}>{member.role}</span>
-          </p>
-          <ProfileLinks member={member} className="mt-3 justify-center" />
-        </div>
-
-        <div className="space-y-5">
-          <ProfileSection title="Introduction">
-            {member.intro ? <p>{member.intro}</p> : <Pending />}
-          </ProfileSection>
-          <ProfileSection title={isAdviser ? 'Role in the project' : 'Responsibilities'}>
-            {member.responsibilities?.length ? (
-              <ul className="space-y-2">
-                {member.responsibilities.map((item) => (
-                  <li key={item} className="flex gap-2.5">
-                    <Check className="mt-1 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : <Pending />}
-          </ProfileSection>
-          <ProfileSection title="Contribution to TCCSched">
-            {member.contribution ? <p>{member.contribution}</p> : <Pending />}
-          </ProfileSection>
-        </div>
+      <div className="space-y-5 p-5 sm:p-6">
+        <ProfileSection title={isAdviser ? 'Role in the project' : 'Responsibilities'}>
+          {member.responsibilities?.length ? (
+            <ul className="space-y-2">
+              {member.responsibilities.map((item) => (
+                <li key={item} className="flex gap-2.5">
+                  <Check className="mt-1 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <Pending />}
+        </ProfileSection>
+        <ProfileSection title="Contribution to TCCSched">
+          {member.contribution ? <p>{member.contribution}</p> : <Pending />}
+        </ProfileSection>
+        <ProfileLinks member={member} />
       </div>
     </Modal>
   );
@@ -635,15 +595,10 @@ function Team() {
         </Reveal>
 
         <Reveal className="mt-14">
-          <article className="group relative mx-auto flex max-w-xl cursor-pointer flex-col items-center gap-6 rounded-3xl border border-accent/40 bg-white p-6 shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:flex-row sm:items-center sm:p-7">
-            <div className="w-48 shrink-0 overflow-hidden rounded-2xl ring-4 ring-accent/25 sm:w-56">
-              <Portrait member={ADVISER} />
-            </div>
-            <div className="text-center sm:text-left">
-              <span className="inline-flex rounded-full bg-primary px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-accent-light">{ADVISER.role}</span>
-              <h3 className="mt-3 font-display text-2xl font-bold leading-tight text-text">{ADVISER.name}</h3>
-              <ViewProfileButton member={ADVISER} onOpen={setSelected} />
-            </div>
+          <article className="relative mx-auto max-w-xl cursor-pointer rounded-3xl border border-accent/40 bg-white p-6 text-center shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:p-7">
+            <span className="inline-flex rounded-full bg-primary px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-accent-light">{ADVISER.role}</span>
+            <h3 className="mt-3 font-display text-2xl font-bold leading-tight text-text">{ADVISER.name}</h3>
+            <ViewProfileButton member={ADVISER} onOpen={setSelected} />
           </article>
         </Reveal>
 
@@ -654,24 +609,18 @@ function Team() {
         </div>
 
         {/*
-          Names never wrap. Six columns only where each card is wide enough for the longest name
-          (about 1400px); otherwise three, two, or one compact row per member on phones.
+          Six columns only where each card is wide enough for the longest name (about 1400px).
         */}
         <ul className="mx-auto mt-8 grid max-w-md grid-cols-1 gap-3 sm:max-w-2xl sm:grid-cols-2 sm:gap-4 lg:max-w-4xl lg:grid-cols-3 min-[1400px]:max-w-none min-[1400px]:grid-cols-6 min-[1400px]:gap-3">
           {TEAM.map((member, index) => (
             <li key={member.role}>
               <Reveal delay={index * 60} className="h-full">
-                <article className="group relative flex h-full cursor-pointer flex-row overflow-hidden rounded-2xl border border-border bg-white shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 sm:flex-col">
-                  <div className="w-[4.5rem] shrink-0 sm:w-auto">
-                    <Portrait member={member} compact />
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col items-start justify-center gap-1.5 px-3 py-3 text-left sm:items-center sm:justify-start sm:px-3 sm:py-4 sm:text-center min-[1400px]:px-2.5">
-                    <h3 className="whitespace-nowrap font-display text-[15px] max-[359px]:whitespace-normal font-bold leading-snug text-text sm:text-base min-[1400px]:text-sm min-[1400px]:tracking-tight">
-                      {member.name}
-                    </h3>
-                    <p className="whitespace-nowrap rounded-full bg-primary/[0.07] px-2 py-0.5 text-xs font-semibold text-primary">{member.role}</p>
-                    <ViewProfileButton member={member} onOpen={setSelected} />
-                  </div>
+                <article className="relative flex h-full cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-border bg-white px-3 py-4 text-center shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 min-[1400px]:px-2.5">
+                  <h3 className="font-display text-[15px] font-bold leading-snug text-text sm:text-base min-[1400px]:text-sm min-[1400px]:tracking-tight">
+                    {member.name}
+                  </h3>
+                  <p className="rounded-full bg-primary/[0.07] px-2 py-0.5 text-xs font-semibold text-primary">{member.role}</p>
+                  <ViewProfileButton member={member} onOpen={setSelected} />
                 </article>
               </Reveal>
             </li>

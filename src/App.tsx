@@ -226,7 +226,7 @@ const SIGN_IN_PARAMS = ['reset_token', 'google_code', 'google_state', 'google_er
  * before the landing page existed, and the landing page code is never loaded. Set to true to
  * publish it.
  */
-const LANDING_PAGE_ENABLED = false;
+const LANDING_PAGE_ENABLED = true;
 
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
 

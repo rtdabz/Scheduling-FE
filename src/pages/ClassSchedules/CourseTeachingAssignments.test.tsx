@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearDataCache, getCachedData } from '../../lib/dataCache';
+import { ActiveSemesterContext } from '../../hooks/useActiveSemester';
 import CourseTeachingAssignments from './CourseTeachingAssignments';
 import { useWorkflowGuide } from '../../hooks/useWorkflowGuide';
 
@@ -59,6 +60,59 @@ const openPage = async () => {
 };
 
 describe('Course Teaching dialogs', () => {
+  it('switches one curriculum at a time and saves the selected course and curriculum IDs', async () => {
+    const curricula = [{ id: 10, code: 'OLD', name: 'Old Curriculum' }, { id: 20, code: 'NEW', name: 'New Curriculum' }];
+    const oldCourse = { ...courses[0], id: 501, course_name: 'Old placement' };
+    const newCourse = { ...courses[0], id: 601, course_name: 'New placement' };
+    const data = {
+      curricula, departments, programs, current_department_id: 6, cross_department_unlocked: true,
+      has_active_curriculum: true, active_semester: { id: 1 },
+    };
+    get.mockResolvedValueOnce({ data: { ...data, curriculum_id: 10, courses: [oldCourse] } });
+    get.mockResolvedValue({ data: { ...data, curriculum_id: 20, courses: [newCourse] } });
+    post.mockResolvedValue({ data: { course_ids: [601] } });
+    await openPage();
+    expect(screen.getByTitle('Old placement')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select GEC 2' }));
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Curriculum' }), { target: { value: '20' } });
+    expect(await screen.findByTitle('New placement')).toBeTruthy();
+    expect(screen.queryByTitle('Old placement')).toBeNull();
+    expect(get).toHaveBeenLastCalledWith('/course-teaching-assignments', expect.objectContaining({ params: { curriculum_id: 20 } }));
+    const checkbox = screen.getByRole('checkbox', { name: 'Select GEC 2' }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: /^Assign 1 to/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/course-teaching-assignments/batch', expect.objectContaining({
+      course_ids: [601], curriculum_id: 20, expected_active_semester_id: 1,
+    })));
+  });
+
+  it('re-resolves the curriculum when the academic semester changes', async () => {
+    const first = { id: 1, semester: '1st', academic_year: '2025-2026' };
+    const second = { ...first, id: 2, academic_year: '2026-2027' };
+    const curricula = [{ id: 10, code: 'OLD', name: 'Old Curriculum' }, { id: 20, code: 'NEW', name: 'New Curriculum' }];
+    const data = { departments, programs, current_department_id: 6, cross_department_unlocked: true, has_active_curriculum: true };
+    get.mockResolvedValueOnce({ data: { ...data, curricula, active_semester: first, curriculum_id: 10, courses } });
+    get.mockResolvedValueOnce({ data: { ...data, curricula, active_semester: first, curriculum_id: 20, courses: [courses[1]] } });
+    get.mockResolvedValueOnce({ data: { ...data, curricula: [curricula[0]], active_semester: second, curriculum_id: 10, courses: [courses[0]] } });
+    const page = (semester: typeof first) => (
+      <ActiveSemesterContext.Provider value={{ semester, isLoading: false, revision: 0 }}>
+        <CourseTeachingAssignments />
+      </ActiveSemesterContext.Provider>
+    );
+    const { rerender } = render(page(first));
+    await screen.findByRole('checkbox', { name: 'Select GEC 2' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Curriculum' }), { target: { value: '20' } });
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Select GEC 2' })).toBeNull());
+    await screen.findByRole('checkbox', { name: 'Select PATH FIT 2' });
+
+    rerender(page(second));
+    expect(await screen.findByRole('checkbox', { name: 'Select GEC 2' })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Select PATH FIT 2' })).toBeNull();
+    expect(get).toHaveBeenLastCalledWith('/course-teaching-assignments', { signal: expect.any(AbortSignal) });
+  });
+
   it('offers retry when the course list fails and opens it after a successful response', async () => {
     get.mockRejectedValueOnce(new Error('offline'));
     render(<CourseTeachingAssignments />);
@@ -272,7 +326,7 @@ describe('Course Teaching program selection', () => {
     expect(within(courseRow('PATH FIT 2')).getByText('BPED')).toBeTruthy();
     expect(within(courseRow('PATH FIT 2')).getByText('Assigned')).toBeTruthy();
     expect((screen.getByRole('checkbox', { name: 'Select PATH FIT 2' }) as HTMLInputElement).disabled).toBe(true);
-    const cached = getCachedData<{ courses: Array<{ id: number; teaching_program_id: number | null }> }>('page:course-teaching-assignments:v13');
+    const cached = getCachedData<{ courses: Array<{ id: number; teaching_program_id: number | null }> }>('page:course-teaching-assignments:v14');
     expect(cached?.courses.find((course) => course.id === 101)?.teaching_program_id).toBe(programId);
     expect(cached?.courses.find((course) => course.id === 102)).toEqual(courses[1]);
   });
