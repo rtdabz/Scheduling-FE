@@ -10,6 +10,10 @@ const expressions = {
     brows: "M153 104 Q161 102 169 106 M191 106 Q199 102 207 104",
     mouth: "M176 140 Q180 142 184 140",
   },
+  waiting: {
+    brows: "M153 105 Q161 100 169 103 M191 103 Q199 100 207 105",
+    mouth: "M176 141 Q180 138 184 141",
+  },
   confused: {
     brows: "M151 102 Q160 97 169 104 M190 109 Q199 104 208 106",
     mouth: "M176 141 Q180 137 185 140",
@@ -29,6 +33,7 @@ export default function WicarsSchedulingAssistant({
   const checking = pose === "checking";
   const frustrated = pose === "frustrated";
   const confused = pose === "confused";
+  const handsRaised = confused || pose === "waiting";
   const paint = (name: string) => `url(#${id}-${name})`;
   const armShape = (name: string) => `#${id}-${name}`;
 
@@ -75,21 +80,25 @@ export default function WicarsSchedulingAssistant({
           />
           <path d="M125 231 Q126 232 126 234 M129 230 Q130 231 130 233" fill="none" stroke="#D9A18B" strokeLinecap="round" />
         </g>
-        {confused && (
-          <g id={`${id}-open-arm`}>
-            <path
-              d="M148 170 C140 169 134 177 126 188 L123 192 L106 184 L101 193 L118 205 Q125 210 132 202 L150 181 Q155 175 148 170Z"
-              fill={paint("blazer")}
-              stroke="#3D0B15"
-            />
-            <path d="M104 184 L110 186 L104 196 L99 193Z" fill="#FFFFFF" stroke="#D4C2C6" />
-            <path
-              d="M103 188 Q100 184 96 186 L92 186 L85 184 Q81 184 83 188 L91 192 Q97 195 103 191Z"
-              fill={paint("skin")}
-              stroke="#D9A18B"
-            />
-            <path d="M92 188 Q96 187 99 190" fill="none" stroke="#D9A18B" strokeLinecap="round" />
-          </g>
+        {handsRaised && (
+          <>
+            <g id={`${id}-open-arm`}>
+              <path
+                d="M148 170 C140 169 134 177 126 188 L123 192 L106 184 L101 193 L118 205 Q125 210 132 202 L150 181 Q155 175 148 170Z"
+                fill={paint("blazer")}
+                stroke="#3D0B15"
+              />
+              <path d="M104 184 L110 186 L104 196 L99 193Z" fill="#FFFFFF" stroke="#D4C2C6" />
+            </g>
+            <g id={`${id}-open-hand`}>
+              <path
+                d="M103 188 Q100 184 96 186 L92 186 L85 184 Q81 184 83 188 L91 192 Q97 195 103 191Z"
+                fill={paint("skin")}
+                stroke="#D9A18B"
+              />
+              <path d="M92 188 Q96 187 99 190" fill="none" stroke="#D9A18B" strokeLinecap="round" />
+            </g>
+          </>
         )}
       </defs>
 
@@ -202,13 +211,15 @@ export default function WicarsSchedulingAssistant({
           <path d="M117 227 H243 L250 242 H110Z" fill="#D8CBD0" stroke="#BFAEB4" strokeLinejoin="round" />
           <path d="M117 235 H243 M116 238 H244" fill="none" stroke="#8C7880" strokeLinecap="round" opacity=".6" />
 
-          {confused ? (
-            <>
-              <use className="wicars-assistant__shrug" href={armShape("open-arm")} />
-              <g transform="translate(360 0) scale(-1 1)">
-                <use className="wicars-assistant__shrug" href={armShape("open-arm")} />
+          {handsRaised ? (
+            ["left", "right"].map((side) => (
+              <g key={side} transform={side === "right" ? "translate(360 0) scale(-1 1)" : undefined}>
+                <g className={`wicars-assistant__open-arm wicars-assistant__open-arm--${side}`}>
+                  <use href={armShape("open-arm")} />
+                  <use className="wicars-assistant__open-hand" href={armShape("open-hand")} />
+                </g>
               </g>
-            </>
+            ))
           ) : (
             <>
               <use href={armShape("sleeve")} />

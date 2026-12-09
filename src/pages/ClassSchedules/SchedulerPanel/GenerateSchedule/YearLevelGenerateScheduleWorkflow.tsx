@@ -1589,6 +1589,8 @@ function GenerateScheduleWizard({
     : null;
   const [scopePreview, setScopePreview] = useState<{ key: string; schedules: ScheduleItem[]; scope?: GenerationScope; error?: string } | null>(null);
   const [scopeRevision, setScopeRevision] = useState(0);
+  // The timetable can be showing one section while generation covers the whole year level.
+  const timetableRevision = useLiveRevision(["schedules", "approvals"]);
   const scopeKey = scopeRequest === null ? null : `${scopeRevision}:${scopeRequest}`;
   const currentScope = scopePreview?.key === scopeKey && scopePreview.schedules === existingSchedules ? scopePreview : null;
   const generationScope = currentScope?.scope;
@@ -1620,25 +1622,21 @@ function GenerateScheduleWizard({
       controller.abort();
       window.clearTimeout(loadingTimer);
     };
-  }, [scopeKey, scopeRequest, step, run.isActive, existingSchedules]);
+  }, [scopeKey, scopeRequest, step, run.isActive, existingSchedules, timetableRevision]);
 
-  const { setupCourses, fullyPlottedCourses } = useMemo(() => {
-    const setupCourses: Course[] = [];
-    const fullyPlottedCourses: Course[] = [];
-    if (step !== 2 || !generationScope) return { setupCourses, fullyPlottedCourses };
+  const { setupCourses, plottedSections } = useMemo(() => {
+    if (step !== 2 || !generationScope) return { setupCourses: [], plottedSections: [] };
 
-    const plottedBySection = new Map(generationScope.sections.map((section) => [
+    const plottedSections = generationScope.sections.filter((section) => section.existing_course_ids.length > 0);
+    const plottedBySection = new Map(plottedSections.map((section) => [
       section.section_id, new Set(section.existing_course_ids),
     ]));
-    for (const course of scopedCourses) {
-      const fullyPlotted = targetSections.every((section) =>
-        plottedBySection.get(Number(section.id))?.has(Number(course.id)),
-      );
-      if (fullyPlotted) fullyPlottedCourses.push(course);
-      else setupCourses.push(course);
-    }
-    return { setupCourses, fullyPlottedCourses };
+    const setupCourses = scopedCourses.filter((course) => targetSections.some((section) =>
+      !plottedBySection.get(Number(section.id))?.has(Number(course.id)),
+    ));
+    return { setupCourses, plottedSections };
   }, [generationScope, scopedCourses, step, targetSections]);
+  const scopedCoursesById = useMemo(() => new Map(scopedCourses.map((course) => [Number(course.id), course])), [scopedCourses]);
   const checkingPlottedCourses = scopePrerequisiteBlock === null && !currentScope?.error && !generationScope;
   const setupListStatus = scopePrerequisiteBlock
     ?? currentScope?.error
@@ -1848,19 +1846,28 @@ function GenerateScheduleWizard({
               </div>
             )}
 
-            {step === 2 && setupListStatus === null && fullyPlottedCourses.length > 0 && (
-              <div role="status" className="mb-3 shrink-0 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
-                <p className="font-semibold">
+            {step === 2 && setupListStatus === null && plottedSections.length > 0 && (
+              <section aria-label="Already plotted courses" className="mb-3 shrink-0 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
+                <h2 className="font-semibold">Already plotted courses</h2>
+                <p className="mt-0.5 text-slate-600">
                   {setupCourses.length === 0
                     ? "All courses are already plotted in every selected section and are excluded from generation."
-                    : "Already plotted in every selected section and excluded from generation"}
+                    : "Generation skips these courses in the sections shown."}
                 </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {fullyPlottedCourses.map((course) => (
-                    <PlottedCourseBadge key={course.id} code={course.code} category={course.category} />
+                <ul className="mt-2 max-h-40 divide-y divide-slate-100 overflow-y-auto">
+                  {plottedSections.map((section) => (
+                    <li key={section.section_id} className="grid items-center gap-1 py-1.5 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                      <strong>{section.section_name}</strong>
+                      <div className="flex flex-wrap gap-1.5">
+                        {section.existing_course_ids.map((id) => {
+                          const course = scopedCoursesById.get(id);
+                          return <PlottedCourseBadge key={id} code={course?.code ?? id} category={course?.category} />;
+                        })}
+                      </div>
+                    </li>
                   ))}
-                </div>
-              </div>
+                </ul>
+              </section>
             )}
 
             {step === 2 && setupListStatus === null && setupCourses.length > 0 && (

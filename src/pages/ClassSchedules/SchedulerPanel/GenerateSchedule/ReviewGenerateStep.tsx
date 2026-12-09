@@ -315,11 +315,12 @@ function GeneratingView({ scopeLabel }: { scopeLabel: string }) {
               };
 
   const lifecycle = ["Queued", "Generating", view.tone === "error" ? "Stopped" : "Ready"];
+  const assistantPose = run.workerStalled ? "waiting" : bottleneck ? "confused" : "working";
 
   return (
     <SchedulingStatusPanel busy={view.tone === "active"}>
       {view.tone === "active" && (
-        <WicarsSchedulingAssistant pose={bottleneck ? "confused" : "working"} />
+        <WicarsSchedulingAssistant pose={assistantPose} />
       )}
 
       {bottleneck && (

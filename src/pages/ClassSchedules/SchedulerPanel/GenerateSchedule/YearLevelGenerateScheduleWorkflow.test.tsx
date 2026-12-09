@@ -45,6 +45,7 @@ import YearLevelGenerateScheduleWorkflow from "./YearLevelGenerateScheduleWorkfl
 import { GenerationRunProvider } from "../hooks/useGenerationRun";
 import { mapApiScheduleToItem } from "../hooks/initialDataMapper";
 import { clearDataCache } from "../../../../lib/dataCache";
+import { LIVE_UPDATE_EVENT } from "../../../../lib/liveUpdates";
 import type { Course, ScheduleItem, Section, Semester } from "../types";
 
 afterEach(async () => {
@@ -380,16 +381,16 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     }
   });
 
-  it("offers only courses missing from at least one selected section in Setup Courses", async () => {
+  it("lists plotted courses by section and offers courses still needed in Setup Courses", async () => {
     const secondSection = { ...sections[0], id: "11", name: "BSIT 1B" };
-    const partialCourse: Course = { ...courses[0], id: "21", code: "GEC 1", name: "Understanding the Self", category: "minor" };
+    const minorCourse: Course = { ...courses[0], id: "21", code: "GEC 1", name: "Understanding the Self", category: "minor" };
     const defaultGet = get.getMockImplementation()!;
     get.mockImplementation(async (url: string, ...args: unknown[]) => {
       const response = await defaultGet(url, ...args);
       if (url !== "/courses") return response;
       const [first] = response.data;
       return { data: [first, {
-        ...first, id: 21, course_code: partialCourse.code, course_name: partialCourse.name, course_category: partialCourse.category,
+        ...first, id: 21, course_code: minorCourse.code, course_name: minorCourse.name, course_category: minorCourse.category,
       }] };
     });
     const firstCoverage = { ...readyScope.sections[0], existing_course_ids: [20, 21], eligible_course_ids: [] };
@@ -397,8 +398,8 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       ...readyScope.sections[0],
       section_id: 11,
       section_name: secondSection.name,
-      existing_course_ids: [20],
-      eligible_course_ids: [21],
+      existing_course_ids: [21],
+      eligible_course_ids: [20],
     };
     let finishChecking!: () => void;
     const checking = new Promise<void>((resolve) => { finishChecking = resolve; });
@@ -417,7 +418,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     });
 
     renderWorkflow(<YearLevelGenerateScheduleWorkflow
-      onClose={vi.fn()} sections={[...sections, secondSection]} courses={[...courses, partialCourse]}
+      onClose={vi.fn()} sections={[...sections, secondSection]} courses={[...courses, minorCourse]}
       activeSemester={activeSemester} departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
     />);
 
@@ -430,19 +431,21 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(next().disabled).toBe(true);
     finishChecking();
 
-    const includePartial = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Include GEC 1 in generation" });
+    const includePartial = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Include IT 101 in generation" });
     expect(includePartial.checked).toBe(true);
     expect(screen.queryByText("Checking plotted courses...")).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "Include IT 101 in generation" })).toBeNull();
-    const note = screen.getByText("Already plotted in every selected section and excluded from generation")
-      .closest<HTMLElement>('[role="status"]')!;
-    expect(within(note).getByText("IT 101").classList).toContain("bg-rose-50");
-    expect(within(note).queryByText("GEC 1")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Include GEC 1 in generation" })).toBeNull();
+    const note = within(screen.getByRole("region", { name: "Already plotted courses" }));
+    const firstRow = within(note.getByText("BSIT 1A").closest("li")!);
+    const secondRow = within(note.getByText("BSIT 1B").closest("li")!);
+    expect(firstRow.getByText("IT 101").classList).toContain("bg-rose-50");
+    expect(secondRow.queryByText("IT 101")).toBeNull();
+    expect(secondRow.getByText("GEC 1").classList).toContain("bg-amber-50");
     expect(screen.getByText(/of 1 Course included/).textContent).toContain("1 of 1");
     expect(next().disabled).toBe(false);
     fireEvent.click(includePartial);
     expect(next().disabled).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Include GEC 1 in generation" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include IT 101 in generation" }));
     expect(next().disabled).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -450,13 +453,59 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /BSIT 1A/ }));
     fireEvent.click(next());
 
-    const allPlotted = await screen.findByText("All courses are already plotted in every selected section and are excluded from generation.");
-    const allPlottedNote = within(allPlotted.closest<HTMLElement>('[role="status"]')!);
+    const allPlottedNote = within(await screen.findByRole("region", { name: "Already plotted courses" }));
+    expect(allPlottedNote.getByText("All courses are already plotted in every selected section and are excluded from generation.")).toBeTruthy();
     expect(allPlottedNote.getByText("IT 101").classList).toContain("bg-rose-50");
     expect(allPlottedNote.getByText("GEC 1").classList).toContain("bg-amber-50");
+    expect(allPlottedNote.queryByText("BSIT 1B")).toBeNull();
     expect(screen.queryByRole("table", { name: "Course setup" })).toBeNull();
     expect(next().disabled).toBe(true);
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("refreshes plotted courses in Setup Courses on live timetable changes", async () => {
+    const secondSection = { ...sections[0], id: "11", name: "BSIT 1B" };
+    const firstCoverage = readyScope.sections[0];
+    const secondCoverage = { ...firstCoverage, section_id: 11, section_name: secondSection.name };
+    let firstCoursePlotted = false;
+    scopePost.mockImplementation(async () => ({ data: { generation_scope: {
+      ...readyScope,
+      sections_evaluated: 2,
+      sections_with_existing_courses: Number(firstCoursePlotted),
+      sections_eligible: firstCoursePlotted ? 1 : 2,
+      courses_excluded: Number(firstCoursePlotted),
+      courses_remaining: firstCoursePlotted ? 1 : 2,
+      sections: [
+        firstCoursePlotted ? { ...firstCoverage, existing_course_ids: [20], eligible_course_ids: [] } : firstCoverage,
+        secondCoverage,
+      ],
+    } } }));
+    const plottedNotice = { name: "Already plotted courses" };
+    const includeCourse = { name: "Include IT 101 in generation" };
+    const refreshTimetable = () => fireEvent(window, new CustomEvent(LIVE_UPDATE_EVENT, { detail: { topics: ["schedules"] } }));
+
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={[...sections, secondSection]} courses={courses}
+      activeSemester={activeSemester} departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+    const next = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Continue/ });
+    await waitFor(() => expect(next().disabled).toBe(false));
+    fireEvent.click(next());
+    await screen.findByRole("checkbox", includeCourse);
+    expect(screen.queryByRole("region", plottedNotice)).toBeNull();
+
+    firstCoursePlotted = true;
+    refreshTimetable();
+    const note = within(await screen.findByRole("region", plottedNotice));
+    expect(note.getByText("BSIT 1A")).toBeTruthy();
+    expect(note.getByText("IT 101")).toBeTruthy();
+    expect(note.queryByText("BSIT 1B")).toBeNull();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", includeCourse).checked).toBe(true);
+
+    firstCoursePlotted = false;
+    refreshTimetable();
+    await waitFor(() => expect(screen.queryByRole("region", plottedNotice)).toBeNull());
+    expect(screen.getByRole<HTMLInputElement>("checkbox", includeCourse).checked).toBe(true);
   });
 
   it("shows six sections to generate when one of seven sections is fully plotted", async () => {
@@ -519,6 +568,47 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(description.textContent).toContain("6 sections with new classes");
     expect(within(summary).getByText(/^sections$/).textContent).toBe("6 sections");
     expect(screen.queryByRole("option", { name: "BSIT 1A" })).toBeNull();
+  });
+
+  it("flutters the assistant's hands during a queue delay and resumes typing after pickup", async () => {
+    localStorage.setItem("wicars.year-level-wizard.v5.2.1", JSON.stringify({
+      step: 3, yearLevel: 1, activeSectionId: "10", setupDraft: { completed: true },
+    }));
+    post.mockResolvedValue({ data: { run_id: "delayed-run" } });
+    let status = "queued";
+    const defaultGet = get.getMockImplementation()!;
+    get.mockImplementation((url: string) => url === "/schedule-recommendations/generation-runs/delayed-run"
+      ? Promise.resolve({ data: { run_id: "delayed-run", status } })
+      : defaultGet(url));
+
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={sections} courses={courses} activeSemester={activeSemester}
+      departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+    const generate = await screen.findByRole<HTMLButtonElement>("button", { name: "Generate" });
+    await waitFor(() => expect(generate.disabled).toBe(false));
+
+    vi.mocked(window.setTimeout).mockRestore();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(generate);
+      const queued = screen.getByRole("heading", { name: "Queued for the scheduler" });
+      const assistant = queued.closest('[role="status"]')?.querySelector("svg.wicars-assistant");
+      expect(assistant?.getAttribute("data-pose")).toBe("working");
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+      expect(screen.getByText(/The run has not been picked up yet/)).toBeTruthy();
+      expect(assistant?.getAttribute("data-pose")).toBe("waiting");
+      expect(assistant?.querySelectorAll(".wicars-assistant__open-hand")).toHaveLength(2);
+
+      status = "running";
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(screen.getByRole("heading", { name: "Arranging classes" })).toBeTruthy();
+      expect(screen.queryByText(/The run has not been picked up yet/)).toBeNull();
+      expect(assistant?.getAttribute("data-pose")).toBe("working");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([false, true])("saves a queued result while the timetable refresh finishes (partial: %s)", async (partial) => {

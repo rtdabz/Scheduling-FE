@@ -38,8 +38,17 @@
 }
 
 .wicars-assistant__shoulder--right,
-.wicars-assistant__shrug {
+.wicars-assistant__open-arm {
   transform-origin: 147px 176px;
+}
+
+.wicars-assistant[data-pose="waiting"] .wicars-assistant__open-arm {
+  transform: rotate(8deg);
+}
+
+.wicars-assistant__open-hand {
+  transform-box: fill-box;
+  transform-origin: right center;
 }
 
 .wicars-assistant__forearm {
@@ -56,7 +65,9 @@
   .wicars-assistant[data-pose="working"] .wicars-assistant__pupils { animation: wicars-assistant-gaze var(--wicars-cycle) ease-in-out infinite; }
   .wicars-assistant[data-pose="frustrated"] .wicars-assistant__head-motion { animation: wicars-assistant-sigh 650ms ease-in-out; }
   .wicars-assistant[data-pose="confused"] .wicars-assistant__head-motion { animation: wicars-assistant-puzzled-tilt var(--wicars-cycle) ease-in-out infinite; }
-  .wicars-assistant__shrug { animation: wicars-assistant-shrug var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="confused"] .wicars-assistant__open-arm { animation: wicars-assistant-shrug var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="waiting"] .wicars-assistant__open-hand { animation: wicars-assistant-flutter 2.8s ease-in-out infinite; }
+  .wicars-assistant[data-pose="waiting"] .wicars-assistant__open-arm--right .wicars-assistant__open-hand { animation-delay: 120ms; }
   .wicars-assistant[data-pose="working"] .wicars-assistant__forearm--left { animation: wicars-assistant-type-left var(--wicars-cycle) ease-in-out infinite; }
   .wicars-assistant[data-pose="working"] .wicars-assistant__shoulder--right { animation: wicars-assistant-right-shoulder var(--wicars-cycle) ease-in-out infinite; }
   .wicars-assistant[data-pose="working"] .wicars-assistant__forearm--right { animation: wicars-assistant-right-forearm var(--wicars-cycle) ease-in-out infinite; }
@@ -94,6 +105,12 @@
 @keyframes wicars-assistant-shrug {
   0%, 100% { transform: rotate(0); }
   32%, 52% { transform: rotate(5deg); }
+}
+
+@keyframes wicars-assistant-flutter {
+  0%, 54%, 100% { transform: rotate(0deg); }
+  9%, 27%, 45% { transform: rotate(24deg); }
+  18%, 36% { transform: rotate(-19deg); }
 }
 
 @keyframes wicars-assistant-question-bob {
