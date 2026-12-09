@@ -56,12 +56,9 @@ import {
   type GenerationAdjustment,
   type GenerationRecommendation,
 } from "./yearLevelGenerationFailure";
-import type { DeliveryModeOption } from "./generationTypes";
+import type { DeliveryModeOption, GenerationScope } from "./generationTypes";
 import {
-  canGenerateYearLevel,
   getYearLevelScheduleState,
-  SECTIONS_GENERATION_BLOCKED_MESSAGE,
-  YEAR_LEVEL_GENERATION_BLOCKED_MESSAGE,
   type YearLevelScheduleState,
 } from "./yearLevelGenerationEligibility";
 import {
@@ -102,8 +99,11 @@ import type { SetupDraft } from "./ConfigurationStep";
 import { orderDays } from "./generationTypes";
 import { preferredDaysAfterSundayChange } from "./preferredDays";
 import SetupCoursesStep from "./SetupCoursesStep";
+import PlottedCourseBadge from "./PlottedCourseBadge";
 import ReviewGenerateStep, { type ReviewCourseRow, type ReviewRule } from "./ReviewGenerateStep";
 import ScheduleSummaryStep from "./ScheduleSummaryStep";
+import SchedulingStatusPanel from "./SchedulingStatusPanel";
+import WicarsSchedulingAssistant from "./WicarsSchedulingAssistant";
 import { configureLabRoomType } from "../../../../lib/labRoomPolicy";
 
 type Step = 1 | 2 | 3 | 4;
@@ -201,6 +201,7 @@ const wizardSteps: Array<{ id: Step; title: string }> = [
 ];
 const lastStep: Step = 4;
 const storageVersion = "v5";
+const setupScopeLoadingMs = 2_500;
 const defaultSetupDraft: SetupDraft = {
   completed: false,
   preferredDays: [],
@@ -301,6 +302,13 @@ function GenerateScheduleWizard({
         : (run.result?.schedules ?? []),
     [draft, run.result],
   );
+  const generatedSections = useMemo(() => {
+    const sectionNames = new Map(sections.map(({ id, name }) => [String(id), name]));
+    return new Map(preview.map((meeting) => {
+      const id = String(meeting.section_id);
+      return [id, sectionNames.get(id) ?? meeting.section?.section_name ?? `Section ${id}`];
+    }));
+  }, [preview, sections]);
   const unplacedCourses = useMemo(
     () => run.result?.unplaced_courses ?? [],
     [run.result],
@@ -494,15 +502,6 @@ function GenerateScheduleWizard({
     yearLevel,
     yearLevelCurriculumId,
   ]);
-  const yearLevelGenerationAllowed = useMemo(
-    () =>
-      canGenerateYearLevel(
-        targetSections,
-        existingSchedules,
-        activeSemester?.id ?? null,
-      ),
-    [activeSemester?.id, existingSchedules, targetSections],
-  );
   const targetState = useMemo(
     () =>
       getYearLevelScheduleState(
@@ -687,28 +686,7 @@ function GenerateScheduleWizard({
     setRestoredDraftKey(storageKey);
   }, [availableYearsKey, defaultsStorageKey, storageKey]);
 
-  // Once part of a year level is under review or approved, the whole year level
-  // can no longer be generated: switch to Selected sections, drop locked ones
-  // from the selection, and when a single section is left, target it directly.
-  // Waits for the saved draft to be restored, which would otherwise undo it.
-  if (restoredDraftKey === storageKey && !generating
-    && scopedSections.some((section) => lockedSectionIds.has(String(section.id)))) {
-    const selectable = scopedSections
-      .map((section) => String(section.id))
-      .filter((id) => !lockedSectionIds.has(id));
-    const kept = (targetSectionIds ?? []).filter((id) => selectable.includes(id));
-    const next = kept.length === 0 && selectable.length === 1 ? selectable : kept;
-    if (selectable.length > 0 && (targetSectionIds === null
-      || next.length !== targetSectionIds.length
-      || next.some((id, index) => id !== targetSectionIds[index]))) {
-      setTargetSectionIds(next);
-    }
-  }
 
-  // Then compare with the server copy. When it is newer (e.g. saved on another device) and the
-  // user has not started working here, it becomes this browser's copy and the wizard reopens on
-  // it, through the same restore as above. Server saves wait for this check, so an older local
-  // copy never overwrites newer progress.
   useEffect(() => {
     if (restoredDraftKey !== storageKey || serverSyncedKey === storageKey) return;
     if (serverDraftParams === null || !serverDraft.loaded) return;
@@ -970,8 +948,6 @@ function GenerateScheduleWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSectionId, configs, restoredDraftKey, setupDraft, step, storageKey, targetSectionIds, yearLevel, run.runId, serverDraft.save, serverSyncedKey]);
 
-  if (!yearLevelGenerationAllowed && step !== 1) setStep(1);
-
   const [stepSource, setStepSource] = useState<{ status: typeof run.status; isActive: boolean } | null>(null);
   if (stepSource?.status !== run.status || stepSource.isActive !== run.isActive) {
     setStepSource({ status: run.status, isActive: run.isActive });
@@ -1085,18 +1061,56 @@ function GenerateScheduleWizard({
     }
   };
 
+  const generationScopePayload = (
+    activeConfigs: Record<string, SectionConfig>,
+    excludedIds: ReadonlySet<string> = excludedCourseIdSet,
+  ) => {
+    const configuredFieldCourseIds = scopedCourses
+      .filter((course) =>
+        !excludedIds.has(course.id) &&
+        isConfiguredFieldCourse(
+          course,
+          new Set(settings?.field_course_codes ?? []),
+        ),
+      )
+      .map((course) => Number(course.id));
+    return {
+      semester_id: Number(activeSemester?.id),
+      department_id: departmentId,
+      year_level: yearLevel,
+      ...(targetSectionIds !== null
+        ? { section_ids: targetSections.map((section) => Number(section.id)) }
+        : {}),
+      section_configs: targetSections.map((section) => {
+        const config = activeConfigs[section.id];
+        return {
+          section_id: Number(section.id),
+          curriculum_id: section.curriculumId ?? null,
+          course_ids: Array.from(
+            new Set([
+              ...config.courseIds
+                .filter((courseId) => !excludedIds.has(courseId))
+                .map(Number),
+              ...configuredFieldCourseIds,
+            ]),
+          ),
+        };
+      }),
+    };
+  };
+
   const generate = async (
     configsOverride?: Record<string, SectionConfig>,
     draftOverride?: SetupDraft,
     selectedAdjustments?: GenerationAdjustment[],
+    scopeToken?: string,
   ) => {
     if (!activeSemester || departmentId === null) return;
-    if (!yearLevelGenerationAllowed) return;
     // One generation request at a time, even on a fast double click.
     if (startingGenerationRef.current || run.isActive) return;
     startingGenerationRef.current = true;
     try {
-      await generateNow(configsOverride, draftOverride, selectedAdjustments);
+      await generateNow(configsOverride, draftOverride, selectedAdjustments, scopeToken);
     } finally {
       startingGenerationRef.current = false;
     }
@@ -1106,18 +1120,11 @@ function GenerateScheduleWizard({
     configsOverride?: Record<string, SectionConfig>,
     draftOverride?: SetupDraft,
     selectedAdjustments?: GenerationAdjustment[],
+    scopeToken?: string,
   ) => {
     if (!activeSemester || departmentId === null) return;
     const activeConfigs = configsOverride ?? configs;
     const activeDraft = draftOverride ?? setupDraft;
-    const configuredFieldCourseIds = includedCourses
-      .filter((course) =>
-        isConfiguredFieldCourse(
-          course,
-          new Set(settings?.field_course_codes ?? []),
-        ),
-      )
-      .map((course) => Number(course.id));
     const hybridEligibleCourseIds = new Set(
       scopedCourses
         .filter((course) =>
@@ -1126,27 +1133,15 @@ function GenerateScheduleWizard({
         .map((course) => course.id),
     );
     try {
+      const scopePayload = generationScopePayload(activeConfigs);
       const payload = {
-        semester_id: Number(activeSemester.id),
-        department_id: departmentId,
-        year_level: yearLevel,
+        ...scopePayload,
+        ...(scopeToken ? { scope_token: scopeToken } : {}),
         ...(selectedAdjustments?.length ? { selected_adjustments: selectedAdjustments } : {}),
-        ...(targetSectionIds !== null
-          ? { section_ids: targetSections.map((section) => Number(section.id)) }
-          : {}),
-        section_configs: targetSections.map((section) => {
-          const config = activeConfigs[section.id];
+        section_configs: scopePayload.section_configs.map((selection) => {
+          const config = activeConfigs[String(selection.section_id)];
           return {
-            section_id: Number(section.id),
-            curriculum_id: section.curriculumId ?? null,
-            course_ids: Array.from(
-              new Set([
-                ...config.courseIds
-                  .filter((courseId) => !excludedCourseIdSet.has(courseId))
-                  .map(Number),
-                ...configuredFieldCourseIds,
-              ]),
-            ),
+            ...selection,
             selected_split_session_course_ids: config.splitCourseIds
               .filter(
                 (courseId) =>
@@ -1224,7 +1219,7 @@ function GenerateScheduleWizard({
       };
       await run.start(payload, {
         yearLevel,
-        sectionCount: targetSections.length,
+        sectionCount: scopeToken && generationScope?.token === scopeToken ? generationScope.sections_eligible : 0,
       });
     } catch (error: unknown) {
       toast.error(
@@ -1234,24 +1229,6 @@ function GenerateScheduleWizard({
           : "The generation request could not be prepared.",
       );
     }
-  };
-
-  const generateFromReview = async () => {
-    if (targetState.kind === "scheduled") {
-      const confirmed = await confirm({
-        appearance: "workflow",
-        title:
-          targetSectionIds === null
-            ? "Year Level Already Scheduled"
-            : "Sections Already Scheduled",
-        message: `${targetSectionIds === null ? yearLabel(yearLevel, scopedSections) : "The selected sections"} already ${targetSectionIds === null ? "has" : "have"} classes in ${targetState.scheduledSectionCount} of ${targetState.sectionCount} section${targetState.sectionCount === 1 ? "" : "s"}. Generating again is only a preview, but saving the result replaces those draft classes.`,
-        eyebrow: "Regenerate Schedule",
-        confirmLabel: "Generate Again",
-        variant: "maroon",
-      });
-      if (!confirmed) return;
-    }
-    await generate();
   };
 
   const saveCourseDefaults = (courseDefaults: CourseDefaults) => {
@@ -1317,7 +1294,7 @@ function GenerateScheduleWizard({
     setStepDirection("forward");
     setStep(3);
     // Send the original configuration and explicit operations; the server owns application.
-    void generate(configs, setupDraft, recommendation.adjustments);
+    void generate(configs, setupDraft, recommendation.adjustments, generationScope?.token);
   };
 
   const reviewConstraints = (sectionId: number | null) => {
@@ -1338,6 +1315,7 @@ function GenerateScheduleWizard({
     sectionIds: targetSections.map((section) => Number(section.id)),
     rows,
     unplaced: unplacedCourses,
+    preserveExisting: true,
     preferredDays:
       setupDraft.preferredDays.length > 0 ? setupDraft.preferredDays : null,
     componentRequiredDays: run.result?.component_required_days ?? null,
@@ -1432,7 +1410,7 @@ function GenerateScheduleWizard({
         message: `${count} course${count === 1 ? " is" : "s are"} not placed (${remainingUnplaced
           .slice(0, 4)
           .map((course) => `${course.section_name} ${course.course_code}`)
-          .join(", ")}${count > 4 ? ", ..." : ""}). ${count === 1 ? "It stays" : "They stay"} unscheduled, and any classes ${count === 1 ? "it" : "they"} already had in these sections are replaced. Place ${count === 1 ? "it" : "them"} later in the Schedule Builder.`,
+          .join(", ")}${count > 4 ? ", ..." : ""}). You can place the remaining courses in the Schedule Builder.`,
         eyebrow: "Incomplete Timetable",
         confirmLabel: "Save Anyway",
         variant: "maroon",
@@ -1440,84 +1418,14 @@ function GenerateScheduleWizard({
       if (!confirmed) return;
     }
 
-    const generatedKeys = new Set(
-      preview.map((r) => `${r.section_id}:${r.course_id ?? r.subject_id}`),
-    );
-    const recalledSectionIds = new Set(
-      existingSchedules
-        .filter(
-          (schedule) =>
-            schedule.status === "revision" &&
-            generatedKeys.has(`${schedule.sectionId}:${schedule.courseId || schedule.subjectId}`) &&
-            (!activeSemester || Number(schedule.semesterId) === Number(activeSemester.id)),
-        )
-        .map((schedule) => String(schedule.sectionId)),
-    );
-    const replacedCourseKeys = new Set([
-      ...generatedKeys,
-      ...remainingUnplaced.map((course) => `${course.section_id}:${course.course_id}`),
-    ]);
-    const instructorClassCount = new Set(
-      existingSchedules
-        .filter(
-          (schedule) =>
-            Boolean(schedule.facultyId) &&
-            EDITABLE_STATUSES.includes(schedule.status) &&
-            replacedCourseKeys.has(`${schedule.sectionId}:${schedule.courseId || schedule.subjectId}`) &&
-            (!activeSemester || Number(schedule.semesterId) === Number(activeSemester.id)),
-        )
-        .map((schedule) => `${schedule.sectionId}:${schedule.courseId || schedule.subjectId}`),
-    ).size;
-    if (recalledSectionIds.size > 0 || instructorClassCount > 0) {
-      const count = recalledSectionIds.size;
-      const confirmed = await confirm({
-        appearance: "workflow",
-        title: count > 0 ? "Replace Recalled Schedules" : "Replace Schedules",
-        message: (count > 0
-          ? `${count} section${count === 1 ? " was" : "s were"} recalled. Saving updates the working schedule, while the submitted version stays in history.`
-          : "Saving updates the working schedule.")
-          + (instructorClassCount > 0
-            ? ` ${instructorClassCount} class${instructorClassCount === 1 ? " has an instructor" : "es have instructors"} assigned; the assignment${instructorClassCount === 1 ? "" : "s"} will be removed, including cross-department assignments, and the affected department will be notified.`
-            : ""),
-        eyebrow: "Replace Working Copy",
-        confirmLabel: "Replace Schedules",
-        variant: "danger",
-      });
-      if (!confirmed) return;
-    }
-
     setApplying(true);
     onSavingChange?.(true);
-    onClose();
     try {
-      const replaceableStatuses = new Set<string>(EDITABLE_STATUSES);
-      const coveredSectionIds = new Set([
-        ...preview.map((r) => String(r.section_id)),
-        ...remainingUnplaced.map((course) => String(course.section_id)),
-      ]);
-      const sectionIds = new Set(
-        targetSections
-          .map((section) => String(section.id))
-          .filter((id) => coveredSectionIds.has(id)),
-      );
-      const deleteIds = existingSchedules
-        .filter(
-          (schedule) =>
-            sectionIds.has(String(schedule.sectionId)) &&
-            replacedCourseKeys.has(`${schedule.sectionId}:${schedule.courseId || schedule.subjectId}`) &&
-            (!activeSemester ||
-              Number(schedule.semesterId) === Number(activeSemester.id)) &&
-            replaceableStatuses.has(schedule.status),
-        )
-        .map((schedule) => Number(schedule.id))
-        .filter((id) => id > 0);
-      const replaceCourses = Array.from(replacedCourseKeys, (key) => {
-        const [sectionId, courseId] = key.split(":").map(Number);
-        return { section_id: sectionId, course_id: courseId };
-      }).filter((pair) => sectionIds.has(String(pair.section_id)) && pair.course_id > 0);
       const operations = preview.map((r) => ({
         semester_id: Number(r.semester_id),
         section_id: Number(r.section_id),
+        curriculum_id: run.result?.section_curricula?.[String(r.section_id)]
+          ?? targetSections.find((section) => Number(section.id) === Number(r.section_id))?.curriculumId,
         course_id: Number(r.course_id ?? r.subject_id),
         faculty_id: r.faculty_id ? Number(r.faculty_id) : null,
         room_id: r.mode === "online" ? null : Number(r.room_id) || null,
@@ -1533,34 +1441,23 @@ function GenerateScheduleWizard({
         meeting_index: r.meeting_index ?? null,
         status: "draft",
       }));
-      const response = await withProBonoConfirmation(confirm, (confirmation) => api.post<{ schedules?: ApiScheduleRecord[]; instructors_released?: number }>(
+      const response = await withProBonoConfirmation(confirm, (confirmation) => api.post<{ schedules?: ApiScheduleRecord[] }>(
         "/schedules/batch",
         {
           operations,
-          delete_ids: deleteIds,
-          replace_section_ids: Array.from(sectionIds)
-            .map(Number)
-            .filter((id) => id > 0),
-          replace_semester_id: activeSemester ? Number(activeSemester.id) : undefined,
-          replace_courses: replaceCourses,
+          preserve_existing: true,
           expected_active_semester_id: activeSemester ? Number(activeSemester.id) : undefined,
           ...componentRequiredDaysContext(run.result?.component_required_days),
           ...confirmation,
         },
       ));
       if (!response) return;
+      onClose();
       window.localStorage.removeItem(storageKey);
       // The timetable is saved: the stored progress is finished with.
       void serverDraft.clear();
       run.clear();
-      const releasedInstructors = Number(response.data.instructors_released ?? 0);
-      toast.success(
-        "Generation Complete",
-        "The timetable was saved as draft schedules."
-          + (releasedInstructors > 0
-            ? ` ${releasedInstructors} instructor assignment${releasedInstructors === 1 ? " was" : "s were"} released.`
-            : ""),
-      );
+      toast.success("Generation Complete", "The new classes were saved as draft schedules.");
       try {
         await onAccepted(response.data.schedules ?? preview);
       } catch {
@@ -1595,7 +1492,11 @@ function GenerateScheduleWizard({
         .flat()
         .slice(0, 3)
         .join(" | ");
-      if (apiError.response?.status === 409) void onSectionsChanged?.();
+      if (apiError.response?.status === 409) {
+        void onSectionsChanged?.();
+        run.clear();
+        goToStep(3);
+      }
 
       toast.error(
         violations.length > 0 ? "Schedule Conflict" : "Save Failed",
@@ -1610,13 +1511,6 @@ function GenerateScheduleWizard({
       onSavingChange?.(false);
     }
   };
-
-  const canContinue =
-    targetSections.length > 0 &&
-    scopedCourses.length > 0 &&
-    (step !== 2 || includedCourses.length > 0) &&
-    (step !== 1 || curriculumReady) &&
-    (step !== 1 || yearLevelGenerationAllowed);
 
   const roomCodeByOptionId = new Map(
     (settings?.preferred_room_options ?? []).map((room) => [String(room.id), room.room_code]),
@@ -1682,23 +1576,85 @@ function GenerateScheduleWizard({
     };
   });
 
-  const targetBlockedReason =
-    targetSections.length === 0
-      ? "Pick at least one section to generate."
-      : !yearLevelGenerationAllowed
-        ? targetSectionIds === null
-          ? `${YEAR_LEVEL_GENERATION_BLOCKED_MESSAGE} To add a new section, choose Selected sections.`
-          : SECTIONS_GENERATION_BLOCKED_MESSAGE
-        : null;
-  const generationBlockedReason = targetBlockedReason
-    ? targetBlockedReason
-    : !curriculumReady
-      ? "Assign a curriculum to every section of this year level before generating."
-      : scopedCourses.length === 0
-        ? "This curriculum has no courses for the selected year level and semester."
-        : includedCourses.length === 0
-          ? "Every course is unchecked in Setup Courses. Include at least one course to generate."
-          : null;
+  const targetBlockedReason = targetSections.length === 0 ? "Pick at least one section to generate." : null;
+  const scopePrerequisiteBlock = (!activeSemester ? "Select an active semester before generating." : null)
+    ?? targetBlockedReason
+    ?? (!curriculumReady ? "Assign a curriculum to every section of this year level before generating." : null)
+    ?? (scopedCourses.length === 0 ? "This curriculum has no courses for the selected year level and semester." : null);
+  const selectionBlock = includedCourses.length === 0 ? "Include at least one course in Setup Courses." : null;
+  // Setup checks coverage for the whole course list, including courses the user unchecked.
+  const scopeRequest = departmentId !== null && scopePrerequisiteBlock === null &&
+    (step === 2 || selectionBlock === null) && targetSections.every((section) => configs[section.id])
+    ? JSON.stringify(generationScopePayload(configs, step === 2 ? new Set<string>() : excludedCourseIdSet))
+    : null;
+  const [scopePreview, setScopePreview] = useState<{ key: string; schedules: ScheduleItem[]; scope?: GenerationScope; error?: string } | null>(null);
+  const [scopeRevision, setScopeRevision] = useState(0);
+  const scopeKey = scopeRequest === null ? null : `${scopeRevision}:${scopeRequest}`;
+  const currentScope = scopePreview?.key === scopeKey && scopePreview.schedules === existingSchedules ? scopePreview : null;
+  const generationScope = currentScope?.scope;
+  useEffect(() => {
+    if ((step !== 2 && step !== 3) || run.isActive || scopeRequest === null || scopeKey === null) return;
+    const controller = new AbortController();
+    let loadingTimer: number | undefined;
+    // Give the Setup Courses animation one cycle while the request runs.
+    const minimumLoadingTime = step === 2
+      ? new Promise<void>((resolve) => { loadingTimer = window.setTimeout(resolve, setupScopeLoadingMs); })
+      : Promise.resolve();
+
+    Promise.all([
+      api.post<{ generation_scope: GenerationScope }>(
+        "/schedule-recommendations/year-level-preview/scope",
+        JSON.parse(scopeRequest),
+        { signal: controller.signal },
+      ),
+      minimumLoadingTime,
+    ]).then(([{ data }]) => {
+      if (!controller.signal.aborted) setScopePreview({ key: scopeKey, schedules: existingSchedules, scope: data.generation_scope });
+    }).catch((error: { response?: { data?: { message?: string } } }) => {
+      window.clearTimeout(loadingTimer);
+      if (!controller.signal.aborted) {
+        setScopePreview({ key: scopeKey, schedules: existingSchedules, error: error.response?.data?.message ?? "Could not check plotted courses." });
+      }
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(loadingTimer);
+    };
+  }, [scopeKey, scopeRequest, step, run.isActive, existingSchedules]);
+
+  const { setupCourses, fullyPlottedCourses } = useMemo(() => {
+    const setupCourses: Course[] = [];
+    const fullyPlottedCourses: Course[] = [];
+    if (step !== 2 || !generationScope) return { setupCourses, fullyPlottedCourses };
+
+    const plottedBySection = new Map(generationScope.sections.map((section) => [
+      section.section_id, new Set(section.existing_course_ids),
+    ]));
+    for (const course of scopedCourses) {
+      const fullyPlotted = targetSections.every((section) =>
+        plottedBySection.get(Number(section.id))?.has(Number(course.id)),
+      );
+      if (fullyPlotted) fullyPlottedCourses.push(course);
+      else setupCourses.push(course);
+    }
+    return { setupCourses, fullyPlottedCourses };
+  }, [generationScope, scopedCourses, step, targetSections]);
+  const checkingPlottedCourses = scopePrerequisiteBlock === null && !currentScope?.error && !generationScope;
+  const setupListStatus = scopePrerequisiteBlock
+    ?? currentScope?.error
+    ?? (checkingPlottedCourses ? "Checking plotted courses..." : null);
+  const canContinue = step === 1
+    ? targetSections.length > 0 && scopedCourses.length > 0 && curriculumReady
+    : setupListStatus === null && setupCourses.some((course) => !excludedCourseIdSet.has(course.id));
+
+  const generationBlockedReason = scopePrerequisiteBlock
+    ?? selectionBlock
+    ?? currentScope?.error
+    ?? (generationScope === undefined ? "Checking plotted courses..."
+      : generationScope.sections_eligible > 0 ? null
+        : generationScope.courses_remaining > 0
+          ? "The remaining courses are in sections locked for timetable changes."
+          : "All selected courses already have plotted schedules.");
 
   useWorkflowGuide({
     id: "schedule-generator",
@@ -1716,6 +1672,9 @@ function GenerateScheduleWizard({
     }),
     mission: "Generate a Schedule",
   });
+
+  const pendingSectionCount = generating ? run.meta?.sectionCount || undefined : generationScope?.sections_eligible;
+  const headerSectionCount = step === 4 && run.result ? generatedSections.size : step === 3 ? pendingSectionCount : undefined;
 
   return (
     <div
@@ -1737,8 +1696,10 @@ function GenerateScheduleWizard({
           <p className="scheduler-dialog-eyebrow">Schedule builder</p>
           <h2 id="schedule-generator-title" className="scheduler-dialog-title">Generate Schedule</h2>
           <p id="schedule-generator-description" className="scheduler-dialog-description">
-            {formatSemester(activeSemester)} &middot; {yearLabel(yearLevel, scopedSections)} &middot;{" "}
-            {targetSections.length} section{targetSections.length === 1 ? "" : "s"}
+            {formatSemester(activeSemester)} &middot; {yearLabel(yearLevel, scopedSections)}
+            {headerSectionCount !== undefined && (
+              <> &middot; {headerSectionCount} section{headerSectionCount === 1 ? "" : "s"} {step === 4 ? "with new classes" : "ready to generate"}</>
+            )}
           </p>
         </div>
         <div className="workflow-header-actions">
@@ -1848,7 +1809,7 @@ function GenerateScheduleWizard({
                 onCurriculumApplied={handleCurriculumApplied}
                 yearStates={yearStates}
                 yearChangeDisabled={generating}
-                actionsDisabled={!yearLevelGenerationAllowed || generating}
+                actionsDisabled={generating}
                 preferredDays={setupDraft.preferredDays}
                 onPreferredDaysChange={(preferredDays) => {
                   setSetupDraft((draft) => ({ ...draft, preferredDays }));
@@ -1869,9 +1830,42 @@ function GenerateScheduleWizard({
               />
             )}
 
-            {step === 2 && (
+            {step === 2 && checkingPlottedCourses && (
+              <SchedulingStatusPanel>
+                <WicarsSchedulingAssistant pose="checking" />
+                <h2 className="mt-3 text-xl font-bold leading-tight text-text">{setupListStatus}</h2>
+              </SchedulingStatusPanel>
+            )}
+
+            {step === 2 && !checkingPlottedCourses && setupListStatus !== null && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
+                <p role={currentScope?.error ? "alert" : "status"} className="font-semibold">{setupListStatus}</p>
+                {currentScope?.error && (
+                  <button type="button" className="scheduler-dialog-button" onClick={() => setScopeRevision((value) => value + 1)}>
+                    Retry plotted course check
+                  </button>
+                )}
+              </div>
+            )}
+
+            {step === 2 && setupListStatus === null && fullyPlottedCourses.length > 0 && (
+              <div role="status" className="mb-3 shrink-0 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
+                <p className="font-semibold">
+                  {setupCourses.length === 0
+                    ? "All courses are already plotted in every selected section and are excluded from generation."
+                    : "Already plotted in every selected section and excluded from generation"}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {fullyPlottedCourses.map((course) => (
+                    <PlottedCourseBadge key={course.id} code={course.code} category={course.category} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {step === 2 && setupListStatus === null && setupCourses.length > 0 && (
               <SetupCoursesStep
-                courses={scopedCourses}
+                courses={setupCourses}
                 sections={targetSections}
                 configs={configs}
                 onConfigChange={updateConfig}
@@ -1882,7 +1876,12 @@ function GenerateScheduleWizard({
                 onFieldCourseChange={saveFieldCourse}
                 excludedCourseIds={setupDraft.excludedCourseIds}
                 onExcludedChange={(excludedCourseIds) =>
-                  setSetupDraft((current) => ({ ...current, excludedCourseIds }))
+                  setSetupDraft((current) => ({
+                    ...current,
+                    excludedCourseIds: scopedCourses
+                      .map((course) => course.id)
+                      .filter((id) => excludedCourseIds.includes(id)),
+                  }))
                 }
                 actionsDisabled={generating || loadingSettings}
               />
@@ -1892,9 +1891,6 @@ function GenerateScheduleWizard({
               <ReviewGenerateStep
                 activeSemester={activeSemester}
                 yearLevel={yearLevel}
-                curriculumName={
-                  scopedSections[0]?.curriculumName ?? null
-                }
                 sections={targetSections}
                 courseRows={reviewCourseRows}
                 preferredDays={setupDraft.preferredDays}
@@ -1905,13 +1901,20 @@ function GenerateScheduleWizard({
                 generating={generating}
                 blockedReason={generationBlockedReason}
                 yearState={targetState}
+                generationScope={generationScope}
+                onRetryScope={currentScope?.error ? () => setScopeRevision((value) => value + 1) : undefined}
               />
             )}
 
-            {step === 4 && (
+            {step === 4 && run.result?.status === "nothing_to_generate" && (
+              <p role="status" className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
+                {run.result.message ?? "All selected courses already have plotted schedules."}
+              </p>
+            )}
+            {step === 4 && run.result && run.result.status !== "nothing_to_generate" && (
               <ScheduleSummaryStep
                 preview={preview}
-                sections={targetSections}
+                generatedSections={generatedSections}
                 courses={scopedCourses}
                 roomCodeById={roomCodeById}
                 changes={generationChanges}
@@ -1927,6 +1930,7 @@ function GenerateScheduleWizard({
                     <DraftIssuesPanel
                       issues={draftIssues}
                       reviewing={reviewing}
+                      openOnIssues={run.hasUnreviewedResult}
                       message={run.result?.generation_metrics?.search_limit_reached
                         ? "The search reached its limit. Review the unplaced courses below or adjust the generation settings and try again."
                         : run.result?.message ?? null}
@@ -1999,7 +2003,7 @@ function GenerateScheduleWizard({
             <button
               id="generator-generate"
               type="button"
-              onClick={() => void generateFromReview()}
+              onClick={() => void generate(undefined, undefined, undefined, generationScope?.token)}
               disabled={generating || generationBlockedReason !== null}
               data-variant="primary" className="scheduler-dialog-button"
             >
@@ -2020,7 +2024,7 @@ function GenerateScheduleWizard({
             <>
               <button
                 type="button"
-                onClick={() => void generate()}
+                onClick={() => { run.clear(); goToStep(3); }}
                 disabled={generating || applying}
                 className="scheduler-dialog-button"
               >
@@ -2063,7 +2067,7 @@ const helpText: Record<Step, string> = {
   1: "Check the year level, sections, curriculum, and Preferred Days. Apply curriculum and Sunday classes save separately from the timetable.",
   2: "Review course delivery and Configure options. Department rule changes can save immediately; course defaults stay in this browser.",
   3: "Review the selections before queuing a generation job. Generate produces a preview; Save writes the timetable drafts.",
-  4: "Review the result before saving drafts. Save replaces affected working classes and may remove their instructor assignments.",
+  4: "Review the result before adding the new classes to the timetable.",
 };
 
 function HelpButton({

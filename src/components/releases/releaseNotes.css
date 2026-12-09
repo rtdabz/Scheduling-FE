@@ -1,0 +1,40 @@
+.release-notes-dialog {
+  animation: release-notes-enter 200ms ease-out both;
+}
+
+div[role='presentation']:has(> .release-notes-dialog) {
+  animation: release-notes-fade-in 200ms ease-out both;
+}
+
+.release-notes-dialog.release-notes-dialog-closing {
+  animation: release-notes-exit 160ms ease-in both;
+}
+
+div[role='presentation']:has(> .release-notes-dialog-closing) {
+  animation: release-notes-fade-out 160ms ease-in both;
+}
+
+@keyframes release-notes-enter {
+  from { transform: translateY(8px) scale(0.985); }
+  to { transform: translateY(0) scale(1); }
+}
+
+@keyframes release-notes-exit {
+  to { transform: translateY(6px) scale(0.985); }
+}
+
+@keyframes release-notes-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes release-notes-fade-out {
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .release-notes-dialog,
+  .release-notes-dialog.release-notes-dialog-closing,
+  div[role='presentation']:has(> .release-notes-dialog) {
+    animation: none;
+  }
+}

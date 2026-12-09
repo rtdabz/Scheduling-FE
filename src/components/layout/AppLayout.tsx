@@ -8,6 +8,7 @@ import ConnectionBanner from './ConnectionBanner'
 import DepartmentSetupBanner from './DepartmentSetupBanner'
 import ActiveSemesterProvider from './ActiveSemesterProvider'
 import RouteLoadingBar from '../ui/RouteLoadingBar'
+import WhatsNewPrompt from '../releases/WhatsNewPrompt'
 import { useActiveSemester } from '../../hooks/useActiveSemester'
 import { SIDEBAR_PIN_QUERY, useMediaQuery } from '../../hooks/useMediaQuery'
 import { getStoredUser, hasStoredCapability, type StoredUser } from '../../lib/storedUser'
@@ -109,6 +110,7 @@ function AuthenticatedLayout() {
     <div className="fixed inset-0 flex overflow-clip bg-[#F7F5F2] print:static print:h-auto print:w-full print:overflow-visible print:bg-white">
 
       <SessionTimeoutGuard />
+      <WhatsNewPrompt />
 
       <div
         className={`fixed inset-0 z-[55] bg-black/50 transition-opacity duration-300 ease-in-out print:hidden ${sidebarOverlay ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}

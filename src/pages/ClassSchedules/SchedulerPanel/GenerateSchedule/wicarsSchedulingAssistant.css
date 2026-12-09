@@ -1,0 +1,182 @@
+.wicars-assistant {
+  --wicars-cycle: 8s;
+  display: block;
+  width: min(100%, 17rem, 42dvh);
+  height: auto;
+}
+
+.wicars-assistant__head-motion {
+  transform-box: view-box;
+  transform-origin: 180px 145px;
+}
+
+.wicars-assistant[data-pose="frustrated"] {
+  flex: none;
+  width: clamp(3rem, 10vw, 4.5rem);
+  border-radius: .5rem;
+  background: #fff8eb;
+}
+
+.wicars-assistant[data-pose="frustrated"] .wicars-assistant__head-motion {
+  transform: translateY(2px) rotate(-5deg);
+}
+
+.wicars-assistant[data-pose="confused"] {
+  --wicars-cycle: 3.4s;
+}
+
+.wicars-assistant[data-pose="confused"] .wicars-assistant__head-motion {
+  transform: translate(1px, -1px) rotate(7deg);
+}
+
+.wicars-assistant[data-pose="checking"] {
+  --wicars-cycle: 2.5s;
+}
+
+.wicars-assistant__eyes {
+  transform-origin: 180px 119px;
+}
+
+.wicars-assistant__shoulder--right,
+.wicars-assistant__shrug {
+  transform-origin: 147px 176px;
+}
+
+.wicars-assistant__forearm {
+  transform-origin: 125px 204px;
+}
+
+.wicars-assistant__day {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wicars-assistant[data-pose="working"] .wicars-assistant__head-motion { animation: wicars-assistant-look var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__eyes { animation: wicars-assistant-blink var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__pupils { animation: wicars-assistant-gaze var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="frustrated"] .wicars-assistant__head-motion { animation: wicars-assistant-sigh 650ms ease-in-out; }
+  .wicars-assistant[data-pose="confused"] .wicars-assistant__head-motion { animation: wicars-assistant-puzzled-tilt var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant__shrug { animation: wicars-assistant-shrug var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__forearm--left { animation: wicars-assistant-type-left var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__shoulder--right { animation: wicars-assistant-right-shoulder var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__forearm--right { animation: wicars-assistant-right-forearm var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant__question { animation: wicars-assistant-question-bob var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant__idea { animation: wicars-assistant-idea var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__calendar { animation: wicars-assistant-calendar var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__day { animation: wicars-assistant-highlight var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__card--1 { animation: wicars-assistant-sort-first var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__card--2 { animation: wicars-assistant-sort-second var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="working"] .wicars-assistant__card--3 { animation: wicars-assistant-sort-third var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant[data-pose="checking"] .wicars-assistant__pupils { animation: wicars-assistant-gaze var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant__scan { animation: wicars-assistant-scan var(--wicars-cycle) ease-in-out infinite; }
+  .wicars-assistant__plot-check { animation: wicars-assistant-confirm-plot var(--wicars-cycle) ease-in-out infinite both; }
+  .wicars-assistant__card--2 .wicars-assistant__plot-check { animation-delay: 150ms; }
+  .wicars-assistant__card--3 .wicars-assistant__plot-check { animation-delay: 300ms; }
+}
+
+@keyframes wicars-assistant-scan {
+  0% { transform: translateY(0); opacity: 1; }
+  62%, 84% { transform: translateY(26px); opacity: 1; }
+  92%, 99% { transform: translateY(26px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 0; }
+}
+
+@keyframes wicars-assistant-confirm-plot {
+  0%, 24%, 100% { opacity: 0; }
+  32%, 80% { opacity: 1; }
+}
+
+@keyframes wicars-assistant-puzzled-tilt {
+  0%, 100% { transform: translate(1px, -1px) rotate(7deg); }
+  32%, 52% { transform: translate(-1px, 1px) rotate(-6deg); }
+}
+
+@keyframes wicars-assistant-shrug {
+  0%, 100% { transform: rotate(0); }
+  32%, 52% { transform: rotate(5deg); }
+}
+
+@keyframes wicars-assistant-question-bob {
+  0%, 100% { transform: translateY(0); }
+  40%, 50% { transform: translateY(-5px); }
+}
+
+@keyframes wicars-assistant-sigh {
+  0% { transform: translateY(0) rotate(0); }
+  45% { transform: translateY(5px) rotate(3deg); }
+  100% { transform: translateY(2px) rotate(-5deg); }
+}
+
+/* Type, think, check the calendar, then arrange the timetable cards. */
+@keyframes wicars-assistant-look {
+  0%, 34%, 100% { transform: rotate(0deg); }
+  42%, 56% { transform: translate(1px, -2px) rotate(4deg); }
+  65%, 75% { transform: translate(-2px, -1px) rotate(-5deg); }
+  83%, 94% { transform: translate(2px, -1px) rotate(4deg); }
+}
+
+@keyframes wicars-assistant-blink {
+  0%, 14%, 17%, 46%, 49%, 74%, 77%, 100% { transform: scaleY(1); }
+  15.5%, 47.5%, 75.5% { transform: scaleY(.08); }
+}
+
+@keyframes wicars-assistant-gaze {
+  0%, 34%, 100% { transform: translateY(1px); }
+  42%, 56% { transform: translate(1.5px, -1.5px); }
+  65%, 75% { transform: translateX(-2px); }
+  83%, 94% { transform: translateX(2px); }
+}
+
+@keyframes wicars-assistant-type-left {
+  0%, 5%, 11%, 17%, 23%, 29%, 68%, 74%, 80%, 86%, 92%, 100% { transform: rotate(0deg); }
+  2%, 8%, 14%, 20%, 26%, 71%, 77%, 83%, 89%, 95% { transform: rotate(26deg); }
+}
+
+/* Pivot the upper arm and bend the elbow together so the hand lifts beside
+   the laptop before curling in to touch the cheek. */
+@keyframes wicars-assistant-right-shoulder {
+  0%, 2%, 8%, 14%, 20%, 26%, 29%, 69%, 100% { transform: rotate(0deg); }
+  5%, 11%, 17%, 23% { transform: rotate(5deg); }
+  36%, 62% { transform: rotate(65deg); }
+  40%, 59% { transform: rotate(85deg); }
+  44%, 56% { transform: rotate(88deg); }
+}
+
+@keyframes wicars-assistant-right-forearm {
+  0%, 2%, 8%, 14%, 20%, 26%, 29%, 69%, 71%, 77%, 83%, 89%, 95%, 100% { transform: rotate(0deg); }
+  5%, 11%, 17%, 23%, 74%, 80%, 86%, 92%, 97% { transform: rotate(19deg); }
+  36%, 62% { transform: rotate(-70deg); }
+  40%, 59% { transform: rotate(-114deg); }
+  44%, 52%, 56% { transform: rotate(-190deg); }
+  48% { transform: rotate(-184deg); }
+}
+
+@keyframes wicars-assistant-idea {
+  0%, 39%, 61%, 100% { opacity: 0; transform: translateY(3px); }
+  45%, 55% { opacity: 1; transform: translateY(-3px); }
+}
+
+@keyframes wicars-assistant-calendar {
+  0%, 34%, 100% { transform: translateY(0); }
+  61%, 75% { transform: translateY(-5px); }
+}
+
+@keyframes wicars-assistant-highlight {
+  0%, 56%, 81%, 100% { opacity: 0; }
+  64%, 75% { opacity: 1; }
+}
+
+@keyframes wicars-assistant-sort-first {
+  0%, 76%, 94%, 100% { transform: translate(0); }
+  83% { transform: translate(-5px, -6px); }
+}
+
+@keyframes wicars-assistant-sort-second {
+  0%, 78%, 95%, 100% { transform: translate(0); }
+  86% { transform: translate(5px, 1px); }
+}
+
+@keyframes wicars-assistant-sort-third {
+  0%, 81%, 96%, 100% { transform: translate(0); }
+  90% { transform: translate(-4px, 4px); }
+}

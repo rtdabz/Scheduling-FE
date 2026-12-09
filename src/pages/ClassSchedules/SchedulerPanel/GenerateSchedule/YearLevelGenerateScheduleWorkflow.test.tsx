@@ -10,9 +10,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, type ReactElement } from "react";
 
-const { get, post, confirm } = vi.hoisted(() => ({
+const { get, post, scopePost, confirm } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  scopePost: vi.fn(),
   confirm: vi.fn(),
 }));
 
@@ -20,7 +21,9 @@ vi.mock("../../../../lib/api", () => ({
   default: {
     get,
     patch: vi.fn(),
-    post,
+    post: (url: string, ...args: unknown[]) => url.endsWith("/year-level-preview/scope")
+      ? scopePost(url, ...args)
+      : post(url, ...args),
     // Auto-saved wizard progress.
     put: vi.fn().mockResolvedValue({ data: {} }),
     delete: vi.fn().mockResolvedValue({ data: {} }),
@@ -40,6 +43,7 @@ vi.mock("../../../../context/ToastContext", () => ({
 
 import YearLevelGenerateScheduleWorkflow from "./YearLevelGenerateScheduleWorkflow";
 import { GenerationRunProvider } from "../hooks/useGenerationRun";
+import { mapApiScheduleToItem } from "../hooks/initialDataMapper";
 import { clearDataCache } from "../../../../lib/dataCache";
 import type { Course, ScheduleItem, Section, Semester } from "../types";
 
@@ -101,6 +105,27 @@ const courses: Course[] = [
   },
 ];
 
+const clickGenerate = async () => {
+  const button = await screen.findByRole<HTMLButtonElement>("button", { name: /^Generate$/ });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+};
+
+const readyScope = {
+  token: "reviewed-scope",
+  sections_evaluated: 1,
+  sections_with_existing_courses: 0,
+  sections_eligible: 1,
+  courses_excluded: 0,
+  courses_remaining: 1,
+  sections: [{ section_id: 10, section_name: "BSIT 1A", curriculum_id: 7, existing_course_ids: [], eligible_course_ids: [20], locked_course_ids: [] }],
+};
+
+beforeEach(() => {
+  scopePost.mockReset().mockResolvedValue({ data: { generation_scope: readyScope } });
+});
+
+
 /**
  * The wizard asks the API which curricula the department runs, and re-reads its
  * course list scoped to the one the year level follows. Both are answered the
@@ -156,6 +181,12 @@ const curriculumEndpoints = (url: string, laboratory = false) => {
 
 describe("YearLevelGenerateScheduleWorkflow", () => {
   beforeEach(() => {
+    // Skip the presentation delay in tests that do not check loading time.
+    const browser: Window = window;
+    const scheduleTimeout = browser.setTimeout.bind(browser);
+    vi.spyOn(browser, "setTimeout").mockImplementation((callback, delay, ...args) =>
+      scheduleTimeout(callback, delay === 2_500 ? 0 : delay, ...args),
+    );
     localStorage.clear();
     // The generator's reference reads are cached in sessionStorage, which
     // outlives a test; each case must start cold or it would assert against
@@ -223,7 +254,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(post).not.toHaveBeenCalled();
   }, 15000);
 
-  it("marks an already scheduled year level and asks before generating it again", async () => {
+  it.each([false, true])("shows only plotted courses in the review dialog (mixed scope: %s)", async (mixedScope) => {
     localStorage.setItem(
       "wicars.year-level-wizard.v5.2.1",
       JSON.stringify({
@@ -234,7 +265,27 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         setupDraft: { completed: true },
       }),
     );
-    confirm.mockResolvedValue(false);
+    const unplottedSection = { ...sections[0], id: "11", name: "BSIT 1B" };
+    const minorCourse: Course = { ...courses[0], id: "21", code: "GEC 1", category: "minor" };
+    const defaultGet = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...args: unknown[]) => {
+      const response = await defaultGet(url, ...args);
+      if (url !== "/courses") return response;
+      const [major] = response.data;
+      return { data: [major, { ...major, id: 21, course_code: minorCourse.code, course_category: minorCourse.category }] };
+    });
+    scopePost.mockResolvedValue({ data: { generation_scope: {
+      ...readyScope,
+      sections_evaluated: mixedScope ? 2 : 1,
+      sections_with_existing_courses: 1,
+      sections_eligible: mixedScope ? 2 : 0,
+      courses_excluded: 2,
+      courses_remaining: mixedScope ? 2 : 0,
+      sections: [
+        { ...readyScope.sections[0], existing_course_ids: [20, 21], eligible_course_ids: mixedScope ? [22] : [] },
+        ...(mixedScope ? [{ ...readyScope.sections[0], section_id: 11, section_name: unplottedSection.name }] : []),
+      ],
+    } } });
     const draft = {
       id: "900",
       semesterId: 1,
@@ -265,8 +316,8 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     renderWorkflow(
       <YearLevelGenerateScheduleWorkflow
         onClose={vi.fn()}
-        sections={sections}
-        courses={courses}
+        sections={mixedScope ? [...sections, unplottedSection] : sections}
+        courses={[...courses, minorCourse]}
         activeSemester={activeSemester}
         departmentId={2}
         existingSchedules={[draft]}
@@ -274,11 +325,200 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       />,
     );
 
-    expect(await screen.findByText("Already scheduled")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    const opener = await screen.findByRole("button", { name: "View already plotted courses" });
+    expect(screen.queryByRole("dialog", { name: "Already plotted courses" })).toBeNull();
+    expect(screen.queryByTitle("Minor")).toBeNull();
+    fireEvent.click(opener);
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    const dialog = screen.getByRole("dialog", { name: "Already plotted courses" });
+    const close = within(dialog).getByRole("button", { name: "Close already plotted courses" });
+    expect(document.activeElement).toBe(close);
+    expect(screen.queryByRole("region", { name: "Generation scope" })).toBeNull();
+    const rows = within(dialog).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getByText("BSIT 1A")).toBeTruthy();
+    const major = within(rows[0]).getByTitle("Major");
+    expect(major.textContent).toContain("IT 101");
+    expect(major.classList).toContain("bg-rose-50");
+    const minor = within(rows[0]).getByTitle("Minor");
+    expect(minor.textContent).toContain("GEC 1");
+    expect(minor.classList).toContain("bg-amber-50");
+    expect(within(dialog).queryByText(/Ready to generate/)).toBeNull();
+    if (mixedScope) fireEvent.keyDown(close, { key: "Escape" });
+    else fireEvent.click(close);
+    expect(screen.queryByRole("dialog", { name: "Already plotted courses" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Generate" }).disabled).toBe(!mixedScope);
+    expect(confirm).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 3_000])("waits for both the Step 2 animation and the plotted-course response (%d ms)", async (responseTime) => {
+    scopePost.mockImplementation(() => new Promise((resolve) => {
+      window.setTimeout(() => resolve({ data: { generation_scope: readyScope } }), responseTime);
+    }));
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={sections} courses={courses} activeSemester={activeSemester}
+      departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+
+    const next = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Continue/ });
+    await waitFor(() => expect(next().disabled).toBe(false));
+    vi.mocked(window.setTimeout).mockRestore();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(next());
+      await act(async () => { await vi.advanceTimersByTimeAsync(Math.max(2_500, responseTime) - 1); });
+      expect(screen.getByRole("heading", { name: "Checking plotted courses..." })).toBeTruthy();
+      expect(next().disabled).toBe(true);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.queryByRole("heading", { name: "Checking plotted courses..." })).toBeNull();
+      expect(next().disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers only courses missing from at least one selected section in Setup Courses", async () => {
+    const secondSection = { ...sections[0], id: "11", name: "BSIT 1B" };
+    const partialCourse: Course = { ...courses[0], id: "21", code: "GEC 1", name: "Understanding the Self", category: "minor" };
+    const defaultGet = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, ...args: unknown[]) => {
+      const response = await defaultGet(url, ...args);
+      if (url !== "/courses") return response;
+      const [first] = response.data;
+      return { data: [first, {
+        ...first, id: 21, course_code: partialCourse.code, course_name: partialCourse.name, course_category: partialCourse.category,
+      }] };
+    });
+    const firstCoverage = { ...readyScope.sections[0], existing_course_ids: [20, 21], eligible_course_ids: [] };
+    const secondCoverage = {
+      ...readyScope.sections[0],
+      section_id: 11,
+      section_name: secondSection.name,
+      existing_course_ids: [20],
+      eligible_course_ids: [21],
+    };
+    let finishChecking!: () => void;
+    const checking = new Promise<void>((resolve) => { finishChecking = resolve; });
+    scopePost.mockImplementation(async (_url, payload: { section_ids?: number[] }) => {
+      await checking;
+      const selected = payload.section_ids ? [firstCoverage] : [firstCoverage, secondCoverage];
+      return { data: { generation_scope: {
+        ...readyScope,
+        sections_evaluated: selected.length,
+        sections_with_existing_courses: selected.length,
+        sections_eligible: selected.length - 1,
+        courses_excluded: selected.length + 1,
+        courses_remaining: selected.length - 1,
+        sections: selected,
+      } } };
+    });
+
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={[...sections, secondSection]} courses={[...courses, partialCourse]}
+      activeSemester={activeSemester} departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+
+    const next = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Continue/ });
+    await waitFor(() => expect(next().disabled).toBe(false));
+    fireEvent.click(next());
+    const pendingHeading = await screen.findByRole("heading", { name: "Checking plotted courses..." });
+    const pendingStatus = pendingHeading.closest('[role="status"]');
+    expect(pendingStatus?.querySelector('svg[data-pose="checking"]')?.getAttribute("aria-hidden")).toBe("true");
+    expect(next().disabled).toBe(true);
+    finishChecking();
+
+    const includePartial = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Include GEC 1 in generation" });
+    expect(includePartial.checked).toBe(true);
+    expect(screen.queryByText("Checking plotted courses...")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Include IT 101 in generation" })).toBeNull();
+    const note = screen.getByText("Already plotted in every selected section and excluded from generation")
+      .closest<HTMLElement>('[role="status"]')!;
+    expect(within(note).getByText("IT 101").classList).toContain("bg-rose-50");
+    expect(within(note).queryByText("GEC 1")).toBeNull();
+    expect(screen.getByText(/of 1 Course included/).textContent).toContain("1 of 1");
+    expect(next().disabled).toBe(false);
+    fireEvent.click(includePartial);
+    expect(next().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include GEC 1 in generation" }));
+    expect(next().disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Selected sections" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /BSIT 1A/ }));
+    fireEvent.click(next());
+
+    const allPlotted = await screen.findByText("All courses are already plotted in every selected section and are excluded from generation.");
+    const allPlottedNote = within(allPlotted.closest<HTMLElement>('[role="status"]')!);
+    expect(allPlottedNote.getByText("IT 101").classList).toContain("bg-rose-50");
+    expect(allPlottedNote.getByText("GEC 1").classList).toContain("bg-amber-50");
+    expect(screen.queryByRole("table", { name: "Course setup" })).toBeNull();
+    expect(next().disabled).toBe(true);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("shows six sections to generate when one of seven sections is fully plotted", async () => {
+    const yearSections = [
+      ...sections,
+      ...["B", "C", "D", "E", "F", "G"].map((letter, index) => ({ ...sections[0], id: String(11 + index), name: `BSIT 1${letter}` })),
+    ];
+    const schedule = {
+      id: 500, semester_id: 1, department_id: 2, course_id: 20, section_id: 10, room_id: null,
+      day: "Monday", start_time: "07:00:00", end_time: "10:00:00", mode: "on-site", status: "draft",
+    } as const;
+    const scope = {
+      ...readyScope,
+      sections_evaluated: 7,
+      sections_with_existing_courses: 1,
+      sections_eligible: 6,
+      courses_excluded: 1,
+      courses_remaining: 6,
+      sections: yearSections.map((section, index) => ({
+        ...readyScope.sections[0], section_id: Number(section.id), section_name: section.name,
+        existing_course_ids: index === 0 ? [20] : [], eligible_course_ids: index === 0 ? [] : [20],
+      })),
+    };
+    scopePost.mockResolvedValue({ data: { generation_scope: scope } });
+    post.mockResolvedValue({ data: { run_id: "mixed-run", generation_scope: scope } });
+    const generated = yearSections.slice(1).map((section) => ({ ...schedule, id: 500 + Number(section.id), section_id: Number(section.id) }));
+    let completeRun!: () => void;
+    const runResponse = new Promise((resolve) => {
+      completeRun = () => resolve({ data: { status: "completed", result: { schedules: generated } } });
+    });
+    const defaultGet = get.getMockImplementation()!;
+    get.mockImplementation((url: string) => url === "/schedule-recommendations/generation-runs/mixed-run" ? runResponse : defaultGet(url));
+
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={yearSections} courses={courses} activeSemester={activeSemester}
+      departmentId={2} existingSchedules={[mapApiScheduleToItem(schedule)]} onAccepted={vi.fn()}
+    />);
+
+    const description = document.getElementById("schedule-generator-description")!;
+    const next = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Continue/ });
+    await waitFor(() => expect(next().disabled).toBe(false));
+    expect(description.textContent).not.toMatch(/7 sections/i);
+    fireEvent.click(next());
+    expect(description.textContent).not.toMatch(/7 sections/i);
+    expect(screen.queryByText((_text, element) => element?.textContent === "7 Sections")).toBeNull();
+    await waitFor(() => expect(next().disabled).toBe(false));
+    fireEvent.click(next());
+    await waitFor(() => expect(description.textContent).toContain("6 sections ready to generate"));
+
+    await clickGenerate();
+    const queuedHeading = await screen.findByText("Queued for the scheduler");
+    const assistant = queuedHeading.closest('[role="status"]')?.querySelector("svg.wicars-assistant");
+    expect(assistant?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(description.textContent).toContain("6 sections ready to generate");
+    completeRun();
+
+    const summary = (await screen.findByText(/class meetings generated/)).closest("section")!;
+    expect(assistant?.isConnected).toBe(false);
+    expect(description.textContent).toContain("6 sections with new classes");
+    expect(within(summary).getByText(/^sections$/).textContent).toBe("6 sections");
+    expect(screen.queryByRole("option", { name: "BSIT 1A" })).toBeNull();
   });
 
   it.each([false, true])("saves a queued result while the timetable refresh finishes (partial: %s)", async (partial) => {
@@ -303,6 +543,18 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       mode: "on-site" as const,
       status: "draft" as const,
     };
+    const plottedSection = { ...sections[0], id: "11", name: "BSIT 1B" };
+    const plottedSchedule = mapApiScheduleToItem({ ...generatedSchedule, id: 500, section_id: 11 });
+    scopePost.mockResolvedValue({ data: { generation_scope: {
+      ...readyScope,
+      sections_evaluated: 2,
+      sections_with_existing_courses: 1,
+      courses_excluded: 1,
+      sections: [
+        ...readyScope.sections,
+        { ...readyScope.sections[0], section_id: 11, section_name: plottedSection.name, existing_course_ids: [20], eligible_course_ids: [] },
+      ],
+    } } });
     localStorage.setItem(
       "wicars.year-level-wizard.v5.2.1",
       JSON.stringify({
@@ -377,30 +629,42 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     renderWorkflow(
       <YearLevelGenerateScheduleWorkflow
         onClose={onClose}
-        sections={sections}
+        sections={[...sections, plottedSection]}
         courses={courses}
         activeSemester={activeSemester}
         departmentId={2}
-        existingSchedules={[]}
+        existingSchedules={[plottedSchedule]}
         onAccepted={onAccepted}
         onSavingChange={onSavingChange}
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
     // A completed run moves the wizard to the summary step on its own.
-    await screen.findByText(/class meetings generated/);
+    const summary = (await screen.findByText(/class meetings generated/)).closest("section")!;
+    expect(within(summary).getByText(/^sections?$/).textContent).toBe("1 section");
+    expect(screen.getByText(/1 section with new classes$/)).toBeTruthy();
+    const sectionFilter = screen.getByRole("combobox", { name: "Section" });
+    expect(within(sectionFilter).getAllByRole("option").map((option) => option.textContent)).toEqual(["All sections", "BSIT 1A"]);
     expect(post).toHaveBeenCalledWith(
       "/schedule-recommendations/year-level-preview/queue",
       expect.objectContaining({
-        section_configs: [expect.objectContaining({ course_ids: [20] })],
+        section_configs: [
+          expect.objectContaining({ section_id: 10, course_ids: [20] }),
+          expect.objectContaining({ section_id: 11, course_ids: [20] }),
+        ],
       }),
     );
     if (partial) {
-      fireEvent.click(await screen.findByRole("button", { name: /Review Courses/ }));
-      expect(screen.getByText(/The search reached its limit/)).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Close course review" }));
+      const review = await screen.findByRole("dialog", { name: "1 Course Needs Attention" });
+      expect(within(review).getByText(/The search reached its limit/)).toBeTruthy();
+      expect(review.querySelector('[data-pose="frustrated"]')).toBeTruthy();
+      fireEvent.click(within(review).getByRole("button", { name: "Close course review" }));
+      expect(screen.queryByRole("dialog", { name: "1 Course Needs Attention" })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /Review Courses/ }));
       confirm.mockResolvedValueOnce(true);
+    } else {
+      expect(document.querySelector('[data-pose="frustrated"]')).toBeNull();
     }
     fireEvent.click(
       screen.getByRole("button", { name: "Save & View Timetable" }),
@@ -413,18 +677,13 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
           operations: [
             expect.objectContaining({ section_id: 10, course_id: 20 }),
           ],
-          replace_section_ids: [10],
-          replace_semester_id: 1,
-          replace_courses: partial
-            ? [{ section_id: 10, course_id: 20 }, { section_id: 10, course_id: 21 }]
-            : [{ section_id: 10, course_id: 20 }],
+          preserve_existing: true,
           expected_active_semester_id: 1,
         }),
       ),
     );
     expect(onAccepted).toHaveBeenCalledWith([generatedSchedule]);
-    // The wizard leaves on the click, so the timetable refresh behind it is
-    // the only overlay the user sees.
+    // The wizard leaves after the schedules have been saved.
     expect(onClose).toHaveBeenCalledOnce();
     // The timetable behind the closed wizard shows the save as in progress
     // until the refresh lands.
@@ -436,8 +695,8 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it.each(["final", "provisional"] as const)(
-    "on a %s report, only a final one offers fixes, which go straight on to generating",
+  it.each(["final", "provisional", "provisional without a blocking section"] as const)(
+    "reacts to a %s report and offers fixes only when the run finishes",
     async (kind) => {
       localStorage.setItem(
         "wicars.year-level-wizard.v5.2.1",
@@ -515,7 +774,11 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
                 : {
                     run_id: "run-1",
                     status: "running",
-                    result: { ...report, provisional: true },
+                    result: {
+                      ...report,
+                      provisional: true,
+                      bottleneck: kind === "provisional" ? report.bottleneck : null,
+                    },
                   },
           });
         }
@@ -547,31 +810,30 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         />,
       );
 
-      fireEvent.click(
-        await screen.findByRole("button", { name: /^Generate$/ }),
-      );
-      if (kind === "provisional") {
-        // A mid-search report names one course; the wizard keeps showing
-        // progress until the run ends in a timetable or a whole-draft review.
-        await waitFor(() =>
-          expect(get).toHaveBeenCalledWith(
-            "/schedule-recommendations/generation-runs/run-1",
-          ),
-        );
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        });
+      await clickGenerate();
+      if (kind !== "final") {
+        const heading = await screen.findByRole("heading", { name: "Still searching for a timetable" });
+        const status = heading.closest('[role="status"]');
+        expect(status?.querySelector("svg.wicars-assistant")?.getAttribute("data-pose"))
+          .toBe(kind === "provisional" ? "confused" : "working");
+        const thought = status?.querySelector("blockquote");
+        if (kind === "provisional") {
+          expect(thought?.textContent).toContain("I’m having trouble scheduling BSIT 1A.");
+          expect(thought?.textContent).toContain(report.bottleneck.detected_cause);
+          expect(screen.queryByText(report.message)).toBeNull();
+        } else {
+          expect(thought).toBeNull();
+          expect(screen.getByText(report.message)).toBeTruthy();
+        }
         expect(
           screen.queryByRole("button", { name: /Apply Online/ }),
         ).toBeNull();
         expect(screen.queryByText("No timetable yet")).toBeNull();
         return;
       }
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: "Apply Online to IT 101 · BSIT 1A",
-        }),
-      );
+      const applyOnline = await screen.findByRole("button", { name: "Apply Online to IT 101 · BSIT 1A" });
+      expect(screen.queryByText(/class meetings generated/)).toBeNull();
+      fireEvent.click(applyOnline);
 
       // The loader replaces the panel in the same update: never the Review
       // step's plan, never the empty summary. A still-searching run used to be
@@ -656,7 +918,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         onClose={vi.fn()} sections={twoSections} courses={courses} activeSemester={activeSemester}
         departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
       />);
-      fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+      await clickGenerate();
       const apply = await screen.findByRole("button", { name: applyAll ? /^Apply all/ : `${action} to Year level` });
       const originalPayload = structuredClone(post.mock.calls[0][1]);
       expect(originalPayload.section_ids).toEqual([10]);
@@ -809,7 +1071,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       fireEvent.click(continueButton);
     }
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -919,7 +1181,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -1081,7 +1343,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       expect(secondSection().checked).toBe(false);
     });
 
-    it("targets the one new section when the rest of the year level is approved", async () => {
+    it("keeps whole-year scope available when some sections are approved", async () => {
       mockReads();
       const threeSections: Section[] = [
         sections[0],
@@ -1113,17 +1375,15 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         ),
       );
 
-      const selectedMode = await screen.findByRole("radio", { name: "Selected sections" });
-      await waitFor(() => expect(selectedMode.getAttribute("aria-checked")).toBe("true"));
-      const box = (name: RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
-      expect(box(/BSIT 1C/).checked).toBe(true);
+      const wholeYear = await screen.findByRole<HTMLButtonElement>("radio", { name: "Whole year level" });
+      expect(wholeYear.disabled).toBe(false);
+      expect(wholeYear.getAttribute("aria-checked")).toBe("true");
+
+      fireEvent.click(screen.getByRole("radio", { name: "Selected sections" }));
+      const box = (name: RegExp) => screen.getByRole<HTMLButtonElement>("checkbox", { name });
       expect(box(/BSIT 1C/).disabled).toBe(false);
       expect(box(/BSIT 1A/).disabled).toBe(true);
       expect(box(/BSIT 1B/).disabled).toBe(true);
-      expect(
-        (screen.getByRole("radio", { name: "Whole year level" }) as HTMLButtonElement).disabled,
-      ).toBe(true);
-      expect(screen.queryByText("Pick at least one section to generate.")).toBeNull();
     });
 
     it("while a run for another year level is in progress", async () => {
@@ -1212,7 +1472,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       name: "Include IT 101 in generation",
     });
     fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -1293,7 +1553,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       expect((continueToReview as HTMLButtonElement).disabled).toBe(false),
     );
     fireEvent.click(continueToReview);
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -1451,7 +1711,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       ),
     ).toBeTruthy();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -1530,7 +1790,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       fireEvent.click(continueButton);
     }
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -1688,7 +1948,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     fireEvent.click(continueToReview);
     // The review summary shows the same effective values.
     expect(await screen.findByText("Lecture: Monday · Laboratory: Thursday")).toBeDefined();
-    fireEvent.click(await screen.findByRole("button", { name: /^Generate$/ }));
+    await clickGenerate();
     await screen.findByText(/class meetings generated/);
     expect(post).toHaveBeenCalledWith(
       "/schedule-recommendations/year-level-preview/queue",
@@ -1708,7 +1968,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       expect(post).toHaveBeenCalledWith(
         "/schedules/batch",
         expect.objectContaining({
-          replace_section_ids: [10],
+          preserve_existing: true,
           section_configs: [{ section_id: 10, component_required_days_by_course_id: { 20: pins } }],
         }),
       ),

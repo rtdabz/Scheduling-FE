@@ -15,6 +15,13 @@ const props = () => ({
 });
 
 describe('Reset schedules checklist', () => {
+  it('shows an empty state when no sections have plotted schedules', () => {
+    render(<ClearAllModal {...props()} sectionClearCandidates={[]} />);
+    expect(screen.getByText('No sections have plotted schedules for the active semester.')).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset Sections' }).disabled).toBe(true);
+  });
+
   it('starts unchecked and waits for a manually selected section and explicit confirmation', () => {
     const input = props();
     render(<ClearAllModal {...input} />);

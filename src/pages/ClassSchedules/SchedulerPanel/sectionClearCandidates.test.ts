@@ -3,11 +3,15 @@ import { buildSectionClearCandidates } from './sectionClearCandidates';
 import type { ScheduleItem, Section } from './types';
 
 const section = (id: string, departmentId = 1, semesterId = 1) => ({ id, name: `Section ${id}`, yearLevel: 1, departmentId, semesterId }) as Section;
-const row = (id: string, sectionId: string, status: ScheduleItem['status']) => ({ id, sectionId, status, courseId: 'course1' }) as ScheduleItem;
+const row = (id: string, sectionId: string, status: ScheduleItem['status'], semesterId = 1) => ({ id, sectionId, semesterId, status, courseId: 'course1' }) as ScheduleItem;
 
 describe('clear section eligibility', () => {
   it('restricts choices to the selected department and semester', () => {
-    const candidates = buildSectionClearCandidates([section('1'), section('2', 2), section('3', 1, 2)], [row('1', '1', 'draft')], 1, 1);
+    const candidates = buildSectionClearCandidates(
+      [section('1'), section('2', 2), section('3', 1, 2), section('4'), section('5')],
+      [row('1', '1', 'draft'), row('2', '2', 'draft'), row('3', '3', 'draft', 2), row('4', '4', 'finalized', 2)],
+      1, 1,
+    );
     expect(candidates.map((candidate) => candidate.sectionId)).toEqual(['1']);
     expect(buildSectionClearCandidates([section('1')], [], null, 1)).toEqual([]);
     expect(buildSectionClearCandidates([section('1')], [], 1, null)).toEqual([]);
@@ -19,10 +23,9 @@ describe('clear section eligibility', () => {
       [row('1', '1', 'draft'), row('2', '1', 'revision'), row('3', '2', 'completed'), row('4', '3', 'revision')], 1, 1,
     );
     // Section 1 mixes draft and a reopened class, 2 is completed but unsubmitted, 3 was recalled, 4 is empty.
-    expect(candidates.map((candidate) => candidate.isReady)).toEqual([true, true, true, false]);
+    expect(candidates.map((candidate) => candidate.isReady)).toEqual([true, true, true]);
     expect(candidates[0].scheduleIds).toEqual([1, 2]);
     expect(candidates[0].blockedReason).toBe('');
-    expect(candidates[3].blockedReason).toBe('No schedules to reset');
     const twoClasses = buildSectionClearCandidates([section('5')], [row('6', '5', 'draft'), { ...row('7', '5', 'completed'), courseId: 'course2' }], 1, 1);
     expect(twoClasses[0].isReady).toBe(true);
     expect(twoClasses[0].requiredSubjects).toBe(2);

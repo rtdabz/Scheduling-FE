@@ -12,8 +12,8 @@ export function YearLevelStateBadge({
   const locked = state.kind === "locked";
   const Icon = locked ? Lock : CalendarCheck2;
   const detail = locked
-    ? `Classes in ${sectionsText(state)} are past drafting. Recall the whole year level to generate again.`
-    : `${sectionsText(state)} already have classes. Saving a new result replaces those draft classes.`;
+    ? `Classes in ${sectionsText(state)} are past drafting. Generation can still fill gaps in editable sections.`
+    : `${sectionsText(state)} already have classes. Generation fills gaps and keeps plotted classes.`;
 
   return (
     <span

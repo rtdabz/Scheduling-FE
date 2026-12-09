@@ -6,7 +6,6 @@ import {
   GraduationCap,
   Lock,
   RotateCcw,
-  Users,
   type LucideIcon,
 } from "lucide-react";
 import { FULL_DAY_NAMES } from "../../../../lib/timeGrid";
@@ -160,14 +159,6 @@ export default function ConfigurationStep({
               <YearLevelStateBadge state={yearStates[yearLevel] ?? null} />
             </div>
             <dl className="gen-meta">
-              <div>
-                <dt className="sr-only">Sections</dt>
-                <Users className="h-3.5 w-3.5" aria-hidden />
-                <dd>
-                  <strong>{sections.length}</strong>{" "}
-                  {sections.length === 1 ? "section" : "sections"}
-                </dd>
-              </div>
               <div>
                 <dt className="sr-only">Courses</dt>
                 <BookOpen className="h-3.5 w-3.5" aria-hidden />
@@ -405,8 +396,6 @@ function SectionTargetPicker({
   const selected = new Set(targetSectionIds ?? []);
   const isLocked = (section: Section) => lockedSectionIds.has(String(section.id));
   const hasLocked = sections.some(isLocked);
-  // A year level with locked sections can only be generated section by section.
-  const wholeYearDisabled = disabled || (hasLocked && !sections.every(isLocked));
   const toggle = (id: string) =>
     onChange(
       selected.has(id)
@@ -429,12 +418,7 @@ function SectionTargetPicker({
           type="button"
           role="radio"
           aria-checked={!perSection}
-          disabled={wholeYearDisabled}
-          title={
-            wholeYearDisabled && !disabled
-              ? "Some sections are under review or approved. Generate the remaining sections instead."
-              : undefined
-          }
+          disabled={disabled}
           onClick={() => onChange(null)}
         >
           Whole year level
@@ -450,14 +434,13 @@ function SectionTargetPicker({
         </button>
       </div>
 
+      {!perSection && <p className="gen-row-hint">Generation fills missing courses across the year level and keeps plotted classes.</p>}
       {perSection && (
         <>
           <p className="gen-row-hint">
-            Only the ticked sections are generated and replaced. The other
-            sections keep their classes, and the new timetable is fitted
-            around them.
+            Generation checks the ticked sections for courses that still need schedules.
             {hasLocked &&
-              " Locked sections are under review or approved and can't be regenerated."}
+              " Sections under review or approved are locked for timetable changes."}
           </p>
           <div className="gen-section-list">
             {sections.map((section) => {
@@ -491,7 +474,7 @@ function SectionTargetPicker({
                     className="gen-section-tag"
                     data-tone={!locked && !scheduled ? "new" : undefined}
                   >
-                    {locked ? "Locked" : scheduled ? "Scheduled" : "New"}
+                    {locked ? "Locked" : scheduled ? "Has plotted classes" : "New"}
                   </span>
                 </label>
               );

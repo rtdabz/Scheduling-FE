@@ -213,7 +213,7 @@ export default function SchedulerPanel() {
         } : undefined}
         onGenerateYearLevel={canGenerate ? openGenerator : undefined}
         onResetSchedules={scheduler.handleClearAll}
-        canResetSchedules={scheduler.isEditable && scheduler.schedules.length > 0}
+        canResetSchedules={scheduler.isEditable && scheduler.sectionClearCandidates.length > 0}
         onAutoAssign={scheduler.canAssignInstructor ? openAutoAssign : undefined}
         onClearInstructors={scheduler.canAssignInstructor ? () => { setClearInstructorScope(scheduler.clearableSectionInstructorCount > 0 ? "section" : "department"); setIsClearInstructorConfirmOpen(true); } : undefined}
         courseAdditionAction={selectedSection && scheduler.activeSemester && scheduler.ownsSelectedProgram && scheduler.canSubmitSchedule && scheduler.isPhase2Active

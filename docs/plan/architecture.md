@@ -5,6 +5,19 @@ are enforced by Laravel Sanctum and Spatie permissions. The client calls the
 API through the shared Axios client; role-specific pages should compose shared
 tables, forms, and scheduling components rather than duplicate domain logic.
 
+## System release notes
+
+Developers deploy finalized release manifests and their plain-language change
+files with the backend. Laravel assembles and publishes the notes automatically
+when What’s New is first checked after deployment.
+[Release publishing workflow](../../../backend/docs/system-release-notes.md)
+
+Password and Google sign-in both check for the newest published release the
+current account has yet to acknowledge. Laravel filters individual changes by
+the account's role, and the modal groups the visible changes by module.
+**Got it** acknowledges the displayed release and advances to the next pending
+one. **Not now** closes the modal and leaves the remaining updates pending.
+
 ## Temporary PDF previews
 
 Client-side PDF builders retain ownership of report layout and contents. The

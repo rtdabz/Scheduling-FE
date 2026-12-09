@@ -18,7 +18,7 @@ export function yearLevelStateCondition(state: YearLevelScheduleState | null): S
       tone: "critical",
       icon: Lock,
       title: "Locked",
-      text: `Classes in ${sectionsText(state)} are past drafting (submitted, approved or partly recalled). Recall the whole year level to generate again.`,
+      text: `Classes in ${sectionsText(state)} are past drafting (submitted, approved or partly recalled). Generation can still fill gaps in editable sections.`,
     };
   }
 
@@ -27,6 +27,6 @@ export function yearLevelStateCondition(state: YearLevelScheduleState | null): S
     tone: "warning",
     icon: CalendarCheck2,
     title: "Already scheduled",
-    text: `${sectionsText(state)} already have classes. Generating again replaces those draft classes when you save the result.`,
+    text: `${sectionsText(state)} already have classes. Generation fills gaps and keeps plotted classes.`,
   };
 }

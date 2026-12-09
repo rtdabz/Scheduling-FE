@@ -325,7 +325,7 @@ const recheckAvailabilityRefusals = (refusal: RefusedInstructorConflict, faculty
 };
 
 const getRoomName = (schedule: ApiSchedule): string =>
-  schedule.room?.room_code || "Room not set";
+  schedule.mode === "online" ? "Online" : schedule.room?.room_code || "Room not set";
 
 const getFacultyName = (schedule: ApiSchedule): string | null => {
   if (!schedule.faculty) return null;

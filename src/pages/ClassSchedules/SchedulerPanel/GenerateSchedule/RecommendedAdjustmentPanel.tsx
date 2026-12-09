@@ -3,6 +3,7 @@ import { AlertTriangle, Ban, ChevronDown, ChevronRight, Hourglass, RefreshCw, Se
 import LoadingSpinner from "../../../../components/ui/LoadingSpinner";
 import Modal from "../../../../components/ui/Modal";
 import RecommendationList from "./RecommendationList";
+import WicarsSchedulingAssistant from "./WicarsSchedulingAssistant";
 import {
   failureStageLabel,
   type GenerationRecommendation,
@@ -97,33 +98,38 @@ export default function RecommendedAdjustmentPanel({ failure, busy, onApplyAndRe
     >
       <div className="grid gap-3 px-4 py-4 sm:px-5">
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-          {provisional && (
-            <span className="mb-1.5 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-sky-800">
-              <LoadingSpinner className="h-3 w-3" /> Still searching
-            </span>
-          )}
-          <p className="text-sm font-semibold leading-snug text-slate-800">
-            {where && <span className="font-black">{where}: </span>}
-            {bottleneck?.detected_cause || failure.message}
-          </p>
-          <p className="mt-1 text-xs font-semibold leading-snug text-slate-500">
-            {provisional
-              ? "Based on the search so far. Applying a fix stops it and generates again."
-              : timedOut
-              ? "Nothing was saved. This does not mean your settings cannot fit. Generate again with the same settings first, and apply a fix below only if it keeps failing."
-              : `Nothing was saved.${fixesTried > 0 ? ` The generator already tried ${fixesTried} automatic fix${fixesTried === 1 ? "" : "es"}.` : ""} Apply a fix below to generate again.`}
-          </p>
-          {hasDetails && (
-            <button
-              type="button"
-              onClick={() => setDetailsOpen((open) => !open)}
-              aria-expanded={detailsOpen}
-              className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-black text-amber-800 hover:underline"
-            >
-              {detailsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              Details
-            </button>
-          )}
+          <div className="flex items-start gap-3">
+            {!provisional && <WicarsSchedulingAssistant pose="frustrated" />}
+            <div className="min-w-0 flex-1">
+              {provisional && (
+                <span className="mb-1.5 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-sky-800">
+                  <LoadingSpinner className="h-3 w-3" /> Still searching
+                </span>
+              )}
+              <p className="text-sm font-semibold leading-snug text-slate-800">
+                {where && <span className="font-black">{where}: </span>}
+                {bottleneck?.detected_cause || failure.message}
+              </p>
+              <p className="mt-1 text-xs font-semibold leading-snug text-slate-500">
+                {provisional
+                  ? "Based on the search so far. Applying a fix stops it and generates again."
+                  : timedOut
+                  ? "Nothing was saved. This does not mean your settings cannot fit. Generate again with the same settings first, and apply a fix below only if it keeps failing."
+                  : `Nothing was saved.${fixesTried > 0 ? ` The generator already tried ${fixesTried} automatic fix${fixesTried === 1 ? "" : "es"}.` : ""} Apply a fix below to generate again.`}
+              </p>
+              {hasDetails && (
+                <button
+                  type="button"
+                  onClick={() => setDetailsOpen((open) => !open)}
+                  aria-expanded={detailsOpen}
+                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-black text-amber-800 hover:underline"
+                >
+                  {detailsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  Details
+                </button>
+              )}
+            </div>
+          </div>
           {detailsOpen && (
             <div className="mt-2 grid gap-2 rounded-lg border border-amber-200 bg-white p-3 text-xs font-semibold leading-relaxed text-slate-600">
               {bottleneck && failure.message !== bottleneck.detected_cause && <p>{failure.message}</p>}

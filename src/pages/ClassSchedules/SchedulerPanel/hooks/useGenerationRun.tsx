@@ -19,6 +19,7 @@ import {
   type YearLevelGenerationFailure,
 } from "../GenerateSchedule/yearLevelGenerationFailure";
 import type { GenerationChange } from "../GenerateSchedule/generationChanges";
+import type { GenerationScope } from "../GenerateSchedule/generationTypes";
 import type { UnplacedCourse } from "../GenerateSchedule/draftReview";
 
 export type GenerationRunStatus =
@@ -35,8 +36,9 @@ export type GenerationResult = {
   applied_adjustments?: GenerationAdjustment[];
   generation_changes?: GenerationChange[];
   recommendations?: GenerationRecommendation[];
-  status?: "complete" | "partial";
+  status?: "complete" | "partial" | "nothing_to_generate";
   message?: string;
+  section_curricula?: Record<string, number | null>;
   unplaced_courses?: UnplacedCourse[];
   /** Normalized Lecture/Laboratory Required Days this run was generated with. */
   component_required_days?: Record<string, Record<string, { lecture?: string; laboratory?: string }>>;
@@ -148,7 +150,7 @@ export function GenerationRunProvider({
           ? (run.result as GenerationResult)
           : null;
       const schedules = Array.isArray(result?.schedules) ? result.schedules : [];
-      if (schedules.length === 0) {
+      if (schedules.length === 0 && result?.status !== "nothing_to_generate") {
         setSnapshot((current) => ({
           ...current,
           status: "failed",
@@ -209,16 +211,28 @@ export function GenerationRunProvider({
             .catch(() => undefined);
           if (requestIdRef.current !== requestId) return;
         }
-        const queued = await api.post<{ run_id: string }>(
+        const queued = await api.post<GenerationResult & { run_id?: string; generation_scope?: GenerationScope }>(
           "/schedule-recommendations/year-level-preview/queue",
           payload,
         );
         if (requestIdRef.current !== requestId) {
-          await api.post(`/schedule-recommendations/generation-runs/${queued.data.run_id}/cancel`).catch(() => undefined);
+          if (queued.data.run_id) {
+            await api.post(`/schedule-recommendations/generation-runs/${queued.data.run_id}/cancel`).catch(() => undefined);
+          }
           return;
         }
-        persistRunId(queued.data.run_id);
-        setSnapshot((current) => ({ ...current, runId: queued.data.run_id }));
+        const runId = queued.data.run_id;
+        if (!runId) {
+          persistRunId(null);
+          setSnapshot({ ...idleSnapshot, status: "completed", result: queued.data });
+          return;
+        }
+        persistRunId(runId);
+        setSnapshot((current) => ({
+          ...current,
+          runId,
+          meta: { ...meta, sectionCount: queued.data.generation_scope?.sections_eligible ?? meta.sectionCount },
+        }));
       } catch (error: unknown) {
         if (requestIdRef.current !== requestId) return;
         const apiError = error as {

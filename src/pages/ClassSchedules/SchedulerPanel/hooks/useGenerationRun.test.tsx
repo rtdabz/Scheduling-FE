@@ -45,6 +45,7 @@ function Watcher() {
     <>
       <span data-testid="status">{run.status}</span>
       <span data-testid="year">{run.meta?.yearLevel ?? "none"}</span>
+      <span data-testid="section-count">{run.meta?.sectionCount ?? "none"}</span>
       <span data-testid="rows">{run.result?.schedules?.length ?? 0}</span>
       <span data-testid="error">{run.errorMessage ?? ""}</span>
       <span data-testid="provisional">
@@ -68,7 +69,7 @@ describe("useGenerationRun", () => {
   });
 
   it("keeps polling a queued run after the component that started it unmounts", async () => {
-    post.mockResolvedValue({ data: { run_id: "run-1" } });
+    post.mockResolvedValue({ data: { run_id: "run-1", generation_scope: { sections_eligible: 1 } } });
     let polls = 0;
     get.mockImplementation((url: string) => {
       if (url === "/schedule-recommendations/active-generation-run") {
@@ -99,6 +100,7 @@ describe("useGenerationRun", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "start" }));
     await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("running"));
+    expect(screen.getByTestId("section-count").textContent).toBe("1");
 
     // Closing the generator unmounts the starter. The run must survive it:
     // this is exactly what the in-modal poll loop used to abort.
@@ -116,6 +118,20 @@ describe("useGenerationRun", () => {
     // The id is held until the result is applied or dismissed, so a reload
     // before then still finds the finished run.
     expect(localStorage.getItem("wicars.generation-run.2.1")).toBe("run-1");
+  });
+
+  it("completes a queued run whose remaining courses were plotted before it started", async () => {
+    post.mockResolvedValue({ data: { run_id: "run-1" } });
+    get.mockImplementation((url: string) => Promise.resolve({ data: url.endsWith("/run-1")
+      ? { run_id: "run-1", status: "completed", result: { status: "nothing_to_generate", schedules: [] } }
+      : { run: null } }));
+
+    render(<GenerationRunProvider departmentId={2} semesterId={1}><Starter /><Watcher /></GenerationRunProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "start" }));
+
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("completed"));
+    expect(screen.getByTestId("rows").textContent).toBe("0");
+    expect(screen.getByTestId("error").textContent).toBe("");
   });
 
   it("recovers an active run started before the panel was mounted", async () => {

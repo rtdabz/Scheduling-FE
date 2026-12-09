@@ -2182,15 +2182,14 @@ export const useScheduler = () => {
 
   const [isClearingAll, setIsClearingAll] = useState(false);
   const sectionClearCandidates = useMemo(
-    () => buildSectionClearCandidates(sections, schedules, selectedDepartmentId, activeSemester ? Number(activeSemester.id) : null),
-    [sections, schedules, selectedDepartmentId, activeSemester],
+    () => buildSectionClearCandidates(sections, conflictSchedules, selectedDepartmentId, activeSemester ? Number(activeSemester.id) : null),
+    [sections, conflictSchedules, selectedDepartmentId, activeSemester],
   );
 
   const handleClearAll = useCallback(() => {
-    if (!isEditable || isClearingAll) return;
-    if (schedules.length === 0) return;
+    if (!isEditable || isClearingAll || sectionClearCandidates.length === 0) return;
     setIsClearAllModalOpen(true);
-  }, [isEditable, isClearingAll, schedules]);
+  }, [isEditable, isClearingAll, sectionClearCandidates]);
 
   const confirmClearAll = async (sectionIds: string[]) => {
     if (!isEditable || isClearingAll || !activeSemester) {

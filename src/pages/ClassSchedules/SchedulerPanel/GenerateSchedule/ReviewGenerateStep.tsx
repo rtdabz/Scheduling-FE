@@ -1,4 +1,3 @@
-import { useId } from "react";
 import {
   BookOpen,
   CalendarDays,
@@ -12,7 +11,9 @@ import {
   Split,
 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
+import { useState } from "react";
 import DataTable from "../../../../components/ui/DataTable";
+import Modal from "../../../../components/ui/Modal";
 import { useDataTable } from "../../../../components/ui/useDataTable";
 import { useGenerationRun } from "../hooks/useGenerationRun";
 import type { Course, Section, Semester } from "../types";
@@ -21,6 +22,7 @@ import { yearLevelStateCondition } from "./yearLevelStateCondition";
 import SchedulingConditions, { type SchedulingCondition } from "./SchedulingConditions";
 import { yearLabel } from "./yearLabel";
 import type { YearLevelScheduleState } from "./yearLevelGenerationEligibility";
+import type { GenerationScope } from "./generationTypes";
 import {
   consecutiveRulesBySection,
   consecutiveSummary,
@@ -28,6 +30,9 @@ import {
   type DeliveryMode,
 } from "./courseClassConfig";
 import { deliveryModeTones } from "./deliveryModeTones";
+import PlottedCourseBadge from "./PlottedCourseBadge";
+import SchedulingStatusPanel from "./SchedulingStatusPanel";
+import WicarsSchedulingAssistant from "./WicarsSchedulingAssistant";
 
 export type ReviewCourseRow = {
   course: Course;
@@ -95,33 +100,6 @@ const elapsedLabel =(ms: number) => {
     ? `${minutes}m ${String(seconds).padStart(2, "0")}s`
     : `${seconds}s`;
 };
-
-function StatTile({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: string | number;
-  hint: string;
-}) {
-  return (
-    <div className="rounded-lg border border-white/15 bg-white/[0.08] px-2.5 py-1.5">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-white/70">{label}</p>
-      <p className="mt-0.5 text-lg font-bold leading-none tabular-nums text-white">{value}</p>
-      <p className="mt-1 text-[10px] font-medium leading-tight text-white/65">{hint}</p>
-    </div>
-  );
-}
-
-function ScopeFact({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[10px] font-semibold uppercase tracking-wide text-white/55">{label}</dt>
-      <dd className="text-xs font-semibold text-white">{value}</dd>
-    </div>
-  );
-}
 
 function Panel({
   icon: Icon,
@@ -276,103 +254,13 @@ function Tag({ tone, children }: { tone: string; children: React.ReactNode }) {
   );
 }
 
-// Dual-ring spinner geometry (100 × 100 viewBox). The outer ring sits still;
-// the inner arc rotates. Ring edges: outer 44–48, inner 31–39, so a 5-unit
-// gap separates them all the way round.
-const SPINNER_OUTER_R = 46;
-const SPINNER_INNER_R = 35;
-const SPINNER_INNER_C = 2 * Math.PI * SPINNER_INNER_R; // ≈ 219.9
-const SPINNER_ARC = 88; // ≈ 40% of the inner circumference
-// A thin amber line inside the arc's head; its round cap stays within the
-// maroon cap, so it reads as a highlight rather than a second colour.
-const SPINNER_HIGHLIGHT = 7;
-// The arc starts at 3 o'clock and runs clockwise for SPINNER_ARC; its head
-// (the leading end while rotating clockwise) is where the gradient is solid.
-const SPINNER_HEAD_ANGLE = (SPINNER_ARC / SPINNER_INNER_C) * 2 * Math.PI;
-const SPINNER_HEAD = {
-  x: 50 + SPINNER_INNER_R * Math.cos(SPINNER_HEAD_ANGLE),
-  y: 50 + SPINNER_INNER_R * Math.sin(SPINNER_HEAD_ANGLE),
-};
-
-function DualRingSpinner({ spinning }: { spinning: boolean }) {
-  const gradientId = `${useId()}-arc`;
-
-  return (
-    <span className="relative block h-[100px] w-[100px]" aria-hidden="true">
-      <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full">
-        <circle
-          cx="50"
-          cy="50"
-          r={SPINNER_OUTER_R}
-          fill="none"
-          stroke="#E6DED5"
-          strokeWidth="4"
-          strokeLinecap="round"
-        />
-      </svg>
-      <svg
-        viewBox="0 0 100 100"
-        className={`absolute inset-0 h-full w-full ${
-          spinning
-            ? "motion-safe:animate-[spin_1.4s_cubic-bezier(0.5,0.15,0.5,0.85)_infinite] motion-safe:will-change-transform"
-            : ""
-        }`}
-      >
-        <defs>
-          <linearGradient
-            id={gradientId}
-            gradientUnits="userSpaceOnUse"
-            x1={50 + SPINNER_INNER_R}
-            y1="50"
-            x2={SPINNER_HEAD.x}
-            y2={SPINNER_HEAD.y}
-          >
-            <stop offset="0%" stopColor="#5A1220" stopOpacity="0.12" />
-            <stop offset="100%" stopColor="#5A1220" stopOpacity="1" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="50"
-          cy="50"
-          r={SPINNER_INNER_R}
-          fill="none"
-          stroke={`url(#${gradientId})`}
-          strokeWidth="8"
-          strokeLinecap="round"
-          strokeDasharray={`${SPINNER_ARC} ${SPINNER_INNER_C}`}
-        />
-        <circle
-          cx="50"
-          cy="50"
-          r={SPINNER_INNER_R}
-          fill="none"
-          stroke="#F5A623"
-          strokeOpacity="0.9"
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeDasharray={`${SPINNER_HIGHLIGHT} ${SPINNER_INNER_C}`}
-          transform={`rotate(${((SPINNER_ARC - SPINNER_HIGHLIGHT) / SPINNER_INNER_C) * 360} 50 50)`}
-        />
-      </svg>
-    </span>
-  );
-}
-
-function GeneratingView({
-  scopeLabel,
-  sectionCount,
-  courseCount,
-}: {
-  scopeLabel: string;
-  sectionCount: number;
-  courseCount: number;
-}) {
+function GeneratingView({ scopeLabel }: { scopeLabel: string }) {
   const run = useGenerationRun();
-  const workload = `${courseCount} course${courseCount === 1 ? "" : "s"} across ${sectionCount} section${sectionCount === 1 ? "" : "s"}`;
   // Every state below comes straight from the run record: the queue status,
   // the worker's pickup, the engine's own "still searching" report, and the
   // final outcome. The engine reports no percentage, so none is shown.
   const searching = run.status === "running" && run.failure?.provisional === true;
+  const bottleneck = searching ? run.failure?.bottleneck : null;
   const view: {
     tone: "active" | "done" | "error";
     title: string;
@@ -385,7 +273,7 @@ function GeneratingView({
       ? {
           tone: "done",
           title: "Timetable ready",
-          description: `${workload} placed. Opening the generated timetable for review.`,
+          description: "Opening the generation result for review.",
           position: 2,
           notice: null,
         }
@@ -401,15 +289,15 @@ function GeneratingView({
           ? {
               tone: "active",
               title: "Still searching for a timetable",
-              description: `The engine is trying further arrangements for ${workload}.`,
+              description: "The engine is trying further arrangements for the remaining courses.",
               position: 1,
-              notice: run.failure?.message ? { tone: "warn", text: run.failure.message } : null,
+              notice: !bottleneck && run.failure?.message ? { tone: "warn", text: run.failure.message } : null,
             }
           : run.status === "running"
             ? {
                 tone: "active",
                 title: "Arranging classes",
-                description: `Placing ${workload} while checking room availability, scheduling conflicts, and required days.`,
+                description: "Placing the remaining courses while checking room availability, scheduling conflicts, and required days.",
                 position: 1,
                 notice: null,
               }
@@ -429,75 +317,81 @@ function GeneratingView({
   const lifecycle = ["Queued", "Generating", view.tone === "error" ? "Stopped" : "Ready"];
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-busy={view.tone === "active"}
-      className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-border bg-surface px-6 py-10"
-    >
-      <div className="flex w-full max-w-md flex-col items-center text-center">
-        <DualRingSpinner spinning={view.tone === "active"} />
+    <SchedulingStatusPanel busy={view.tone === "active"}>
+      {view.tone === "active" && (
+        <WicarsSchedulingAssistant pose={bottleneck ? "confused" : "working"} />
+      )}
 
-        <h2 className="mt-6 text-xl font-bold leading-tight text-text">{view.title}</h2>
-        <p className="mt-1.5 text-xs font-semibold text-slate-600">{scopeLabel}</p>
-        <p className="mt-3 text-sm leading-relaxed text-muted">{view.description}</p>
+      {bottleneck && (
+        <blockquote className="relative mt-4 w-full rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-950">
+          <span aria-hidden="true" className="absolute -top-2 left-1/2 -ml-3 h-2.5 w-2.5 rounded-full border border-amber-200 bg-amber-50" />
+          <span aria-hidden="true" className="absolute -top-4 left-1/2 h-1.5 w-1.5 rounded-full border border-amber-200 bg-amber-50" />
+          {bottleneck.section_name
+            ? `I’m having trouble scheduling ${bottleneck.section_name}.`
+            : "I’m having trouble scheduling one of the sections."}{" "}
+          {bottleneck.detected_cause && <>{bottleneck.detected_cause}{" "}</>}
+          I’ll keep looking for an arrangement that fits.
+        </blockquote>
+      )}
 
-        <div className="mt-6 w-full max-w-xs" aria-label={`Run status: ${lifecycle[view.position]}`}>
-          <div className="flex gap-1.5" aria-hidden="true">
-            {lifecycle.map((label, index) => (
-              <span
-                key={label}
-                className={`h-1 flex-1 overflow-hidden rounded-full transition-colors duration-500 ${
-                  index < view.position || (index === view.position && view.tone !== "active")
-                    ? view.tone === "error" && index === view.position
-                      ? "bg-rose-600"
-                      : view.tone === "done"
-                        ? "bg-stage-done"
-                        : "bg-primary"
-                    : index === view.position
-                      ? "bg-[linear-gradient(90deg,rgba(78,10,16,0.15)_0%,rgba(78,10,16,0.75)_50%,rgba(78,10,16,0.15)_100%)] bg-[length:200%_100%] motion-safe:animate-shimmer"
-                      : "bg-stage-idle"
-                }`}
-              />
-            ))}
-          </div>
-          <div className="mt-1.5 flex text-[10px] font-bold uppercase tracking-wide">
-            {lifecycle.map((label, index) => (
-              <span
-                key={label}
-                className={`flex-1 ${index === 0 ? "text-left" : index === 2 ? "text-right" : "text-center"} ${
-                  index <= view.position ? "text-slate-700" : "text-slate-400"
-                }`}
-              >
-                {label}
-              </span>
-            ))}
-          </div>
+      <h2 className="mt-3 text-xl font-bold leading-tight text-text">{view.title}</h2>
+      <p className="mt-1.5 text-xs font-semibold text-slate-600">{scopeLabel}</p>
+      {!bottleneck && <p className="mt-3 text-sm leading-relaxed text-muted">{view.description}</p>}
+
+      <div className="mt-6 w-full max-w-xs" aria-label={`Run status: ${lifecycle[view.position]}`}>
+        <div className="flex gap-1.5" aria-hidden="true">
+          {lifecycle.map((label, index) => (
+            <span
+              key={label}
+              className={`h-1 flex-1 overflow-hidden rounded-full transition-colors duration-500 ${
+                index < view.position || (index === view.position && view.tone !== "active")
+                  ? view.tone === "error" && index === view.position
+                    ? "bg-rose-600"
+                    : view.tone === "done"
+                      ? "bg-stage-done"
+                      : "bg-primary"
+                  : index === view.position
+                    ? "bg-[linear-gradient(90deg,rgba(78,10,16,0.15)_0%,rgba(78,10,16,0.75)_50%,rgba(78,10,16,0.15)_100%)] bg-[length:200%_100%] motion-safe:animate-shimmer"
+                    : "bg-stage-idle"
+              }`}
+            />
+          ))}
         </div>
-
-        <p className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums text-muted">
-          <Clock3 className="h-3.5 w-3.5" />
-          {elapsedLabel(run.elapsedMs)} elapsed
-        </p>
-
-        {view.notice && (
-          <p
-            className={`mt-5 w-full rounded-lg px-3 py-2 text-left text-xs font-semibold leading-relaxed ${
-              view.notice.tone === "error" ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-stage-warnText"
-            }`}
-          >
-            {view.notice.text}
-          </p>
-        )}
+        <div className="mt-1.5 flex text-[10px] font-bold uppercase tracking-wide">
+          {lifecycle.map((label, index) => (
+            <span
+              key={label}
+              className={`flex-1 ${index === 0 ? "text-left" : index === 2 ? "text-right" : "text-center"} ${
+                index <= view.position ? "text-slate-700" : "text-slate-400"
+              }`}
+            >
+              {label}
+            </span>
+          ))}
+        </div>
       </div>
-    </div>
+
+      <p className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums text-muted">
+        <Clock3 className="h-3.5 w-3.5" />
+        {elapsedLabel(run.elapsedMs)} elapsed
+      </p>
+
+      {view.notice && (
+        <p
+          className={`mt-5 w-full rounded-lg px-3 py-2 text-left text-xs font-semibold leading-relaxed ${
+            view.notice.tone === "error" ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-stage-warnText"
+          }`}
+        >
+          {view.notice.text}
+        </p>
+      )}
+    </SchedulingStatusPanel>
   );
 }
 
 export default function ReviewGenerateStep({
   activeSemester,
   yearLevel,
-  curriculumName,
   sections,
   courseRows,
   preferredDays = [],
@@ -508,10 +402,11 @@ export default function ReviewGenerateStep({
   generating,
   blockedReason,
   yearState = null,
+  generationScope,
+  onRetryScope,
 }: {
   activeSemester: Semester | null;
   yearLevel: number;
-  curriculumName: string | null;
   sections: Section[];
   courseRows: ReviewCourseRow[];
   preferredDays?: string[];
@@ -522,11 +417,20 @@ export default function ReviewGenerateStep({
   generating: boolean;
   blockedReason: string | null;
   yearState?: YearLevelScheduleState | null;
+  generationScope?: GenerationScope;
+  onRetryScope?: () => void;
 }) {
+  const [plottedCoursesOpener, setPlottedCoursesOpener] = useState<HTMLButtonElement | null>(null);
+  const coursesById = new Map(courseRows.map(({ course }) => [Number(course.id), course]));
+  const plottedSections = generationScope?.sections.filter((section) => section.existing_course_ids.length > 0) ?? [];
+  const eligibleCourses = generationScope
+    ? new Set(generationScope.sections.flatMap((section) => section.eligible_course_ids))
+    : null;
+  const plannedCourses = eligibleCourses ? courseRows.filter(({ course }) => eligibleCourses.has(Number(course.id))) : courseRows;
   const coreRules = activeRules.filter((rule) => rule.kind === "core");
   const setupRules = activeRules.filter((rule) => rule.kind === "setup");
-  const hybridCourses = courseRows.filter((row) => row.hybrid);
-  const splitCourses = courseRows.filter((row) => row.split);
+  const hybridCourses = plannedCourses.filter((row) => row.hybrid);
+  const splitCourses = plannedCourses.filter((row) => row.split);
   const fieldCodes = new Set(fieldCourseCodes);
   const forcedDaysByCourseId = new Map<string, string[]>();
   forcedDayRules.forEach((rule) => {
@@ -551,23 +455,12 @@ export default function ReviewGenerateStep({
     };
   };
 
-  const planRows: PlanRow[] = courseRows.map((row) => ({
+  const planRows: PlanRow[] = plannedCourses.map((row) => ({
     ...row,
     forcedDays: forcedDaysByCourseId.get(String(row.course.id)) ?? [],
       field: Boolean(row.field || isConfiguredFieldCourse(row.course, fieldCodes)),
     ...consecutiveFor(String(row.course.id)),
   }));
-  const ruledCourseCount = planRows.filter(
-    (row) =>
-      row.hybrid ||
-      row.split ||
-      Boolean(row.consecutive) ||
-      row.field ||
-      Boolean(row.preferredRoom) ||
-      (row.componentDays ?? []).length > 0 ||
-      row.forcedDays.length > 0,
-  ).length;
-
   const splitLoad = hybridCourses.length + splitCourses.length;
   // Same triggers and wording as the former stacked banners, gathered into one collapsible list.
   const yearLevelCondition = yearLevelStateCondition(yearState);
@@ -579,7 +472,7 @@ export default function ReviewGenerateStep({
           tone: "warning" as const,
           icon: Split,
           title: "Longer run time",
-          text: `${splitLoad} courses are split into two meetings across ${sections.length} section${sections.length === 1 ? "" : "s"}. Splitting raises the search budget, so expect this run to take noticeably longer.`,
+          text: `The plan includes ${splitLoad} courses configured for two meetings. Splitting raises the search budget, so this run may take longer.`,
         }]
       : []),
     ...(preferredDays.length > 0
@@ -612,82 +505,55 @@ export default function ReviewGenerateStep({
       {generating ? (
         <GeneratingView
           scopeLabel={`${yearLabel(yearLevel, sections)} · ${fullSemesterLabel}`}
-          sectionCount={sections.length}
-          courseCount={courseRows.length}
         />
       ) : (
         <>
-          <section
-            aria-label="Generation scope"
-            className="shrink-0 rounded-xl bg-[#4e0a10] px-4 py-3 text-white"
+          {plottedSections.length > 0 && (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className="scheduler-dialog-button self-start"
+              onClick={(event) => setPlottedCoursesOpener(event.currentTarget)}
+            >
+              <ListOrdered className="h-4 w-4" aria-hidden="true" />
+              View already plotted courses
+            </button>
+          )}
+          <Modal
+            isOpen={plottedCoursesOpener !== null}
+            onClose={() => setPlottedCoursesOpener(null)}
+            returnFocusTo={plottedCoursesOpener}
+            title="Already plotted courses"
+            appearance="workflow"
+            size="wide"
+            icon={<ListOrdered className="h-5 w-5" />}
+            closeLabel="Close already plotted courses"
           >
-            <div className="grid gap-x-6 gap-y-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-center">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e8d5c4]/80">
-                  Generation scope
-                </p>
-                <h2 className="mt-0.5 text-lg font-bold leading-tight">
-                  {yearLabel(yearLevel, sections)}
-                </h2>
-                <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1.5">
-                  <ScopeFact
-                    label="Academic year"
-                    value={activeSemester?.academic_year ?? "Not set"}
-                  />
-                  <ScopeFact label="Semester" value={semesterLabel} />
-                  <ScopeFact
-                    label="Curriculum"
-                    value={curriculumName ?? "No curriculum assigned"}
-                  />
-                  <ScopeFact
-                    label="Days"
-                    value={
-                      preferredDays.length > 0
-                        ? preferredDays.map((day) => day.slice(0, 3)).join(", ")
-                        : "Any day"
-                    }
-                  />
-                </dl>
-              </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <StatTile
-                  label="Sections"
-                  value={sections.length}
-                  hint="In this run"
-                />
-                <StatTile
-                  label="Courses"
-                  value={courseRows.length}
-                  hint={`${ruledCourseCount} with rules`}
-                />
-                <StatTile
-                  label="Split"
-                  value={splitLoad}
-                  hint={`${hybridCourses.length} hybrid · ${splitCourses.length} session`}
-                />
-                <StatTile
-                  label="Rules"
-                  value={activeRules.length}
-                  hint="Enforced by the engine"
-                />
-              </div>
-            </div>
-            {sections.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-white/15 pt-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-white/55">
-                  Sections
-                </span>
-                {sections.map((section) => (
-                  <span
-                    key={section.id}
-                    className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold text-white"
-                  >
-                    {section.name}
-                  </span>
+            {plottedSections.length > 0 ? (
+              <ul className="divide-y divide-slate-100">
+                {plottedSections.map((section) => (
+                  <li key={section.section_id} className="grid gap-1 px-4 py-2 text-xs text-slate-700 sm:grid-cols-[8rem_minmax(0,1fr)] sm:px-5">
+                    <strong>{section.section_name}</strong>
+                    <div className="flex flex-wrap gap-1.5">
+                      {section.existing_course_ids.map((id) => {
+                        const course = coursesById.get(id);
+                        return <PlottedCourseBadge key={id} code={course?.code ?? id} category={course?.category} />;
+                      })}
+                    </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
+            ) : (
+              <p role="status" className="px-4 py-3 text-sm text-slate-700 sm:px-5">
+                {generationScope
+                  ? "No courses are plotted in the selected sections."
+                  : blockedReason ?? "Checking plotted courses..."}
+              </p>
             )}
-          </section>
+          </Modal>
+          {onRetryScope && (
+            <button type="button" className="scheduler-dialog-button self-start" onClick={onRetryScope}>Retry plotted course check</button>
+          )}
 
           {/* The blocked reason explains the disabled Generate button, so it always stays visible. */}
           {blockedReason ? (
@@ -705,7 +571,7 @@ export default function ReviewGenerateStep({
             <Panel
               icon={BookOpen}
               title="Course plan"
-              meta={`${courseRows.length} course${courseRows.length === 1 ? "" : "s"}`}
+              meta={`${plannedCourses.length} course${plannedCourses.length === 1 ? "" : "s"}`}
             >
               <DataTable
                 table={planTable}
@@ -713,7 +579,7 @@ export default function ReviewGenerateStep({
                 density="compact"
                 ariaLabel="Course plan"
                 scrollClassName="overflow-x-auto"
-                emptyState={<p className="text-xs font-semibold text-slate-500">No courses in scope for this year level.</p>}
+                emptyState={<p className="text-xs font-semibold text-slate-500">No courses are eligible for generation.</p>}
               />
             </Panel>
 

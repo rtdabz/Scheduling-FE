@@ -15,6 +15,7 @@ import { writeLastActivity } from '../lib/sessionTimeout';
 import { AxiosError } from 'axios';
 import { dashboardPathForRole, isAccountRole, roleLabel } from '../lib/roles';
 import { captureDeviceLocation, settleWithin, type DeviceLocationPayload } from '../lib/deviceLocation';
+import { RELEASE_CHECK_KEY } from '../lib/systemReleases';
 
 /** Longest a sign-in waits for a device fix that is still pending at submit. */
 const LOCATION_WAIT_MS = 2500;
@@ -70,7 +71,8 @@ export default function LoginPage() {
   };
 
   const navigateAfterLogin = (user: LoginResponse['user']) => {
-    toast.success('Login Successful', `Welcome back ${isAccountRole(user.role) ? roleLabel(user.role) : 'User'}!`);
+    const toastId = toast.success('Login Successful', `Welcome back ${isAccountRole(user.role) ? roleLabel(user.role) : 'User'}!`);
+    sessionStorage.setItem(RELEASE_CHECK_KEY, toastId);
     navigate(dashboardPathForRole(user.role));
   };
 

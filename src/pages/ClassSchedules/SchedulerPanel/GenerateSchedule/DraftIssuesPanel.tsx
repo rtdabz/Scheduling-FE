@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ListChecks,
@@ -17,12 +16,14 @@ import {
   type DraftOption,
 } from "./draftReview";
 import { useWorkflowDialog } from "./useWorkflowDialog";
+import WicarsSchedulingAssistant from "./WicarsSchedulingAssistant";
 
 export default function DraftIssuesPanel({
   issues,
   reviewing,
   message,
   error,
+  openOnIssues = false,
   onApply,
   onRetry,
 }: {
@@ -30,6 +31,7 @@ export default function DraftIssuesPanel({
   reviewing: boolean;
   message?: string | null;
   error?: string | null;
+  openOnIssues?: boolean;
   onApply: (options: DraftOption[]) => void;
   onRetry: () => void;
 }) {
@@ -38,12 +40,20 @@ export default function DraftIssuesPanel({
     undefined,
   );
   const [isOpen, setIsOpen] = useState(false);
+  const [openWhenChecked, setOpenWhenChecked] = useState(openOnIssues);
   const reviewButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [scrollTarget, setScrollTarget] = useState<{ key: string } | null>(null);
 
-  if (isOpen && !error && issues?.length === 0) setIsOpen(false);
+  if (!error && issues !== null) {
+    if (openWhenChecked) {
+      setOpenWhenChecked(false);
+      setIsOpen(issues.length > 0);
+    } else if (isOpen && issues.length === 0) {
+      setIsOpen(false);
+    }
+  }
 
   const selected = useMemo(() => {
     const next: Record<string, string> = {};
@@ -73,11 +83,17 @@ export default function DraftIssuesPanel({
     [issues, selected],
   );
 
+  const closeReview = () => {
+    if (reviewing) return;
+    setIsOpen(false);
+    reviewButtonRef.current?.focus();
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     closeButtonRef.current?.focus();
   }, [isOpen]);
-  useWorkflowDialog(dialogRef, isOpen, () => setIsOpen(false), reviewing);
+  useWorkflowDialog(dialogRef, isOpen, closeReview, reviewing);
 
   useEffect(() => {
     if (!scrollTarget) return;
@@ -93,12 +109,6 @@ export default function DraftIssuesPanel({
       if (approved && optionsClash(option, approved)) return other.course_code;
     }
     return null;
-  };
-
-  const closeReview = () => {
-    if (reviewing) return;
-    setIsOpen(false);
-    reviewButtonRef.current?.focus();
   };
 
   if (!error && issues !== null && issues.length === 0) return null;
@@ -165,7 +175,7 @@ export default function DraftIssuesPanel({
       aria-label="Courses that need attention"
       className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5"
     >
-      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+      <WicarsSchedulingAssistant pose="frustrated" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-black text-amber-950">{heading}</p>
         <p className="text-[11px] font-semibold leading-snug text-amber-900">
@@ -211,9 +221,7 @@ export default function DraftIssuesPanel({
           >
             <div className="scheduler-dialog-header flex shrink-0 items-start justify-between gap-3 px-5 py-5">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="scheduler-dialog-icon">
-                  <AlertTriangle className="h-5 w-5" />
-                </span>
+                {issues && issues.length > 0 && <WicarsSchedulingAssistant pose="frustrated" />}
                 <div className="min-w-0">
                   <p className="scheduler-dialog-eyebrow">Generated timetable</p>
                   <h3 id="draft-review-title" className="scheduler-dialog-title">{heading}</h3>

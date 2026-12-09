@@ -152,6 +152,7 @@ describe("RecommendedAdjustmentPanel", () => {
     );
 
     expect(screen.getByText(/Still searching/)).toBeTruthy();
+    expect(screen.getByRole("dialog").querySelector('[data-pose="frustrated"]')).toBeNull();
     // Applying is allowed while the search runs; it stops that search first.
     expect(screen.getByRole("button", { name: "Apply Online to BAC 11 · BSBA 1A" }).hasAttribute("disabled")).toBe(false);
 
@@ -164,6 +165,7 @@ describe("RecommendedAdjustmentPanel", () => {
   it("offers no Keep searching on a final report", () => {
     renderPanel(advisoryFailure, { onKeepSearching: vi.fn() });
 
+    expect(screen.getByRole("dialog").querySelector('[data-pose="frustrated"]')?.getAttribute("aria-hidden")).toBe("true");
     expect(screen.queryByRole("button", { name: /Keep searching/ })).toBeNull();
     expect(screen.getByRole("button", { name: /^Cancel$/ })).toBeTruthy();
   });
@@ -262,7 +264,7 @@ describe("ScheduleSummaryStep recommendations", () => {
     render(
       <ScheduleSummaryStep
         preview={[]}
-        sections={[]}
+        generatedSections={new Map()}
         courses={[]}
         roomCodeById={new Map()}
         changes={null}
@@ -282,7 +284,7 @@ describe("ScheduleSummaryStep recommendations", () => {
     render(
       <ScheduleSummaryStep
         preview={[]}
-        sections={[]}
+        generatedSections={new Map()}
         courses={[]}
         roomCodeById={new Map()}
         changes={null}

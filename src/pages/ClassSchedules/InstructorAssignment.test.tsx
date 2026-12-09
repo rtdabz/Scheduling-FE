@@ -52,12 +52,14 @@ const course = (id: number, overrides: Partial<typeof courseDefaults> = {}) => (
 const scheduleDefaults = {
   id: 1, semester_id: 1, department_id: 7, course_id: 1, section_id: 31, faculty_id: 10 as number | null,
   program_id: null as number | null,
+  mode: undefined as ApiScheduleRecord['mode'],
   faculty_assignment_done: false, status: 'approved', day: 'Monday', start_time: '08:00:00', end_time: '09:30:00',
   instructor_assignment_visible: true,
   instructor_assignment_incoming: undefined as boolean | undefined,
   instructor_assignment_returnable: false,
   split_group_id: null as string | null,
-  section: { section_name: 'BLIS 1A' } as { section_name: string; program_id?: number | null }, room: { room_code: 'LIB-101' },
+  section: { section_name: 'BLIS 1A' } as { section_name: string; program_id?: number | null },
+  room: { room_code: 'LIB-101' } as { room_code: string } | null,
   faculty: { first_name: 'IT', last_name: 'Instructor' } as { first_name: string; last_name: string } | null,
 };
 const schedule = (id: number, overrides: Partial<typeof scheduleDefaults> = {}) => ({ ...scheduleDefaults, id, ...overrides });
@@ -425,6 +427,27 @@ describe('cross-department assignment visibility', () => {
 });
 
 describe('Cross-Department bulk actions', () => {
+  it('labels roomless online meetings as Online when assigning instructors', async () => {
+    payload.schedules = [
+      schedule(1, { mode: 'on-site' }),
+      schedule(2, { mode: 'online', room: null, day: 'Wednesday' }),
+      schedule(3, { mode: 'on-site', room: null, section_id: 32, section: { section_name: 'BLIS 1B' } }),
+    ];
+    render(<CrossDepartmentAssignments />);
+    await openDepartment();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+
+    expect(autoAssign.mock.calls.at(-1)?.[0]).toMatchObject({
+      isOpen: true,
+      schedules: [
+        { id: '1', roomName: 'LIB-101' },
+        { id: '2', roomName: 'Online' },
+        { id: '3', roomName: 'Room not set' },
+      ],
+    });
+    expect(within(screen.getByRole('region', { name: 'Section BLIS 1A' })).getByText('LIB-101, Online')).toBeTruthy();
+  });
+
   it('checks the instructor’s bookings outside the incoming timetable', async () => {
     payload.time_grid = { opening_time: '06:00', closing_time: '21:00', slot_minutes: 30 };
     payload.schedules = [schedule(1, { faculty_id: null, faculty: null, start_time: '06:00:00', end_time: '07:00:00' })];

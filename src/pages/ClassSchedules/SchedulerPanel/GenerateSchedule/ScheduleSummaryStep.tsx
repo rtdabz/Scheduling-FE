@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Lightbulb, X } from "lucide-react";
 import { DAYS } from "../constants";
-import type { ApiScheduleRecord, Course, Section } from "../types";
+import type { ApiScheduleRecord, Course } from "../types";
 import { buildSummaryClasses, type SummaryMeeting } from "./summaryRows";
 import ClassSummaryTable from "../../../../components/scheduling/ClassSummaryTable";
 import GenerationChangesPanel from "./GenerationChangesPanel";
@@ -22,7 +22,7 @@ const ALL = "all";
 
 export default function ScheduleSummaryStep({
   preview,
-  sections,
+  generatedSections,
   courses,
   roomCodeById,
   changes,
@@ -34,7 +34,7 @@ export default function ScheduleSummaryStep({
   attentionKeys,
 }: {
   preview: ApiScheduleRecord[];
-  sections: Section[];
+  generatedSections: ReadonlyMap<string, string>;
   courses: Course[];
   roomCodeById: Map<string, string>;
   changes: GenerationChange[] | null;
@@ -57,11 +57,6 @@ export default function ScheduleSummaryStep({
     [changes],
   );
 
-  const sectionNameById = useMemo(
-    () =>
-      new Map(sections.map((section) => [String(section.id), section.name])),
-    [sections],
-  );
   const courseById = useMemo(
     () => new Map(courses.map((course) => [String(course.id), course])),
     [courses],
@@ -77,7 +72,7 @@ export default function ScheduleSummaryStep({
         return {
           sectionId: String(record.section_id),
           sectionName:
-            sectionNameById.get(String(record.section_id)) ??
+            generatedSections.get(String(record.section_id)) ??
             `Section ${record.section_id}`,
           courseId,
           courseCode:
@@ -97,7 +92,7 @@ export default function ScheduleSummaryStep({
           meeting: record.meeting_type ?? "",
         };
       }),
-    [courseById, preview, roomCodeById, sectionNameById],
+    [courseById, generatedSections, preview, roomCodeById],
   );
 
   const classes = useMemo(() => buildSummaryClasses(rows), [rows]);
@@ -208,9 +203,9 @@ export default function ScheduleSummaryStep({
             <span aria-hidden="true" className="h-4 w-px bg-[#701522]/20" />
             <span>
               <strong className="text-base font-bold tabular-nums text-[#4A0D16]">
-                {sections.length}
+                {generatedSections.size}
               </strong>{" "}
-              section{sections.length === 1 ? "" : "s"}
+              section{generatedSections.size === 1 ? "" : "s"}
             </span>
             {unplacedCount > 0 && (
               <span className="rounded-full border border-[#F5A623]/45 bg-[#F5A623]/10 px-2 py-0.5 text-[11px] font-semibold text-[#8A5A12]">
@@ -264,10 +259,7 @@ export default function ScheduleSummaryStep({
               label="Section"
               value={sectionFilter}
               onChange={setSectionFilter}
-              options={sections.map((section) => [
-                String(section.id),
-                section.name,
-              ])}
+              options={[...generatedSections].sort((left, right) => left[1].localeCompare(right[1]))}
               allLabel="All sections"
             />
             <FilterSelect

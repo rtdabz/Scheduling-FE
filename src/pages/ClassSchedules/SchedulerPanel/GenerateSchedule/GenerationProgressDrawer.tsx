@@ -49,7 +49,7 @@ export default function GenerationProgressDrawer({
     ? [
         yearLabel(run.meta.yearLevel),
         run.meta.sectionCount > 0
-          ? `${run.meta.sectionCount} section${run.meta.sectionCount === 1 ? "" : "s"}`
+          ? `${run.meta.sectionCount} section${run.meta.sectionCount === 1 ? "" : "s"} to schedule`
           : null,
       ]
         .filter(Boolean)

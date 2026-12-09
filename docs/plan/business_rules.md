@@ -250,11 +250,19 @@ it under the same term lock as activation. Batch saves reread affected meetings
 under lock, and submission uses the same term boundary when locking a timetable
 for review.
 
-Applying a generated timetable replaces only the selected section and course
-pairs. A partial run can replace a selected course that remained unplaced when
-the user confirms the partial save. Other courses in that section keep their
-drafts. The separate Reset workflow still clears its explicitly selected
-sections.
+Review & Generate checks selected courses per section using the active academic
+year, semester, curriculum, and year level. **View already plotted courses**
+opens a dialog that lists plotted courses by section. A section can have both
+plotted and eligible courses. Approval locks apply to their own sections.
+Review and queue status use confirmed eligibility for generation totals.
+Schedule Summary counts and lists only sections with newly generated meetings
+in its section filter.
+
+Saving adds only newly generated draft meetings. Existing meetings and instructor
+assignments are preserved and continue to participate in conflict checks. A partial
+save leaves unplaced courses available for later scheduling. If another user plots
+a course before the save, the server rejects the stale draft and the wizard returns
+to Review & Generate. Reset remains a separate workflow.
 
 ## Batch section creation
 
@@ -514,7 +522,11 @@ and its own Configure panel; there are no browser-saved course defaults and no
   so they spread across MW, TTh and Friday + Saturday instead of packing onto
   one pair. A pair that cannot place still falls through to the others.
 
-Every course starts checked. An unchecked course is left out of the run's
+Step 2 lists courses with no plotted meeting in at least one selected section.
+Courses already plotted in every selected section are hidden. If all courses
+are already plotted, there is nothing to configure and Continue is disabled.
+
+Every listed course starts checked. An unchecked course is left out of the run's
 `course_ids`, field courses included. The API reads an empty list as "all
 courses", so the wizard will not continue or generate with every course
 unchecked.

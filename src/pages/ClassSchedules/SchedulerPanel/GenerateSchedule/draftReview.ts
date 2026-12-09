@@ -94,6 +94,7 @@ export async function fetchDraftReview({
   rows,
   unplaced,
   preferredDays,
+  preserveExisting,
   componentRequiredDays = null,
 }: {
   semesterId: number;
@@ -102,6 +103,7 @@ export async function fetchDraftReview({
   rows: ApiScheduleRecord[];
   unplaced: UnplacedCourse[];
   preferredDays: string[] | null;
+  preserveExisting?: boolean;
   componentRequiredDays?: ComponentRequiredDaysContext | null;
 }): Promise<DraftIssue[]> {
   const response = await api.post<{ issues?: DraftIssue[] }>(
@@ -111,6 +113,7 @@ export async function fetchDraftReview({
       department_id: departmentId,
       section_ids: sectionIds,
       preferred_days: preferredDays,
+      ...(preserveExisting ? { preserve_existing: true } : {}),
       rows: rows.map((row) => ({
         semester_id: Number(row.semester_id),
         section_id: Number(row.section_id),

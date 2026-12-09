@@ -38,7 +38,7 @@ export const GENERATION_GUIDE: GuideChapter[] = [
       {
         term: "Generate for",
         meaning:
-          "Whole year level previews a timetable for all its sections. Selected sections generates only the ticked sections. Existing working classes are replaced when you save the result.",
+          "Whole year level checks every section. Selected sections checks the ticked sections. In Review, select View already plotted courses to see plotted courses by section. The course plan shows what can still be generated.",
         whenToUse:
           "Choose Selected sections when a new section was added after the year level was already scheduled.",
         notes: [
@@ -223,7 +223,7 @@ export const GENERATION_GUIDE: GuideChapter[] = [
     title: "Generate & results",
     step: 3,
     intro:
-      "Review the scope and rules, queue a generation job, then inspect its preview. Save writes the working timetable drafts. Curriculum assignments and department settings save separately.",
+      "Review the course plan and rules, queue a generation job, then inspect its preview. Save writes the working timetable drafts. Curriculum assignments and department settings save separately.",
     entries: [
       {
         term: "Queued and running jobs",
@@ -239,7 +239,7 @@ export const GENERATION_GUIDE: GuideChapter[] = [
       {
         term: "Course plan and Rules applied",
         meaning:
-          "A summary of every selection made in Steps 1 and 2. Check it before generating.",
+          "Check the planned courses and active rules before generating.",
       },
       {
         term: "Hard rules and preferences",
@@ -258,9 +258,9 @@ export const GENERATION_GUIDE: GuideChapter[] = [
       {
         term: "Schedule Summary and drafts",
         meaning:
-          "Step 4 shows the generated preview. Saving creates draft schedules and replaces affected working classes in the selected scope; instructor assignments on replaced classes may be removed. Review the normal confirmations before saving.",
+          "Step 4 shows the generated classes. Saving adds them to the working timetable as drafts and preserves existing classes and instructor assignments.",
         notes: [
-          "A partial result can leave courses unplaced. Resolve conflicts before saving; saving without unplaced courses requires confirmation and can remove their old classes in the replacement scope.",
+          "A partial result can leave courses unplaced. Resolve conflicts before saving; saving without unplaced courses requires confirmation. You can place those courses later in Schedule Builder.",
           "Starting or finishing Help never queues a job, changes a setting, or saves the timetable.",
         ],
       },
