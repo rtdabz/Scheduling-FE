@@ -1,0 +1,227 @@
+.landing-nav-header {
+  background-color: #421019;
+}
+
+.landing-nav-header[data-scrolled] {
+  background-color: var(--landing-maroon-deep);
+}
+
+.landing-footer-link {
+  text-decoration-line: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+}
+
+.landing-footer-link:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
+
+@keyframes landing-rise {
+  from { opacity: var(--landing-reveal-opacity, 0.35); translate: 0 var(--landing-reveal-distance); }
+  to { opacity: 1; translate: none; }
+}
+
+@keyframes landing-fade {
+  from { opacity: 0.7; }
+  to { opacity: 1; }
+}
+
+@keyframes landing-nav-in {
+  from { opacity: 0.82; translate: 0 -6px; }
+  to { opacity: 1; translate: none; }
+}
+
+@keyframes landing-hero-zoom {
+  from { scale: 1.065; }
+  to { scale: 1.035; }
+}
+
+@keyframes landing-hero-scroll {
+  from { translate: none; }
+  to { translate: 0 9px; }
+}
+
+@keyframes landing-preview-drift {
+  0%, 100% { translate: none; }
+  50% { translate: 0 -4px; }
+}
+
+@keyframes landing-tour-slide {
+  from { opacity: 0.5; translate: 6px 0; }
+  to { opacity: 1; translate: none; }
+}
+
+@keyframes landing-line-in {
+  from { transform: var(--landing-line-start); }
+  to { transform: none; }
+}
+
+@keyframes landing-number-in {
+  from { opacity: 0.6; scale: 0.92; }
+  to { opacity: 1; scale: 1; }
+}
+
+@keyframes landing-photo-fade {
+  from { opacity: 0.24; }
+  to { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-page {
+    --landing-ease: cubic-bezier(0.2, 0.72, 0.24, 1);
+    --landing-stagger: 24ms;
+    --landing-reveal-distance: 10px;
+    --landing-feedback: 220ms;
+  }
+
+  :is([data-landing-revealed=''], .landing-hero-enter) {
+    animation: landing-rise 540ms var(--landing-ease) backwards;
+    animation-delay: min(calc(var(--landing-order, 0) * var(--landing-stagger)), 260ms);
+  }
+
+  [data-landing-reveal='fade'][data-landing-revealed=''] {
+    animation-name: landing-fade;
+  }
+
+  [data-landing-reveal='photo'][data-landing-revealed=''] {
+    animation: landing-photo-fade 700ms ease-out;
+  }
+
+  .landing-hero-enter {
+    --landing-reveal-distance: 12px;
+    animation-duration: 580ms;
+    animation-delay: calc(var(--landing-order, 0) * 90ms);
+  }
+
+  /* The photograph moves independently from the contrast overlay. */
+  .landing-hero-photo {
+    scale: 1.035;
+    animation: landing-hero-zoom 1250ms var(--landing-ease);
+  }
+
+  .landing-nav-header {
+    animation: landing-nav-in 420ms var(--landing-ease);
+    transition: background-color var(--landing-feedback) ease-out;
+  }
+
+  .landing-nav-link::after {
+    transition: opacity var(--landing-feedback) ease-out, transform var(--landing-feedback) var(--landing-ease);
+  }
+
+  .landing-tour-copy {
+    --landing-reveal-distance: 5px;
+    animation: landing-rise 380ms var(--landing-ease);
+  }
+
+  .landing-tour-image[data-landing-image-ready] {
+    animation: landing-tour-slide 520ms var(--landing-ease);
+  }
+
+  [data-landing-reveal='line'][data-landing-revealed=''] {
+    --landing-line-start: scaleX(0);
+    transform-origin: left center;
+    animation: landing-line-in 640ms var(--landing-ease) 90ms backwards;
+  }
+
+  [data-landing-revealed=''] > .landing-step-connector {
+    --landing-line-start: scaleY(0);
+    transform-origin: center top;
+    animation: landing-line-in 540ms var(--landing-ease) calc(var(--landing-order) * var(--landing-stagger) + 100ms) backwards;
+  }
+
+  [data-landing-revealed=''] > .landing-step-number {
+    animation: landing-number-in 420ms var(--landing-ease) calc(var(--landing-order) * var(--landing-stagger) + 40ms) backwards;
+  }
+
+  .landing-lift,
+  .landing-login,
+  .landing-button,
+  .landing-tour-tab,
+  .landing-tour-view {
+    transition: transform var(--landing-feedback) var(--landing-ease), background-color var(--landing-feedback) ease-out, border-color var(--landing-feedback) ease-out, color var(--landing-feedback) ease-out, box-shadow var(--landing-feedback) ease-out;
+  }
+
+  .landing-footer-link {
+    transition: color var(--landing-feedback) ease-out, text-decoration-color var(--landing-feedback) ease-out;
+  }
+
+  #team {
+    --landing-reveal-opacity: 0.82;
+  }
+
+  :is(.landing-login, .landing-button):active {
+    transform: translateY(1px);
+  }
+
+  /* A tab stop stays clearly visible while its neighbors are entering. */
+  :is([data-landing-revealed], .landing-hero-enter, .landing-nav-header):focus-within {
+    opacity: 1 !important;
+    translate: none !important;
+  }
+
+  @media (min-width: 1024px) and (pointer: fine) {
+    .landing-page {
+      --landing-stagger: 42ms;
+      --landing-reveal-distance: 14px;
+    }
+
+    .landing-hero-float {
+      animation: landing-preview-drift 3500ms ease-in-out 860ms;
+    }
+
+    @supports (animation-timeline: scroll(root block)) {
+      .landing-hero-parallax {
+        animation: landing-hero-scroll linear both;
+        animation-timeline: scroll(root block);
+        animation-range: 0px 650px;
+      }
+    }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .landing-lift:hover {
+      transform: translateY(-3px);
+    }
+
+    .landing-detail-card:hover {
+      border-color: #b79a9e;
+    }
+
+    .landing-role-card:hover {
+      background-color: rgb(255 255 255 / 11%);
+      border-color: rgb(255 255 255 / 32%);
+    }
+
+    :is(.landing-card-icon, .landing-role-accent, .landing-button-primary svg) {
+      transition: transform var(--landing-feedback) var(--landing-ease);
+    }
+
+    .landing-card-hover:hover .landing-card-icon {
+      transform: translateY(-2px);
+    }
+
+    .landing-role-accent {
+      transform-origin: left center;
+    }
+
+    .landing-role-card:hover .landing-role-accent {
+      transform: scaleX(1.15);
+    }
+
+    .landing-button-primary:hover svg {
+      transform: translateX(2px);
+    }
+
+    :is(.landing-login, .landing-button-primary):hover:not(:active) {
+      transform: translateY(-1px);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-page *,
+  .landing-page *::before,
+  .landing-page *::after {
+    transition-duration: 0s !important;
+  }
+}

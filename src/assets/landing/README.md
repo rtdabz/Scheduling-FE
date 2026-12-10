@@ -16,9 +16,11 @@ Each file is picked up by name; a missing file shows a "Screenshot coming soon" 
 | `reports-teaching-load` | Reports tab, Teaching Load view |
 | `reports-room-utilization` | Reports tab, Room Utilization view |
 
-Frames are 2:1. Capture the full app window at 1920px wide (about 1920x940, browser chrome
-excluded), hide transient banners such as "The connection to the server is slow", and export at
-1600px wide as WebP (quality ~85). Use realistic data and nothing you would not publish.
+Capture the full application window at 1920px wide (about 1920x940, excluding browser chrome).
+Hide transient banners and export at 1600px wide as WebP at roughly quality 85. Use data suitable
+for public display. The landing page shows each image at its original proportions. The frame
+reserves space for a 1600x815 image by default. Set `ScreenshotView.height` in
+`landingContent.ts` when a replacement has a different height.
 
 Provided by the team on 2026-11-17:
 - `dashboard-vpaa.webp` (slow-connection banner cut out)

@@ -19,8 +19,7 @@ import {
 /**
  * Real screenshots of the system, picked up by file name from src/assets/landing/
  * (e.g. dashboard.webp). Until a file exists its frame shows a labelled placeholder.
- * Frames are 2:1: capture a full-width 1920px browser window (about 1920x940) and export
- * at 1600px wide as WebP.
+ * Capture the full application window and export at 1600px wide as WebP.
  */
 const screenshotFiles = import.meta.glob<string>('../../assets/landing/*.{webp,png,jpg,jpeg}', { eager: true, import: 'default' });
 
@@ -47,7 +46,9 @@ export interface ScreenshotView {
   src: string | null;
   /** Path shown in the mock browser address bar. */
   path: string;
-  /** Replaces the screen caption while this view is selected. */
+  /** Render the complete screenshot and reserve its space before it loads. */
+  height?: number;
+  /** Details for the selected view. */
   caption?: string;
   /** Frame title for this view; defaults to "<label> <screen label>", e.g. "VPAA Dashboard". */
   name?: string;
@@ -69,25 +70,26 @@ export const SCREENSHOTS: Screenshot[] = [
     id: 'dashboard',
     label: 'Dashboards',
     title: 'A dashboard for every role',
-    caption: 'Each role signs in to its own dashboard, built around the scheduling and approval work it is responsible for.',
+    caption: 'See the scheduling tasks, progress, and approvals each office works with.',
     views: [
       {
         label: 'VPAA',
         src: screenshot('dashboard-vpaa'),
         path: '/dashboard',
+        height: 783,
         caption: 'Institution-wide view of every department’s scheduling and approval progress.',
       },
       {
         label: 'Dean',
         src: screenshot('dashboard-dean'),
         path: '/dean/dashboard',
-        caption: 'Department view of schedules awaiting approval, scheduling completion and the department timetable.',
+        caption: 'See schedules awaiting review, scheduling progress, and the department timetable.',
       },
       {
         label: 'Secretary · Program Head · Director',
         src: screenshot('dashboard-department'),
         path: '/secretary/dashboard',
-        caption: 'One shared dashboard for the department office: items needing attention, room and laboratory alerts, drafting completion and the department timetable.',
+        caption: 'The department dashboard shows pending tasks, room alerts, drafting progress, and the department timetable.',
       },
     ],
   },
@@ -95,64 +97,64 @@ export const SCREENSHOTS: Screenshot[] = [
     id: 'schedule',
     label: 'Schedule Management',
     title: 'Build section timetables in one workspace',
-    caption: 'Plot each section’s classes by hand or generate them, track how many sections the department has plotted, and submit to the Dean once every section is ready. Instructors are assigned after approval.',
+    caption: 'Place classes manually or generate a timetable, track section progress, and submit schedules to the Dean for review. Instructor loading follows final approval.',
     views: singleView('schedule-management', '/secretary/schedule-management'),
   },
   {
     id: 'conflicts',
     label: 'Conflict Detection',
     title: 'Catch clashes before they are saved',
-    caption: 'Conflicts are checked when each class is placed on a timetable and again when instructors are assigned.',
+    caption: 'TCCSched checks for conflicts during class placement and instructor assignment.',
     views: [
       {
         label: 'Class placement',
         name: 'Conflict Detection · Class placement',
         src: screenshot('conflict-placement'),
         path: '/secretary/schedule-management',
-        caption: 'A placement that clashes is blocked with the exact reason, such as a room already booked by another class at that time, and View Alternatives offers valid options.',
+        caption: 'See why a placement was blocked, such as a room already booked at that time, and review available alternatives.',
       },
       {
         label: 'Instructor assignment',
         name: 'Conflict Detection · Instructor assignment',
         src: screenshot('conflict-detection'),
         path: '/secretary/schedule-management',
-        caption: 'Sections that clash with an instructor’s existing classes are marked as conflicts with the reason shown, and loads past an instructor’s limit are flagged as overload.',
+        caption: 'See overlaps with an instructor’s existing classes and flags for assignments above their teaching limit.',
       },
     ],
   },
   {
     id: 'recommendations',
     label: 'Recommendations',
-    title: 'Get conflict-free alternatives in one click',
-    caption: 'When a placement does not fit, Suggested Alternatives lists ranked, conflict-free rooms and times for each meeting, by best match, weekdays or weekend. Choosing one fills in the form for review; nothing is saved until you confirm.',
+    title: 'Review suggested rooms and time slots',
+    caption: 'Suggested Alternatives ranks available rooms and times for each meeting. Choose an option to preview it in the form before saving.',
     views: singleView('recommendations', '/secretary/schedule-management'),
   },
   {
     id: 'reports',
     label: 'Reports',
     title: 'Reports built only from approved schedules',
-    caption: 'Institutional reports for each academic term use only VPAA-approved schedules and officially assigned workloads, ready to preview.',
+    caption: 'Preview term reports based on VPAA-approved schedules and officially assigned workloads.',
     views: [
       {
         label: 'Department Schedule',
         name: 'Reports · Department Schedule',
         src: screenshot('reports-department-schedule'),
         path: '/reports',
-        caption: 'Class schedules for every department, each marked ready once its sections are VPAA-approved, with all programs included.',
+        caption: 'See class schedules by department and which sections are ready to report after VPAA approval.',
       },
       {
         label: 'Teaching Load',
         name: 'Reports · Teaching Load',
         src: screenshot('reports-teaching-load'),
         path: '/reports',
-        caption: 'Instructor loads for every department: assignments, basic load, deload units and overload capacity, counted only from VPAA-approved loads.',
+        caption: 'Review instructor assignments, basic loads, deload units, and overload capacity.',
       },
       {
         label: 'Room Utilization',
         name: 'Reports · Room Utilization',
         src: screenshot('reports-room-utilization'),
         path: '/reports',
-        caption: 'Room utilization for every department: facilities occupancy, lecture versus laboratory capacity and booked hours, from approved sections.',
+        caption: 'Review occupancy, lecture and laboratory capacity, and booked hours from approved sections.',
       },
     ],
   },
@@ -168,32 +170,32 @@ export const FEATURES: Feature[] = [
   {
     icon: CalendarCog,
     title: 'Academic Schedule Planning',
-    description: 'Plan section timetables from curriculum, courses, rooms and instructor assignments in a single guided workspace.',
+    description: 'Organize courses, sections, instructors, and room assignments in one place.',
   },
   {
     icon: ShieldAlert,
     title: 'Rule-Based Conflict Detection',
-    description: 'Rule-Based Logic checks for room, instructor and section conflicts before a schedule is submitted.',
+    description: 'Automatically identify scheduling conflicts involving instructors, rooms, and class assignments.',
   },
   {
     icon: Sparkles,
     title: 'CSP-Based Schedule Generation',
-    description: 'The CSP solver finds room and time-slot combinations that satisfy requirements such as room type and availability.',
+    description: 'Find suitable room and time-slot combinations based on scheduling rules and constraints.',
   },
   {
     icon: CalendarRange,
     title: 'Schedule Management',
-    description: 'Create, revise and resubmit schedules with a full history of submissions, returns and corrections.',
+    description: 'Create, review, and manage academic schedules throughout the semester.',
   },
   {
     icon: BarChart3,
     title: 'Room Utilization Monitoring',
-    description: 'Track room occupancy across the week and generate printable utilization reports for planning.',
+    description: 'Monitor room usage and identify available spaces for better planning.',
   },
   {
     icon: GitPullRequestArrow,
     title: 'Structured Approval Workflow',
-    description: 'Schedules move from the department office to the Dean and then the VPAA, with comments at every stage.',
+    description: 'Submit, review, and approve department schedules through an organized process.',
   },
 ];
 
@@ -204,47 +206,42 @@ export interface Step {
 }
 
 export const STEPS: Step[] = [
-  { icon: ListChecks, title: 'Prepare scheduling information', description: 'Set up curriculum, courses, sections, rooms and instructor assignments for the semester.' },
-  { icon: ClipboardCheck, title: 'Validate requirements', description: 'Check each section against required hours, room types and instructor availability.' },
-  { icon: Sparkles, title: 'Generate recommendations', description: 'Get suggested rooms and time slots that fit the scheduling constraints.' },
-  { icon: ShieldAlert, title: 'Review and resolve conflicts', description: 'Inspect flagged overlaps and adjust rooms, times or instructors before submitting.' },
-  { icon: FileCheck2, title: 'Submit and approve', description: 'Submit to the Dean for review, then to the VPAA for final approval and publication.' },
+  { icon: ListChecks, title: 'Prepare Scheduling Information', description: 'Organize courses, sections, instructors, and room information for the semester.' },
+  { icon: ClipboardCheck, title: 'Validate Requirements', description: 'Check scheduling requirements, instructor availability, and room assignments.' },
+  { icon: Sparkles, title: 'Generate Recommendations', description: 'Let the system identify suitable scheduling options based on defined rules and constraints.' },
+  { icon: ShieldAlert, title: 'Review and Resolve Conflicts', description: 'Examine scheduling results and address any detected conflicts.' },
+  { icon: FileCheck2, title: 'Submit and Approve', description: 'Forward the department schedule for review and final approval.' },
 ];
 
 export interface RoleCard {
   role: string;
   summary: string;
-  duties: string[];
 }
 
 export const ROLES: RoleCard[] = [
   {
     role: 'VPAA',
-    summary: 'Gives final approval and oversees scheduling institution-wide.',
-    duties: ['Final schedule approval', 'Manages accounts, departments and facilities', 'Reviews reports and activity logs'],
+    summary: 'Reviews and approves department schedules and oversees academic scheduling.',
   },
   {
     role: 'Dean',
-    summary: 'Reviews department schedules before they go to the VPAA.',
-    duties: ['First-level schedule review', 'Returns schedules with comments', 'Monitors department progress'],
+    summary: 'Reviews department schedules and submits them for final approval.',
   },
   {
     role: 'Program Head',
-    summary: 'Builds and maintains the timetables for their program.',
-    duties: ['Plots program section schedules', 'Assigns instructors to classes', 'Resolves program-level conflicts'],
+    summary: 'Prepares and manages course schedules for the assigned program.',
   },
   {
     role: 'Secretary',
-    summary: 'Runs the department office that prepares and submits schedules.',
-    duties: ['Sets up sections, courses and rooms', 'Builds and submits department schedules', 'Handles room requests and corrections'],
+    summary: 'Maintains department scheduling information and assists with schedule preparation.',
   },
 ];
 
 export const ABOUT_POINTS: { icon: LucideIcon; title: string; description: string }[] = [
-  { icon: Workflow, title: 'One shared source', description: 'Department offices, Deans and the VPAA read and act on the same schedule data instead of passing files around.' },
-  { icon: ClipboardCheck, title: 'Recorded accountability', description: 'Every submission, return and approval is kept in the schedule history with its comments.' },
-  { icon: ListChecks, title: 'Rules applied evenly', description: 'Every department and program is checked against the same scheduling rules.' },
-  { icon: BarChart3, title: 'Data for planning', description: 'Approved schedules become a dependable basis for room, faculty and semester planning.' },
+  { icon: Workflow, title: 'Shared Schedule Data', description: 'Department offices, Deans, and the VPAA work from the same schedules.' },
+  { icon: ClipboardCheck, title: 'Schedule History', description: 'Review recorded submissions, returns, approvals, and feedback.' },
+  { icon: ListChecks, title: 'Consistent Rule Checks', description: 'Schedules are checked against academic rules and departmental requirements.' },
+  { icon: BarChart3, title: 'Data for Planning', description: 'Use approved schedules to inform room, faculty, and semester planning.' },
 ];
 
 export interface TeamMember {

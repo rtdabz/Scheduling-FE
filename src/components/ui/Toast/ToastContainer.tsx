@@ -10,6 +10,7 @@ export default function ToastContainer() {
       {/* Sits above open dialogs so a failure raised from inside one is still readable, and never
           captures clicks outside the toasts themselves. */}
       <div
+        role="group"
         aria-label="Notifications"
         className="pointer-events-none fixed inset-x-3 top-3 z-[10050] flex flex-col items-end gap-2.5 sm:inset-x-auto sm:right-5 sm:top-5 sm:w-[360px]"
       >

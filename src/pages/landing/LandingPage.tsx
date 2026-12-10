@@ -20,103 +20,84 @@ import {
   type ScreenshotView,
   type TeamMember,
 } from './landingContent';
+import { REDUCED_MOTION_QUERY, stagger, useLandingReveals } from './landingMotion';
+import './landing.css';
+import './landing-motion.css';
 
 /** Frame title for one view, e.g. "VPAA Dashboard" for a screen with several role views. */
 const viewName = (shot: Screenshot, view: ScreenshotView) =>
   view.name ?? (shot.views.length > 1 ? `${view.label} ${shot.label.replace(/s$/, '')}` : shot.label);
 
-const ALL_SCREENSHOTS_READY = SCREENSHOTS.every((shot) => shot.views.every((view) => view.src));
-
 /** Sections the nav highlights. Unlisted sections (product tour, roles) keep the previous link active. */
 const NAV_SECTION_IDS = NAV_LINKS.map((link) => link.href.slice(1));
 
 const prefersReducedMotion = () =>
-  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-/** Fades content up once when it first scrolls into view. Content stays visible without JS support. */
-function Reveal({ children, className = '', delay = 0 }: { children: ReactNode; className?: string; delay?: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(() => prefersReducedMotion() || typeof IntersectionObserver === 'undefined');
-
-  useEffect(() => {
-    if (shown || !ref.current) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setShown(true);
-        observer.disconnect();
-      }
-      // The root extends far above the viewport, so content jumped past (anchor links, fast
-      // scrolling) still counts as intersecting and never stays hidden.
-    }, { rootMargin: '100000px 0px -10% 0px' });
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [shown]);
-
-  return (
-    <div
-      ref={ref}
-      style={{ transitionDelay: shown ? `${delay}ms` : undefined }}
-      className={`motion-safe:transition-[opacity,transform] motion-safe:duration-700 motion-safe:ease-[cubic-bezier(0.16,1,0.3,1)] ${shown ? 'opacity-100' : 'motion-safe:translate-y-5 motion-safe:opacity-0'} motion-safe:focus-within:translate-y-0 motion-safe:focus-within:opacity-100 motion-safe:focus-within:transition-none print:!transform-none print:!opacity-100 ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+  typeof window !== 'undefined' && window.matchMedia?.(REDUCED_MOTION_QUERY).matches;
 
 /** Primary call to action. Always routes to the existing sign-in page. */
-function GetStartedButton({ className = '', size = 'md' }: { className?: string; size?: 'md' | 'lg' }) {
-  const sizing = size === 'lg' ? 'h-14 px-9 text-base' : 'h-12 px-6 text-[15px]';
+function GetStartedButton({ className = '' }: { className?: string }) {
   return (
-    <Link
-      to={LOGIN_PATH}
-      className={`group inline-flex ${sizing} items-center justify-center gap-2 rounded-xl bg-accent font-semibold text-[#2a0508] shadow-[0_10px_30px_-10px_rgba(201,149,42,0.7)] transition-[background-color,box-shadow,transform] duration-200 hover:bg-accent-light hover:shadow-[0_14px_34px_-10px_rgba(245,200,66,0.75)] motion-safe:active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary ${className}`}
-    >
+    <Link to={LOGIN_PATH} className={`landing-button landing-button-primary ${className}`}>
       Get Started
-      <ArrowRight className="h-4 w-4 transition-transform duration-200 motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
+      <ArrowRight className="h-4 w-4" aria-hidden="true" />
     </Link>
   );
 }
 
-function SectionHeading({ eyebrow, title, description, invert = false }: { eyebrow: string; title: string; description?: string; invert?: boolean }) {
+function SectionHeading({ id, eyebrow, title, description }: { id: string; eyebrow: string; title: string; description?: string }) {
   return (
-    <div className="mx-auto max-w-2xl text-center">
-      <p className={`text-xs font-bold uppercase tracking-[0.18em] ${invert ? 'text-accent-light' : 'text-accent-dark'}`}>{eyebrow}</p>
-      <h2 className={`mt-3 font-display text-3xl font-bold leading-tight sm:text-4xl ${invert ? 'text-white' : 'text-text'}`}>{title}</h2>
-      {description && <p className={`mt-4 text-base leading-relaxed ${invert ? 'text-[#E8D5C4]' : 'text-muted'}`}>{description}</p>}
+    <div data-landing-reveal className="mx-auto max-w-3xl text-center">
+      <p className="landing-kicker">{eyebrow}</p>
+      <h2 id={id} className="landing-title mt-3">{title}</h2>
+      {description && <p className="landing-copy mx-auto mt-3 max-w-xl">{description}</p>}
     </div>
   );
 }
 
 /** A screenshot framed as a browser window. */
-function BrowserFrame({ name, view, eager = false, className = '' }: { name: string; view: ScreenshotView; eager?: boolean; className?: string }) {
+function BrowserFrame({ name, view, hero = false }: { name: string; view: ScreenshotView; hero?: boolean }) {
   return (
-    <figure className={`overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_30px_80px_-24px_rgba(26,20,16,0.45)] ${className}`}>
-      <div className="flex items-center gap-3 border-b border-border bg-[#F7F4F0] px-4 py-2.5">
-        <div className="flex gap-1.5" aria-hidden="true">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#E2D9D0]" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#E2D9D0]" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#E2D9D0]" />
+    <figure className={`landing-frame min-w-0 overflow-hidden rounded-xl border border-border bg-white${hero ? ' landing-hero-float' : ''}`}>
+      <div aria-hidden="true" className="relative flex items-center justify-center border-b border-border bg-parchment px-12 py-2">
+        <div className="absolute left-3 flex gap-1">
+          <span className="h-1.5 w-1.5 rounded-full bg-border" />
+          <span className="h-1.5 w-1.5 rounded-full bg-border" />
+          <span className="h-1.5 w-1.5 rounded-full bg-border" />
         </div>
-        <div className="min-w-0 flex-1 truncate rounded-md border border-border bg-white px-3 py-1 text-center text-[11px] text-muted">
-          tccsched.site{view.path}
+        <div className="min-w-0 truncate text-xs text-[color:var(--landing-copy)]">
+          tccsched.site<span className="hidden sm:inline">{view.path}</span>
         </div>
       </div>
       {view.src ? (
         <img
+          key={view.src}
           src={view.src}
           alt={`${name} screen in TCCSched`}
           width={1600}
-          height={800}
-          loading={eager ? 'eager' : 'lazy'}
+          height={view.height ?? 815}
+          loading={hero ? 'eager' : 'lazy'}
           decoding="async"
-          className="block aspect-[2/1] w-full bg-[#F7F5F2] object-cover object-top"
+          onLoad={hero ? undefined : (event) => event.currentTarget.setAttribute('data-landing-image-ready', '')}
+          className={`block h-auto w-full bg-parchment${hero ? '' : ' landing-tour-image'}`}
         />
       ) : (
-        <div role="img" aria-label={`${name} screenshot coming soon`} className="flex aspect-[2/1] w-full flex-col items-center justify-center gap-3 bg-[#F7F5F2] bg-[radial-gradient(#E2D9D0_1px,transparent_1px)] [background-size:18px_18px] p-6 text-center">
-          <img src={logo} alt="" className="h-14 w-14 rounded-full object-cover opacity-80 ring-4 ring-accent/30" />
+        <div role="img" aria-label={`${name} screenshot coming soon`} className="flex aspect-[2/1] w-full flex-col items-center justify-center gap-2 bg-parchment p-4 text-center">
           <p className="font-display text-xl font-bold text-primary">{name}</p>
-          <p className="text-xs font-semibold uppercase tracking-widest text-muted">Screenshot coming soon</p>
+          <p className="landing-copy text-sm">Screenshot coming soon</p>
         </div>
+      )}
+      {!hero && view.src && (
+        <figcaption className="flex justify-end border-t border-border px-3 py-1">
+          <a
+            href={view.src}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open full-size screenshot of ${name} (opens in a new tab)`}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded text-sm font-semibold text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary"
+          >
+            Open full-size screenshot <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </figcaption>
       )}
     </figure>
   );
@@ -124,24 +105,29 @@ function BrowserFrame({ name, view, eager = false, className = '' }: { name: str
 
 function NavBar() {
   const [open, setOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [activeId, setActiveId] = useState(NAV_SECTION_IDS[0]);
+  const headerRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let frame = 0;
+    let previous: string | undefined;
     const update = () => {
       frame = 0;
-      setScrolled(window.scrollY > 24);
+      const { scrollY } = window;
+      headerRef.current?.toggleAttribute('data-scrolled', scrollY > 24);
       // The last nav section whose top has passed a line just under the header.
-      const line = window.scrollY + 120;
+      const line = scrollY + 120;
       let current = NAV_SECTION_IDS[0];
       for (const id of NAV_SECTION_IDS) {
         const section = document.getElementById(id);
         if (section && section.offsetTop <= line) current = id;
       }
-      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) current = NAV_SECTION_IDS[NAV_SECTION_IDS.length - 1];
-      setActiveId(current);
+      if (window.innerHeight + scrollY >= document.documentElement.scrollHeight - 4) current = NAV_SECTION_IDS[NAV_SECTION_IDS.length - 1];
+      if (current !== previous) {
+        previous = current;
+        setActiveId(current);
+      }
     };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
     update();
@@ -166,36 +152,26 @@ function NavBar() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const solid = scrolled || open;
-
   return (
-    <header className={`fixed inset-x-0 top-0 z-50 transition-[background-color,box-shadow,border-color] duration-300 ${solid ? 'border-b border-white/10 bg-[#36060b]/90 shadow-lg backdrop-blur-md' : 'border-b border-transparent bg-transparent'}`}>
-      <nav className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8" aria-label="Main">
-        <a href="#home" className="flex items-center gap-2.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-          <img src={logo} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-accent/50" />
-          <span className="font-display text-xl font-bold text-white">TCC<span className="text-accent-light">Sched</span></span>
+    <header ref={headerRef} className="landing-dark landing-nav-header fixed inset-x-0 top-0 z-50 border-b border-white/10">
+      <nav className="landing-container flex h-16 items-center justify-between" aria-label="Main">
+        <a href="#home" className="flex min-h-11 items-center gap-2.5 rounded-md">
+          <img src={logo} alt="" width={36} height={36} className="h-9 w-9 rounded-full object-cover" />
+          <span className="font-display text-xl font-bold text-white">TCC<span className="text-[color:var(--landing-amber)]">Sched</span></span>
         </a>
 
         <ul className="hidden items-center gap-1 lg:flex">
-          {NAV_LINKS.map((link) => {
-            const active = link.href === `#${activeId}`;
-            return (
-              <li key={link.href}>
-                <a
-                  href={link.href}
-                  aria-current={active ? 'true' : undefined}
-                  className={`relative block rounded-lg px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${active ? 'text-white' : 'text-[#E8D5C4]/90'}`}
-                >
-                  {link.label}
-                  <span className={`absolute inset-x-3 -bottom-0.5 h-0.5 rounded-full bg-accent-light transition-opacity duration-300 ${active ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true" />
-                </a>
-              </li>
-            );
-          })}
+          {NAV_LINKS.map((link) => (
+            <li key={link.href}>
+              <a href={link.href} aria-current={link.href === `#${activeId}` ? 'location' : undefined} className="landing-nav-link">
+                {link.label}
+              </a>
+            </li>
+          ))}
         </ul>
 
         <div className="flex items-center gap-2">
-          <Link to={LOGIN_PATH} className="hidden items-center gap-1.5 rounded-lg border border-white/25 px-3.5 py-1.5 text-sm font-semibold text-white transition-colors hover:border-accent hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:inline-flex">
+          <Link to={LOGIN_PATH} className="landing-button-secondary landing-login hidden min-h-11 items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-bold transition-colors sm:inline-flex">
             <LogIn className="h-4 w-4" aria-hidden="true" /> Login
           </Link>
           <button
@@ -206,76 +182,80 @@ function NavBar() {
             aria-expanded={open}
             aria-controls="landing-mobile-nav"
             aria-label={open ? 'Close menu' : 'Open menu'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-white transition-colors hover:bg-white/10 lg:hidden"
           >
-            {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            {open ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
           </button>
         </div>
       </nav>
 
-      {open && (
-        <nav id="landing-mobile-nav" aria-label="Mobile" className="max-h-[calc(100dvh-4rem-1px)] overflow-y-auto overscroll-y-contain border-t border-white/10 px-4 pb-5 pt-2 motion-safe:animate-dropdownIn lg:hidden">
-          <ul className="space-y-1">
-            {NAV_LINKS.map((link) => (
-              <li key={link.href}>
-                <a
-                  href={link.href}
-                  onClick={() => setOpen(false)}
-                  aria-current={link.href === `#${activeId}` ? 'true' : undefined}
-                  className={`block rounded-lg border-l-2 px-3 py-2.5 text-[15px] font-medium hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${link.href === `#${activeId}` ? 'border-accent-light bg-white/5 text-white' : 'border-transparent text-[#E8D5C4]'}`}
-                >
-                  {link.label}
-                </a>
-              </li>
-            ))}
-          </ul>
-          <Link to={LOGIN_PATH} className="mt-3 flex h-11 items-center justify-center gap-2 rounded-xl border border-white/25 text-sm font-semibold text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:hidden">
-            <LogIn className="h-4 w-4" aria-hidden="true" /> Login
-          </Link>
-        </nav>
-      )}
+      <nav id="landing-mobile-nav" hidden={!open} aria-label="Mobile" className="landing-mobile-nav max-h-[calc(100dvh-4rem-1px)] overflow-y-auto overscroll-y-contain border-t border-white/10 px-4 pb-4 pt-2 sm:px-6 lg:hidden">
+        <ul className="space-y-1">
+          {NAV_LINKS.map((link) => (
+            <li key={link.href}>
+              <a
+                href={link.href}
+                onClick={() => setOpen(false)}
+                aria-current={link.href === `#${activeId}` ? 'location' : undefined}
+                className="landing-nav-link"
+              >
+                {link.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+        <Link to={LOGIN_PATH} className="landing-button-secondary landing-login mt-3 flex min-h-11 items-center justify-center gap-2 rounded-lg border text-sm font-bold transition-colors sm:hidden">
+          <LogIn className="h-4 w-4" aria-hidden="true" /> Login
+        </Link>
+      </nav>
     </header>
   );
 }
 
-/** The login page's campus photo and maroon gradient, reused as-is. */
+/** The same campus photo frames the opening and closing sections. */
 function CampusBackdrop({ priority = false }: { priority?: boolean }) {
   return (
     <div className="absolute inset-0" aria-hidden="true">
-      <img src={campusBg} alt="" loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : 'auto'} decoding="async" className="h-full w-full object-cover object-center opacity-45 contrast-105 saturate-110" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#36060b] via-[#4e0a10]/75 to-[#5A1220]/65 mix-blend-multiply" />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/55" />
+      <div className={`absolute inset-0${priority ? ' landing-hero-parallax' : ''}`}>
+        <img
+          src={campusBg}
+          alt=""
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          decoding="async"
+          data-landing-reveal={priority ? undefined : 'photo'}
+          className={`h-full w-full object-cover object-center opacity-40${priority ? ' landing-hero-photo' : ''}`}
+        />
+      </div>
+      <div className="absolute inset-0 bg-gradient-to-b from-[#240409]/50 to-[#240409]/85" />
     </div>
   );
 }
 
 function Hero() {
   return (
-    <section id="home" tabIndex={-1} className="relative scroll-mt-16 overflow-hidden bg-[#4e0a10] pb-24 pt-32 focus:outline-none sm:pt-36 lg:pb-32">
+    <section id="home" tabIndex={-1} aria-labelledby="hero-title" className="landing-dark relative scroll-mt-16 overflow-hidden bg-[var(--landing-maroon)] pb-[var(--landing-section-padding)] pt-[calc(4rem+var(--landing-section-padding))] focus:outline-none">
       <CampusBackdrop priority />
-      <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-4 sm:px-6 lg:grid-cols-[1fr_1.15fr] lg:px-8">
-        <div className="text-center lg:text-left">
-          <p className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-[#5A1220]/60 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-[#E8D5C4] backdrop-blur-sm motion-safe:animate-fadeInUp">
-            Tagoloan Community College
-          </p>
-          <h1 className="mt-6 font-display text-4xl font-bold leading-[1.1] text-white drop-shadow-md motion-safe:animate-fadeInUp sm:text-5xl xl:text-6xl">
-            <span className="block">Simpler Academic Scheduling.</span>
-            <span className="block text-accent-light">Better Campus Coordination.</span>
+      <div className="landing-container relative grid items-center gap-8 lg:grid-cols-[minmax(0,0.88fr)_minmax(0,1.12fr)] lg:gap-10">
+        <div className="mx-auto w-full max-w-xl text-center lg:mx-0 lg:text-left">
+          <p className="landing-hero-enter landing-kicker">Tagoloan Community College</p>
+          <h1 id="hero-title" className="landing-hero-title mt-4 font-display font-bold text-white">
+            <span className="landing-hero-enter block" style={stagger(1)}>Simpler Academic Scheduling.</span>{' '}
+            <span className="landing-hero-enter block text-[color:var(--landing-amber)]" style={stagger(2)}>Better Campus Coordination.</span>
           </h1>
-          <p className="mx-auto mt-6 max-w-xl text-base leading-relaxed text-[#E8D5C4] motion-safe:animate-fadeInUp sm:text-lg lg:mx-0">
-            TCCSched uses Rule-Based Logic to detect scheduling conflicts and a CSP (Constraint Satisfaction Problem) solver to find valid rooms and time slots when generating class schedules.
+          <p className="landing-hero-enter landing-copy mx-auto mt-5 max-w-[45ch] sm:text-lg lg:mx-0" style={stagger(3)}>
+            TCCSched helps Tagoloan Community College plan class schedules, detect conflicts, and review scheduling recommendations in one centralized platform.
           </p>
-          <div className="mt-9 flex flex-col items-center gap-3 motion-safe:animate-fadeInUp sm:flex-row sm:justify-center lg:justify-start">
+          <div className="landing-hero-enter mx-auto mt-7 flex max-w-sm flex-col items-center gap-3 sm:max-w-none sm:flex-row sm:justify-center lg:justify-start" style={stagger(4)}>
             <GetStartedButton className="w-full sm:w-auto" />
-            <a href="#showcase" className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/30 bg-white/5 px-6 text-[15px] font-semibold text-white backdrop-blur-sm transition-colors hover:border-white/60 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-auto">
+            <a href="#showcase" className="landing-button landing-button-secondary w-full sm:w-auto">
               View Product Tour
             </a>
           </div>
         </div>
 
-        <div className="relative motion-safe:animate-fadeInUp motion-safe:[animation-delay:150ms] motion-safe:[animation-fill-mode:both]">
-          <div className="absolute -inset-6 rounded-[2rem] bg-accent/20 blur-3xl" aria-hidden="true" />
-          <BrowserFrame name={viewName(SCREENSHOTS[0], SCREENSHOTS[0].views[0])} view={SCREENSHOTS[0].views[0]} eager className="relative" />
+        <div className="landing-hero-enter mx-auto w-full max-w-3xl" style={stagger(3)}>
+          <BrowserFrame name={viewName(SCREENSHOTS[0], SCREENSHOTS[0].views[0])} view={SCREENSHOTS[0].views[0]} hero />
         </div>
       </div>
     </section>
@@ -306,14 +286,12 @@ function Showcase() {
   };
 
   return (
-    <section id="showcase" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <Reveal>
-          <SectionHeading eyebrow="Product tour" title="The actual system, screen by screen" description={ALL_SCREENSHOTS_READY ? 'Every view below is captured from TCCSched itself.' : 'A look at the main screens of TCCSched.'} />
-        </Reveal>
+    <section id="showcase" tabIndex={-1} aria-labelledby="showcase-title" className="landing-section bg-parchment focus:outline-none">
+      <div className="landing-container">
+        <SectionHeading id="showcase-title" eyebrow="Product Tour" title="Explore TCCSched in Action" description="Take a closer look at the tools and features that help manage academic scheduling." />
 
-        <Reveal className="mt-10">
-          <div role="tablist" aria-label="System screens" data-repeatable-click onKeyDown={onTabKeyDown} className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-1 rounded-2xl border border-border bg-white p-1 shadow-sm lg:rounded-full">
+        <div className="landing-section-gap">
+          <div role="tablist" aria-label="System screens" data-repeatable-click onKeyDown={onTabKeyDown} className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-1 rounded-xl border border-border bg-white p-1.5">
             {SCREENSHOTS.map((item, index) => (
               <button
                 key={item.id}
@@ -325,39 +303,44 @@ function Showcase() {
                 tabIndex={index === active ? 0 : -1}
                 ref={(element) => { tabRefs.current[index] = element; }}
                 onClick={() => selectTab(index)}
-                className={`min-h-11 min-w-0 rounded-full px-3 py-2 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark sm:min-h-0 sm:px-4 ${index === active ? 'bg-primary text-white shadow-sm' : 'text-text hover:bg-parchment hover:text-primary'}`}
+                data-landing-reveal
+                style={stagger(index + 1)}
+                className="landing-tour-tab"
               >
                 {item.label}
               </button>
             ))}
           </div>
 
-          <div id="showcase-panel" role="tabpanel" tabIndex={0} aria-labelledby={`showcase-tab-${shot.id}`} className="mt-10 grid items-center gap-10 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark focus-visible:ring-offset-4 focus-visible:ring-offset-parchment lg:grid-cols-[1fr_2fr]">
-            <div key={shot.id} className="text-center motion-safe:animate-fadeInUp lg:text-left">
-              <h3 className="font-display text-2xl font-bold text-text">{shot.title}</h3>
-              <p className="mt-3 leading-relaxed text-muted">{shot.caption}</p>
+          <div id="showcase-panel" role="tabpanel" tabIndex={0} aria-labelledby={`showcase-tab-${shot.id}`} data-landing-reveal style={stagger(3)} className="mt-6 grid items-start gap-5 rounded-xl sm:mt-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2.35fr)] lg:gap-8">
+            <div className="min-w-0 lg:pt-2">
+              <div key={shot.id} className="landing-tour-copy">
+                <h3 className="font-display text-2xl font-bold leading-tight">{shot.title}</h3>
+                <p className="landing-copy mt-2 max-w-prose">{shot.caption}</p>
+              </div>
               {hasViews && (
-                <div className="mt-6">
-                  <div role="group" aria-label={`${shot.label} views`} data-repeatable-click className="flex flex-col gap-2">
+                <div className="mt-4">
+                  <div role="group" aria-label={`${shot.label} views`} data-repeatable-click className="flex flex-wrap gap-2 lg:flex-col">
                     {shot.views.map((item, index) => (
                       <button
                         key={item.label}
                         type="button"
                         aria-pressed={item === view}
                         onClick={() => setViewIndex(index)}
-                        className={`rounded-xl border px-4 py-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-dark ${item === view ? 'border-primary/30 bg-white shadow-sm' : 'border-transparent hover:border-border hover:bg-white/60'}`}
+                        aria-describedby={item === view && view.caption ? 'showcase-view-caption' : undefined}
+                        className="landing-tour-view"
                       >
-                        <span className={`block text-sm font-bold ${item === view ? 'text-primary' : 'text-text'}`}>{item.label}</span>
-                        {item.caption && <span className="mt-0.5 block text-[13px] leading-snug text-muted">{item.caption}</span>}
+                        {item.label}
                       </button>
                     ))}
                   </div>
+                  {view.caption && <p key={view.label} id="showcase-view-caption" className="landing-tour-copy landing-copy mt-3 max-w-prose text-sm">{view.caption}</p>}
                 </div>
               )}
             </div>
-            <BrowserFrame key={`frame-${shot.id}-${view.label}`} name={viewName(shot, view)} view={view} className="motion-safe:animate-fadeInUp" />
+            <BrowserFrame name={viewName(shot, view)} view={view} />
           </div>
-        </Reveal>
+        </div>
       </div>
     </section>
   );
@@ -365,22 +348,18 @@ function Showcase() {
 
 function Features() {
   return (
-    <section id="features" tabIndex={-1} className="scroll-mt-16 bg-white py-24 focus:outline-none">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <Reveal>
-          <SectionHeading eyebrow="Core features" title="Everything an academic office needs to schedule with confidence" />
-        </Reveal>
-        <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+    <section id="features" tabIndex={-1} aria-labelledby="features-title" className="landing-section bg-white focus:outline-none">
+      <div className="landing-container">
+        <SectionHeading id="features-title" eyebrow="Core Features" title="Everything an Academic Office Needs to Schedule with Confidence" />
+        <div className="landing-section-gap grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {FEATURES.map((feature, index) => (
-            <Reveal key={feature.title} delay={index * 60}>
-              <article className="group h-full rounded-2xl border border-border bg-white p-7 shadow-sm transition-[border-color,box-shadow,transform] duration-300 motion-safe:hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-[0_18px_40px_-18px_rgba(78,10,16,0.35)]">
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#640d14] to-[#36060b] text-accent-light shadow-sm ring-2 ring-accent/0 transition-shadow duration-300 group-hover:ring-accent/50">
-                  <feature.icon className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <h3 className="mt-5 text-lg font-bold text-text">{feature.title}</h3>
-                <p className="mt-2 text-[15px] leading-[1.7] text-muted">{feature.description}</p>
-              </article>
-            </Reveal>
+            <article key={feature.title} data-landing-reveal style={stagger(index + 1)} className="landing-card landing-card-hover landing-lift">
+              <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--landing-maroon)] text-[color:var(--landing-amber)]">
+                <feature.icon className="landing-card-icon h-5 w-5" aria-hidden="true" />
+              </div>
+              <h3 className="mt-4 text-lg font-bold leading-snug">{feature.title}</h3>
+              <p className="landing-copy mt-2">{feature.description}</p>
+            </article>
           ))}
         </div>
       </div>
@@ -390,32 +369,25 @@ function Features() {
 
 function HowItWorks() {
   return (
-    <section id="how-it-works" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <Reveal>
-          <SectionHeading eyebrow="How it works" title="From preparation to final approval" description="The same five stages every department follows each semester." />
-        </Reveal>
-        <div className="relative mt-16">
-          <div className="absolute left-0 right-0 top-6 hidden h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent lg:block" aria-hidden="true" />
-          <ol className="relative grid gap-6 lg:grid-cols-5 lg:gap-4">
+    <section id="how-it-works" tabIndex={-1} aria-labelledby="workflow-title" className="landing-section bg-parchment focus:outline-none">
+      <div className="landing-container">
+        <SectionHeading id="workflow-title" eyebrow="How It Works" title="From Preparation to Final Approval" description="The same five steps guide each department through academic scheduling." />
+        <div className="landing-section-gap relative">
+          <div data-landing-reveal="line" className="absolute inset-x-[9%] top-[1.375rem] hidden h-px bg-primary/30 lg:block" aria-hidden="true" />
+          <ol role="list" className="relative grid gap-4 lg:grid-cols-5">
             {STEPS.map((step, index) => (
-              <li key={step.title} className="relative">
+              <li key={step.title} data-landing-reveal style={stagger(index + 1)} className="relative flex min-w-0 gap-3 sm:gap-4 lg:flex-col lg:items-center lg:text-center">
                 {index < STEPS.length - 1 && (
-                  <span className="absolute -bottom-6 left-6 top-12 w-px bg-primary/20 lg:hidden" aria-hidden="true" />
+                  <span className="landing-step-connector absolute -bottom-5 left-[1.375rem] top-5 w-px bg-primary/30 lg:hidden" aria-hidden="true" />
                 )}
-                <Reveal delay={index * 80} className="flex h-full gap-4 lg:flex-col lg:items-center lg:text-center">
-                  <span className="relative z-10 inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-4 border-parchment bg-primary font-display text-lg font-bold text-accent-light shadow-md">
-                    {index + 1}
-                  </span>
-                  <div className="flex-1 rounded-2xl border border-border bg-white p-5 shadow-sm lg:mt-5 lg:w-full">
-                    <div className="flex items-center gap-2 lg:justify-center">
-                      <step.icon className="h-4 w-4 text-accent-dark" aria-hidden="true" />
-                      <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent-dark">Step {index + 1}</span>
-                    </div>
-                    <h3 className="mt-2 font-bold leading-snug text-text">{step.title}</h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-muted">{step.description}</p>
-                  </div>
-                </Reveal>
+                <span aria-hidden="true" className="landing-step-number relative z-10 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-4 border-parchment bg-[var(--landing-maroon)] text-base font-bold text-[color:var(--landing-amber)]">
+                  {index + 1}
+                </span>
+                <div className="landing-lift landing-detail-card flex-1 rounded-xl border border-border bg-white p-4 lg:w-full">
+                  <step.icon className="h-5 w-5 text-[color:var(--landing-maroon)] lg:mx-auto" aria-hidden="true" />
+                  <h3 className="mt-2 font-bold leading-snug">{step.title}</h3>
+                  <p className="landing-copy mt-2 text-[15px]">{step.description}</p>
+                </div>
               </li>
             ))}
           </ol>
@@ -427,29 +399,18 @@ function HowItWorks() {
 
 function Roles() {
   return (
-    <section id="roles" tabIndex={-1} className="relative scroll-mt-16 overflow-hidden bg-gradient-to-br from-[#640d14] via-[#4e0a10] to-[#36060b] py-24 focus:outline-none">
-      <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-accent/10 blur-3xl" aria-hidden="true" />
-      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <Reveal>
-          <SectionHeading invert eyebrow="Who uses TCCSched" title="Built around the people who schedule and approve" description="Each role sees the tools and approvals that match its responsibilities." />
-        </Reveal>
-        <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+    <section id="roles" tabIndex={-1} aria-labelledby="roles-title" className="landing-dark landing-section bg-[var(--landing-maroon)] focus:outline-none">
+      <div className="landing-container">
+        <div className="text-white">
+          <SectionHeading id="roles-title" eyebrow="Roles and Responsibilities" title="Built Around the People Who Schedule and Approve" />
+        </div>
+        <div className="landing-section-gap grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {ROLES.map((role, index) => (
-            <Reveal key={role.role} delay={index * 70}>
-              <article className="h-full rounded-2xl border border-white/15 bg-white/[0.09] p-6 shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)] backdrop-blur-sm transition-colors duration-300 hover:border-accent/50 hover:bg-white/[0.13]">
-                <h3 className="font-display text-2xl font-bold text-white">{role.role}</h3>
-                <span className="mt-3 block h-0.5 w-10 rounded-full bg-accent" aria-hidden="true" />
-                <p className="mt-4 text-[15px] font-medium leading-relaxed text-white">{role.summary}</p>
-                <ul className="mt-5 space-y-2.5 border-t border-white/15 pt-5">
-                  {role.duties.map((duty) => (
-                    <li key={duty} className="flex gap-2.5 text-sm leading-snug text-[#E8D5C4]">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent-light" aria-hidden="true" />
-                      {duty}
-                    </li>
-                  ))}
-                </ul>
-              </article>
-            </Reveal>
+            <article key={role.role} data-landing-reveal style={stagger(index + 1)} className="landing-lift landing-role-card rounded-xl border border-white/20 bg-white/[0.08] p-5 sm:p-6">
+              <h3 className="font-display text-2xl font-bold leading-tight text-white">{role.role}</h3>
+              <span className="landing-role-accent mt-3 block h-0.5 w-7 bg-[var(--landing-amber)]" aria-hidden="true" />
+              <p className="landing-copy mt-3">{role.summary}</p>
+            </article>
           ))}
         </div>
       </div>
@@ -459,27 +420,26 @@ function Roles() {
 
 function About() {
   return (
-    <section id="about" tabIndex={-1} className="scroll-mt-16 bg-white py-24 focus:outline-none">
-      <div className="mx-auto grid max-w-7xl items-center gap-14 px-4 sm:px-6 lg:grid-cols-2 lg:px-8">
-        <Reveal>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent-dark">About TCCSched</p>
-          <h2 className="mt-3 font-display text-3xl font-bold leading-tight text-text sm:text-4xl">Academic scheduling, built for Tagoloan Community College</h2>
-          <p className="mt-5 leading-relaxed text-muted">
-            TCCSched replaces scattered spreadsheets and manual cross-checking with one shared system for planning class schedules. Department offices build timetables, the system checks them against scheduling rules and suggests valid placements, and Deans and the VPAA review and approve them in a clear, recorded sequence.
-          </p>
-          <p className="mt-4 leading-relaxed text-muted">
-            The result is a schedule that is consistent across departments, free of avoidable conflicts, and backed by data the college can use for planning.
-          </p>
-        </Reveal>
-        <div className="grid gap-4 sm:grid-cols-2">
+    <section id="about" tabIndex={-1} aria-labelledby="about-title" className="landing-section bg-white focus:outline-none">
+      <div className="landing-container grid items-center gap-7 lg:grid-cols-2 lg:gap-12">
+        <div>
+          <div data-landing-reveal>
+            <p className="landing-kicker">About TCCSched</p>
+            <h2 id="about-title" className="landing-title mt-3 [text-wrap:wrap]">Academic Scheduling, Built for Tagoloan Community College</h2>
+          </div>
+          <div data-landing-reveal style={stagger(1)} className="landing-copy mt-5 max-w-[60ch] space-y-3">
+            <p>TCCSched is a web-based academic scheduling system designed to help Tagoloan Community College organize and manage class schedules in one centralized platform.</p>
+            <p>It helps departments prepare schedules, detect conflicts, and review scheduling recommendations based on established academic rules and requirements.</p>
+            <p>Through a structured review and approval process, TCCSched helps ensure that scheduling decisions are organized, consistent, and easier to manage across the college.</p>
+          </div>
+        </div>
+        <div className="grid gap-4 sm:auto-rows-fr sm:grid-cols-2">
           {ABOUT_POINTS.map((point, index) => (
-            <Reveal key={point.title} delay={index * 70}>
-              <div className="h-full rounded-2xl border border-border bg-parchment p-6">
-                <point.icon className="h-6 w-6 text-primary" aria-hidden="true" />
-                <h3 className="mt-4 font-bold text-text">{point.title}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted">{point.description}</p>
-              </div>
-            </Reveal>
+            <article key={point.title} data-landing-reveal style={stagger(index + 2)} className="landing-lift landing-detail-card rounded-xl border border-border bg-parchment p-5">
+              <point.icon className="h-5 w-5 text-[color:var(--landing-maroon)]" aria-hidden="true" />
+              <h3 className="mt-3 font-bold leading-snug">{point.title}</h3>
+              <p className="landing-copy mt-2 text-[15px]">{point.description}</p>
+            </article>
           ))}
         </div>
       </div>
@@ -500,27 +460,35 @@ function ProfileLinks({ member }: { member: TeamMember }) {
   );
 }
 
-/**
- * Covers a whole profile card (the card must be `relative`) so a click anywhere opens its dialog.
- * It has no visible text; the accessible name comes from `aria-label`, and the heading inside the
- * card keeps its semantics. One tab stop per card; the card shows the focus ring.
- */
-function ViewProfileButton({ member, onOpen }: { member: TeamMember; onOpen: (member: TeamMember) => void }) {
+function TeamCard({ member, onOpen, leader = false }: { member: TeamMember; onOpen: (member: TeamMember) => void; leader?: boolean }) {
+  const NameHeading = leader ? 'h3' : 'h4';
+
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(member)}
-      aria-haspopup="dialog"
-      aria-label={`View profile: ${member.name}, ${member.role}`}
-      className="absolute inset-0 z-10 rounded-[inherit] focus:outline-none"
-    />
+    <article className={`landing-profile-card landing-card-hover landing-lift relative flex h-full flex-col items-center rounded-xl border bg-white p-4 text-center ${leader ? 'border-[#dfbd87] sm:py-5' : 'border-border'}`}>
+      <p className={`mb-2 text-sm font-bold ${leader ? 'text-[color:var(--landing-amber-ink)]' : 'text-[color:var(--landing-maroon)]'}`}>
+        {member.role}
+      </p>
+      <NameHeading className={`mb-2 font-display font-bold leading-snug ${leader ? 'text-xl sm:text-2xl' : 'text-[1.0625rem]'}`}>
+        {member.name}
+      </NameHeading>
+      <button
+        type="button"
+        data-repeatable-click
+        onClick={() => onOpen(member)}
+        aria-haspopup="dialog"
+        aria-label={`View profile for ${member.name}, ${member.role}`}
+        className="landing-profile-action mt-auto inline-flex min-h-7 items-center gap-1 text-sm font-semibold text-primary after:absolute after:inset-0 after:rounded-xl hover:underline hover:underline-offset-4"
+      >
+        View profile <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </article>
   );
 }
 
 function ProfileSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.16em] text-accent-dark">{title}</h3>
+      <h3 className="font-sans text-xs font-bold uppercase tracking-[0.14em] text-accent-dark">{title}</h3>
       <div className="mt-2 text-[15px] leading-relaxed text-text">{children}</div>
     </section>
   );
@@ -557,7 +525,7 @@ function TeamProfileModal({ member, onClose }: { member: TeamMember | null; onCl
       description={member.role}
       size="form"
       closeLabel="Close profile"
-      headerClassName="bg-gradient-to-r from-[#640d14] via-[#4e0a10] to-[#36060b]"
+      headerClassName="bg-[#5A1220]"
       titleClassName="font-display text-xl font-bold leading-tight text-white"
       className={`my-auto transition-[opacity,transform] duration-150 ease-out ${closing ? 'scale-[0.97] opacity-0' : 'motion-safe:animate-modalIn'}`}
       bodyClassName="overscroll-y-contain"
@@ -591,48 +559,22 @@ function Team() {
   const closeProfile = useCallback(() => setSelected(null), []);
 
   return (
-    <section id="team" tabIndex={-1} className="scroll-mt-16 bg-parchment py-24 focus:outline-none">
-      <div className="mx-auto max-w-[1400px] px-4 sm:px-6">
-        <Reveal>
-          <SectionHeading
-            eyebrow="Behind the System"
-            title="Meet the Team Behind TCCSched"
-            description="Behind every feature and solution is a team working together through collaboration, creativity, and dedication. Meet the people behind TCCSched who helped bring the academic scheduling platform to life."
-          />
-        </Reveal>
+    <section id="team" tabIndex={-1} aria-labelledby="team-title" className="landing-section bg-parchment focus:outline-none">
+      <div className="landing-container">
+        <h2 id="team-title" data-landing-reveal className="landing-title text-center">Meet the Team Behind TCCSched</h2>
+        <ul role="list" className="landing-section-gap mx-auto grid max-w-3xl gap-4 sm:grid-cols-2">
+          {[ADVISER, MENTOR].map((member, index) => (
+            <li key={member.role} data-landing-reveal style={stagger(index + 1)}>
+              <TeamCard member={member} onOpen={setSelected} leader />
+            </li>
+          ))}
+        </ul>
 
-        <Reveal className="mt-14">
-          <ul className="mx-auto grid max-w-xl gap-4 sm:max-w-4xl sm:grid-cols-2 sm:gap-5">
-            {[ADVISER, MENTOR].map((member) => (
-              <li key={member.role}>
-                <article className="relative h-full cursor-pointer rounded-3xl border border-accent/40 bg-white p-6 text-center shadow-[0_22px_50px_-28px_rgba(78,10,16,0.45)] transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-accent/70 hover:shadow-[0_26px_56px_-24px_rgba(78,10,16,0.5)] motion-safe:hover:-translate-y-0.5 sm:p-7">
-                  <span className="inline-flex rounded-full bg-primary px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-accent-light">{member.role}</span>
-                  <h3 className="mt-3 font-display text-2xl font-bold leading-tight text-text">{member.name}</h3>
-                  <ViewProfileButton member={member} onOpen={setSelected} />
-                </article>
-              </li>
-            ))}
-          </ul>
-        </Reveal>
-
-        <div className="mx-auto mt-12 flex max-w-xs items-center gap-3" aria-hidden="true">
-          <span className="h-px flex-1 bg-border" />
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-accent-dark">Development Team</span>
-          <span className="h-px flex-1 bg-border" />
-        </div>
-
-        <ul className="mx-auto mt-8 grid max-w-md grid-cols-1 gap-3 sm:max-w-2xl sm:grid-cols-2 sm:gap-4 lg:max-w-4xl lg:grid-cols-3 min-[1400px]:max-w-none min-[1400px]:grid-cols-6 min-[1400px]:gap-3">
+        <h3 data-landing-reveal style={stagger(3)} className="landing-kicker mt-8 text-center sm:mt-10">Development Team</h3>
+        <ul role="list" className="mx-auto mt-4 grid max-w-4xl grid-cols-1 gap-3 min-[460px]:grid-cols-2 sm:gap-4 lg:grid-cols-3 min-[1400px]:max-w-none min-[1400px]:grid-cols-6">
           {TEAM.map((member, index) => (
-            <li key={member.role}>
-              <Reveal delay={index * 60} className="h-full">
-                <article className="relative flex h-full cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-border bg-white px-3 py-4 text-center shadow-sm transition-[border-color,box-shadow,transform] duration-300 focus-within:ring-2 focus-within:ring-accent-dark focus-within:ring-offset-2 focus-within:ring-offset-parchment hover:border-primary/25 hover:shadow-[0_18px_36px_-20px_rgba(78,10,16,0.4)] motion-safe:hover:-translate-y-1 min-[1400px]:px-2.5">
-                  <h3 className="font-display text-[15px] font-bold leading-snug text-text sm:text-base min-[1400px]:text-sm min-[1400px]:tracking-tight">
-                    {member.name}
-                  </h3>
-                  <p className="rounded-full bg-primary/[0.07] px-2 py-0.5 text-xs font-semibold text-primary">{member.role}</p>
-                  <ViewProfileButton member={member} onOpen={setSelected} />
-                </article>
-              </Reveal>
+            <li key={member.role} data-landing-reveal style={stagger(index + 4)}>
+              <TeamCard member={member} onOpen={setSelected} />
             </li>
           ))}
         </ul>
@@ -644,47 +586,48 @@ function Team() {
 
 function FinalCta() {
   return (
-    <section className="relative overflow-hidden bg-[#4e0a10] py-24">
+    <section aria-labelledby="cta-title" className="landing-dark landing-section relative overflow-hidden bg-[var(--landing-maroon)]">
       <CampusBackdrop />
-      <div className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-[min(42rem,90vw)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/15 blur-3xl" aria-hidden="true" />
-      <Reveal className="relative mx-auto max-w-3xl px-4 text-center sm:px-6">
-        <h2 className="font-display text-3xl font-bold leading-tight text-white sm:text-5xl">Ready to Simplify Academic Scheduling?</h2>
-        <p className="mx-auto mt-5 max-w-xl text-lg text-[#E8D5C4]">Organize class timetables and resolve scheduling conflicts with TCCSched.</p>
-        <GetStartedButton size="lg" className="mt-10 w-full sm:w-auto" />
-        <p className="mt-5 text-sm text-[#E8D5C4]">For authorized Tagoloan Community College personnel.</p>
-      </Reveal>
+      <div className="landing-container relative text-center">
+        <h2 id="cta-title" data-landing-reveal className="landing-title mx-auto max-w-3xl text-white">Ready to Simplify Academic Scheduling?</h2>
+        <p data-landing-reveal style={stagger(1)} className="landing-copy mx-auto mt-4 max-w-[48ch] sm:text-lg">Organize class schedules, identify conflicts, and streamline academic coordination with TCCSched.</p>
+        <div data-landing-reveal style={stagger(3)}>
+          <GetStartedButton className="mt-7 w-full max-w-sm sm:w-auto" />
+          <p className="mt-4 text-sm">For authorized Tagoloan Community College personnel.</p>
+        </div>
+      </div>
     </section>
   );
 }
 
 function Footer() {
   return (
-    <footer className="bg-[#36060b] text-[#E8D5C4]">
-      <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 md:grid-cols-[1.5fr_1fr_1fr] lg:px-8">
-        <div className="sm:col-span-2 md:col-span-1">
+    <footer className="landing-dark bg-[var(--landing-maroon-deep)]">
+      <div data-landing-reveal="fade" className="landing-container grid grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)] gap-x-5 gap-y-7 py-9 md:grid-cols-[1.5fr_1fr_1fr] md:gap-8 md:py-12">
+        <div className="col-span-2 md:col-span-1">
           <div className="flex items-center gap-2.5">
-            <img src={logo} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-accent/40" />
-            <span className="font-display text-xl font-bold text-white">TCC<span className="text-accent-light">Sched</span></span>
+            <img src={logo} alt="" width={36} height={36} className="h-9 w-9 rounded-full object-cover" />
+            <span className="font-display text-xl font-bold text-white">TCC<span className="text-[color:var(--landing-amber)]">Sched</span></span>
           </div>
-          <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-[#E8D5C4]">
+          <p className="landing-copy mt-3 max-w-sm text-[15px]">
             Academic Scheduling System of Tagoloan Community College, Tagoloan, Misamis Oriental.
           </p>
         </div>
         <nav aria-label="Footer">
-          <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-accent-light">Explore</h3>
-          <ul className="mt-4 space-y-3 text-[15px]">
+          <h2 className="landing-kicker">Explore</h2>
+          <ul className="mt-2 text-[15px]">
             {NAV_LINKS.map((link) => (
-              <li key={link.href}><a href={link.href} className="rounded transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">{link.label}</a></li>
+              <li key={link.href}><a href={link.href} className="landing-footer-link inline-flex min-h-8 items-center rounded hover:text-white">{link.label}</a></li>
             ))}
           </ul>
         </nav>
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-accent-light">Access</h3>
-          <ul className="mt-4 space-y-3 text-[15px]">
-            <li><Link to={LOGIN_PATH} className="inline-flex items-center gap-1.5 rounded font-semibold text-white transition-colors hover:text-accent-light focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"><LogIn className="h-4 w-4" aria-hidden="true" /> Login</Link></li>
+          <h2 className="landing-kicker">Access</h2>
+          <ul className="mt-2 text-[15px]">
+            <li><Link to={LOGIN_PATH} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 rounded font-semibold text-white"><LogIn className="h-4 w-4" aria-hidden="true" /> Login</Link></li>
             {SUPPORT_EMAIL && (
               <li>
-                <a href={`mailto:${SUPPORT_EMAIL}`} className="inline-flex items-center gap-1.5 rounded transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                <a href={`mailto:${SUPPORT_EMAIL}`} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 break-all rounded hover:text-white">
                   <Mail className="h-4 w-4" aria-hidden="true" /> {SUPPORT_EMAIL}
                 </a>
               </li>
@@ -693,7 +636,7 @@ function Footer() {
         </div>
       </div>
       <div className="border-t border-white/10">
-        <p className="mx-auto max-w-7xl px-4 py-6 text-[13px] text-[#E8D5C4]/85 sm:px-6 lg:px-8">
+        <p className="landing-container py-4 text-sm">
           © {new Date().getFullYear()} TCCSched · Tagoloan Community College. All rights reserved.
         </p>
       </div>
@@ -702,6 +645,9 @@ function Footer() {
 }
 
 export default function LandingPage() {
+  const pageRef = useRef<HTMLDivElement>(null);
+  useLandingReveals(pageRef);
+
   useLayoutEffect(() => {
     // The browser may look for the fragment before this lazy route mounts.
     const { hash } = window.location;
@@ -746,7 +692,7 @@ export default function LandingPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-white font-sans text-text antialiased">
+    <div ref={pageRef} className="landing-page min-h-screen bg-white font-sans text-text antialiased">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary">
         Skip to content
       </a>

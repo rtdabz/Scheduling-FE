@@ -1,0 +1,163 @@
+.landing-page {
+  --landing-maroon: #5a1220;
+  --landing-maroon-deep: #36060b;
+  --landing-amber: #f5a623;
+  --landing-amber-ink: #815311;
+  --landing-copy: #64564f;
+  --landing-on-dark: #f2e3d7;
+  --landing-section-padding: clamp(3.5rem, 7vw, 5.5rem);
+  --landing-section-gap: clamp(1.75rem, 4vw, 2.75rem);
+  --landing-focus: var(--landing-maroon);
+}
+
+.landing-page :where(a, button, [role='tabpanel']):focus-visible {
+  outline: 2px solid var(--landing-focus);
+  outline-offset: 3px;
+}
+
+.landing-dark {
+  --landing-focus: var(--landing-amber);
+  color: var(--landing-on-dark);
+}
+
+.landing-container {
+  @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+}
+
+.landing-section {
+  padding-block: var(--landing-section-padding);
+  scroll-margin-top: 4rem;
+}
+
+.landing-section-gap {
+  margin-top: var(--landing-section-gap);
+}
+
+.landing-kicker {
+  @apply text-xs font-bold uppercase tracking-[0.14em];
+  color: var(--landing-amber-ink);
+}
+
+.landing-dark .landing-kicker {
+  color: var(--landing-amber);
+}
+
+.landing-title {
+  @apply font-display font-bold;
+  font-size: clamp(1.875rem, 1.48rem + 1.45vw, 2.75rem);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.landing-hero-title {
+  font-size: clamp(2.125rem, 1.48rem + 2.3vw, 3.5rem);
+  line-height: 1.09;
+}
+
+.landing-copy {
+  color: var(--landing-copy);
+  line-height: 1.6;
+}
+
+.landing-dark .landing-copy {
+  color: var(--landing-on-dark);
+}
+
+.landing-card {
+  @apply rounded-xl border border-border bg-white p-5 sm:p-6;
+}
+
+.landing-card-hover {
+  box-shadow: 0 1px 3px rgb(54 6 11 / 5%);
+  transition: border-color 160ms, box-shadow 160ms;
+}
+
+.landing-card-hover:hover {
+  border-color: #b79a9e;
+  box-shadow: 0 5px 16px rgb(54 6 11 / 9%);
+}
+
+.landing-frame {
+  box-shadow: 0 12px 30px -16px rgb(26 20 16 / 40%);
+}
+
+.landing-button {
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-lg border px-5 py-2.5 text-base font-bold transition-colors;
+}
+
+.landing-button-primary {
+  border-color: var(--landing-amber);
+  background: var(--landing-amber);
+  color: var(--landing-maroon-deep);
+}
+
+.landing-button-primary:hover {
+  border-color: #ffc467;
+  background: #ffc467;
+}
+
+.landing-button-primary:active {
+  border-color: #e19113;
+  background: #e19113;
+}
+
+.landing-button-secondary {
+  @apply border-white/40 bg-white/5 text-white hover:border-white/75 hover:bg-white/10 active:bg-white/15;
+}
+
+.landing-nav-link {
+  @apply relative flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-semibold transition-colors hover:bg-white/10 hover:text-white;
+}
+
+.landing-nav-link[aria-current='location'] {
+  @apply bg-white/10 text-white;
+}
+
+.landing-nav-link::after {
+  @apply absolute bottom-1 left-3 right-3 h-0.5 rounded;
+  background: var(--landing-amber);
+  content: '';
+  opacity: 0;
+  transform: scaleX(0.65);
+}
+
+.landing-nav-link[aria-current='location']::after {
+  opacity: 1;
+  transform: none;
+}
+
+.landing-mobile-nav .landing-nav-link::after {
+  @apply inset-y-2 left-0 right-auto h-auto w-0.5;
+}
+
+.landing-mobile-nav .landing-nav-link:not([aria-current])::after {
+  transform: scaleY(0.65);
+}
+
+.landing-tour-tab {
+  @apply min-h-11 rounded-md px-3 py-2 text-sm font-semibold transition-colors hover:bg-parchment;
+}
+
+.landing-tour-tab[aria-selected='true'] {
+  background: var(--landing-maroon);
+  color: white;
+}
+
+.landing-tour-view {
+  @apply min-h-11 rounded-md border border-border bg-white px-3 py-2 text-left text-sm font-semibold transition-colors hover:border-primary/50 hover:text-primary;
+}
+
+.landing-tour-view[aria-pressed='true'] {
+  border-color: var(--landing-maroon);
+  background: #f4e9ea;
+  color: var(--landing-maroon);
+}
+
+.landing-page :where(a, button, [role='tabpanel']):focus-visible.landing-profile-action {
+  outline: none;
+}
+
+.landing-profile-card:has(.landing-profile-action:focus-visible) {
+  outline: 2px solid var(--landing-focus);
+  outline-offset: 3px;
+}
