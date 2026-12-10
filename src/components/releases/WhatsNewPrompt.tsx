@@ -13,6 +13,7 @@ export default function WhatsNewPrompt() {
   const [saving, setSaving] = useState(false);
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState('');
+  const [nextReleasePending, setNextReleasePending] = useState(false);
   const dismissed = useRef(false);
 
   useEffect(() => {
@@ -45,28 +46,40 @@ export default function WhatsNewPrompt() {
     dismissed.current = true;
     setClosing(true);
   };
-  const acknowledge = async () => {
+  const advance = async () => {
     setSaving(true);
     setError('');
-    try {
-      await api.put(`${RELEASES_API}/${release.id}/acknowledgment`);
-    } catch (failure) {
-      // A release withdrawn while the dialog is open should be skipped.
-      if (dismissed.current) return;
-      if (apiErrorStatus(failure) !== 404) {
-        setError('We couldn’t confirm your acknowledgment. Try again or close the update.');
-        setSaving(false);
-        return;
+    if (!nextReleasePending) {
+      try {
+        await api.put(`${RELEASES_API}/${release.id}/acknowledgment`);
+      } catch (failure) {
+        // A release withdrawn while the dialog is open should be skipped.
+        if (dismissed.current) return;
+        if (apiErrorStatus(failure) !== 404) {
+          setError('We couldn’t confirm your acknowledgment. Try again or close the update.');
+          setSaving(false);
+          return;
+        }
       }
     }
 
     if (dismissed.current) return;
-    const next = await fetchPendingRelease().catch(() => null);
-    if (dismissed.current) return;
-    if (next) setRelease(next);
-    else dismiss();
-    setSaving(false);
+    setNextReleasePending(true);
+    try {
+      const next = await fetchPendingRelease();
+      if (dismissed.current) return;
+      setNextReleasePending(false);
+      if (next) setRelease(next);
+      else dismiss();
+    } catch {
+      if (!dismissed.current) setError('We couldn’t check for more updates. Try again or close the update.');
+    } finally {
+      if (!dismissed.current) setSaving(false);
+    }
   };
+
+  const actionLabel = nextReleasePending ? 'Retry' : 'Got it';
+  const savingLabel = nextReleasePending ? 'Checking…' : 'Saving…';
 
   return (
     <Modal isOpen key={release.id} title={SYSTEM_UPDATE_TITLE} onClose={dismiss} size="form" busy={closing}
@@ -74,8 +87,8 @@ export default function WhatsNewPrompt() {
       className={`release-notes-dialog ${closing ? 'release-notes-dialog-closing' : ''}`}
       footer={<>
         <ModalButton variant="ghost" disabled={closing} onClick={dismiss}>Not now</ModalButton>
-        <ModalButton variant="primary" disabled={saving || closing} onClick={() => void acknowledge()}>
-          {saving ? 'Saving…' : 'Got it'}
+        <ModalButton variant="primary" disabled={saving || closing} onClick={() => void advance()}>
+          {saving ? savingLabel : actionLabel}
         </ModalButton>
       </>}>
       {error && <p role="alert" className="px-4 pt-4 text-sm text-red-700 sm:px-5">{error}</p>}

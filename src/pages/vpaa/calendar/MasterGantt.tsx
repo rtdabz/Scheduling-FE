@@ -1,17 +1,15 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Clock, MapPin, User } from 'lucide-react';
 import { formatTime12h } from '../../../lib/timeGrid';
 import { scheduleLocationLabel } from '../../../lib/scheduleLocation';
 import {
   buildTicks,
-  CALENDAR_DAYS,
   courseCodeOf,
   dateDayIndex,
   instructorNameOf,
   minutesToLabel,
   percentOf,
   sessionTypeOf,
-  toMinutes,
   type CalendarSchedule,
   type GanttBlock,
   type GanttDay,
@@ -55,13 +53,6 @@ interface MasterGanttProps {
   reservations?: readonly GanttReservation[];
   highlightAssigned?: boolean;
   selectedId?: number | null;
-  placementEditor?: GanttPlacementEditor;
-}
-
-export interface GanttPlacementEditor {
-  enabled: boolean;
-  canPlace?: (schedule: CalendarSchedule, day: string, start: number, end: number, roomId: number | null) => boolean;
-  onMove: (schedule: CalendarSchedule, day: string, start: number, roomId: number | null) => void;
 }
 
 export interface GanttReservation {
@@ -82,16 +73,13 @@ const ASSIGNED_TONE = {
 };
 
 const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function MasterGantt(
-  { days, timeWindow, standardHours, groupBy, zoom, density, overlaps, collapsedDays, onToggleDay, onSelect, now, className = '', fillHeight = false, lockHorizontalScroll = false, reservations, highlightAssigned = false, selectedId = null, placementEditor },
+  { days, timeWindow, standardHours, groupBy, zoom, density, overlaps, collapsedDays, onToggleDay, onSelect, now, className = '', fillHeight = false, lockHorizontalScroll = false, reservations, highlightAssigned = false, selectedId = null },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const dayRefs = useRef(new Map<number, HTMLElement>());
   const [hover, setHover] = useState<HoverState | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
-  const dragged = useRef<{ schedule: CalendarSchedule; offset: number } | null>(null);
-  const [draggingId, setDraggingId] = useState<number | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ key: string; start: number; end: number; valid: boolean } | null>(null);
   const hoveredSchedule = hover ? days.flatMap((day) => day.rows.flatMap((row) => row.blocks))
     .find((block) => block.schedule.id === hover.schedule.id)?.schedule : null;
 
@@ -148,67 +136,6 @@ const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function Mas
     left: `${percentOf(from, timeWindow)}%`,
     width: `${percentOf(to, timeWindow) - percentOf(from, timeWindow)}%`,
   });
-
-  const endDrag = () => {
-    dragged.current = null;
-    setDraggingId(null);
-    setDropTarget(null);
-  };
-
-  const dropHandlers = (dayIndex: number, rowKey: string) => {
-    if (!placementEditor?.enabled) return {};
-    const key = `${dayIndex}:${rowKey}`;
-    const target = (event: DragEvent<HTMLDivElement>) => {
-      const source = dragged.current;
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (!source || rect.width <= 0) return null;
-      const { schedule, offset } = source;
-      const duration = (toMinutes(schedule.end_time) ?? 0) - (toMinutes(schedule.start_time) ?? 0);
-      const slot = standardHours.slotMinutes;
-      const minute = timeWindow.start + ((event.clientX - rect.left) / rect.width) * (timeWindow.end - timeWindow.start) - offset;
-      const start = standardHours.opening + Math.round((minute - standardHours.opening) / slot) * slot;
-      const end = start + duration;
-      const roomMatch = /^room:(\d+)$/.exec(rowKey);
-      const roomId = roomMatch ? Number(roomMatch[1]) : schedule.room_id ?? null;
-      const compatible = roomMatch ? (schedule.mode ?? 'on-site') === 'on-site'
-        : rowKey === 'all' || rowKey === 'day-track' || rowKey === `mode:${schedule.mode}`
-          || (rowKey === 'room:none' && schedule.room_id == null && schedule.mode !== 'online' && schedule.mode !== 'field');
-      const valid = compatible && duration > 0 && start >= standardHours.opening && end <= standardHours.closing
-        && placementEditor.canPlace?.(schedule, CALENDAR_DAYS[dayIndex], start, end, roomId) !== false;
-      return { key, start, end, valid, schedule, roomId };
-    };
-    return {
-      onDragOver: (event: DragEvent<HTMLDivElement>) => {
-        const proposed = target(event);
-        if (!proposed) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = proposed.valid ? 'move' : 'none';
-        setDropTarget((current) => current?.key === key && current.start === proposed.start
-          && current.end === proposed.end && current.valid === proposed.valid ? current : proposed);
-      },
-      onDragLeave: (event: DragEvent<HTMLDivElement>) => {
-        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-        setDropTarget((current) => current?.key === key ? null : current);
-      },
-      onDrop: (event: DragEvent<HTMLDivElement>) => {
-        const proposed = target(event);
-        if (!proposed) return;
-        event.preventDefault();
-        endDrag();
-        if (proposed.valid) placementEditor.onMove(proposed.schedule, CALENDAR_DAYS[dayIndex], proposed.start, proposed.roomId);
-      },
-    };
-  };
-
-  const placementMarker = (key: string) => dropTarget?.key === key && (
-    <div
-      aria-hidden="true"
-      className={`pointer-events-none absolute inset-y-0 z-20 overflow-hidden rounded border px-1 text-[10px] font-bold ${dropTarget.valid ? 'border-emerald-500 bg-emerald-100/90 text-emerald-900' : 'border-red-500 bg-red-100/90 text-red-900'}`}
-      style={dropTarget.valid ? span(dropTarget.start, dropTarget.end) : { left: 0, width: '100%' }}
-    >
-      {dropTarget.valid ? minutesToLabel(dropTarget.start) : 'Unavailable drop target'}
-    </div>
-  );
 
   const trackBackdrop = (isToday: boolean) => (
     <div className="pointer-events-none absolute inset-0" aria-hidden="true">
@@ -278,18 +205,7 @@ const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function Mas
         key={schedule.id}
         type="button"
         onClick={() => onSelect(schedule)}
-        draggable={placementEditor ? placementEditor.enabled : undefined}
-        onDragStart={placementEditor?.enabled ? (event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          const grip = rect.width > 0 ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : 0;
-          dragged.current = { schedule, offset: grip * (block.end - block.start) };
-          event.dataTransfer.effectAllowed = 'move';
-          event.dataTransfer.setData('text/plain', String(schedule.id));
-          setHover(null);
-          setDraggingId(schedule.id);
-        } : undefined}
-        onDragEnd={placementEditor ? endDrag : undefined}
-        onMouseEnter={(event) => { if (!dragged.current) setHover({ schedule, rect: event.currentTarget.getBoundingClientRect() }); }}
+        onMouseEnter={(event) => setHover({ schedule, rect: event.currentTarget.getBoundingClientRect() })}
         onMouseLeave={() => setHover(null)}
         onFocus={(event) => setHover({ schedule, rect: event.currentTarget.getBoundingClientRect() })}
         onBlur={() => setHover(null)}
@@ -297,7 +213,7 @@ const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function Mas
         data-schedule-id={schedule.id}
         data-session-type={isLab ? 'laboratory' : 'lecture'}
         data-selected={isSelected || undefined}
-        className={`group absolute z-10 flex overflow-hidden rounded-md border text-left transition-colors hover:z-[12] focus:z-[12] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${tone.block} ${unassignedEdge} ${stateRing} ${placementEditor?.enabled ? 'cursor-grab active:cursor-grabbing' : ''} ${draggingId === schedule.id ? 'opacity-45' : ''}`}
+        className={`group absolute z-10 flex overflow-hidden rounded-md border text-left transition-colors hover:z-[12] focus:z-[12] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${tone.block} ${unassignedEdge} ${stateRing}`}
         style={{
           ...span(block.start, block.end),
           top: ROW_PADDING + block.lane * laneHeight + 2,
@@ -408,7 +324,7 @@ const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function Mas
                     </span>
                   </span>
                 </button>
-                <div className="relative" {...dropHandlers(day.dayIndex, 'all')}>
+                <div className="relative">
                   {dayReservations(day.dayIndex).map((reservation, index) => (
                     <div
                       key={`reservation-${reservation.start}-${index}`}
@@ -422,7 +338,6 @@ const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function Mas
                   {day.count > 0
                     ? densityStrip(day)
                     : dayReservations(day.dayIndex).length === 0 && <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted">No classes in view</span>}
-                  {placementMarker(`${day.dayIndex}:all`)}
                 </div>
               </div>
 
@@ -453,13 +368,10 @@ const MasterGantt = forwardRef<MasterGanttHandle, MasterGanttProps>(function Mas
                     {day.rows.map((row) => (
                       <div
                         key={row.key}
-                        data-row-key={row.key}
-                        {...dropHandlers(day.dayIndex, groupBy === 'none' ? 'day-track' : row.key)}
                         className="relative border-b border-border/40 last:border-b-0"
                         style={{ height: row.laneCount * laneHeight + ROW_PADDING * 2 }}
                       >
                         {row.blocks.map(renderBlock)}
-                        {placementMarker(`${day.dayIndex}:${groupBy === 'none' ? 'day-track' : row.key}`)}
                       </div>
                     ))}
                   </div>

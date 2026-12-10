@@ -504,8 +504,89 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
 
     firstCoursePlotted = false;
     refreshTimetable();
-    await waitFor(() => expect(screen.queryByRole("region", plottedNotice)).toBeNull());
-    expect(screen.getByRole<HTMLInputElement>("checkbox", includeCourse).checked).toBe(true);
+    expect((await screen.findByRole<HTMLInputElement>("checkbox", includeCourse)).checked).toBe(true);
+    expect(screen.queryByRole("region", plottedNotice)).toBeNull();
+  });
+
+  it.each([false, true])("shows the approval lock in Setup Courses and requires an eligible section (%s)", async (hasEditableSection) => {
+    const secondSection = { ...sections[0], id: "11", name: "BSIT 1B" };
+    const locked = { ...readyScope.sections[0], eligible_course_ids: [], locked_course_ids: [20] };
+    const eligible = { ...readyScope.sections[0], section_id: 11, section_name: secondSection.name };
+    scopePost.mockResolvedValue({ data: { generation_scope: {
+      ...readyScope,
+      sections_evaluated: hasEditableSection ? 2 : 1,
+      sections_eligible: Number(hasEditableSection),
+      courses_remaining: hasEditableSection ? 2 : 1,
+      sections: hasEditableSection ? [locked, eligible] : [locked],
+    } } });
+    localStorage.setItem("wicars.year-level-wizard.v5.2.1", JSON.stringify({
+      step: 2, yearLevel: 1, activeSectionId: "10", configs: {},
+      setupDraft: { completed: true, preferredDays: ["Monday"] },
+    }));
+
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={hasEditableSection ? [...sections, secondSection] : sections}
+      courses={courses} activeSemester={activeSemester} departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+
+    await screen.findByText(/locked sections|sections locked for timetable changes/);
+    const includeCourse = screen.queryByRole("checkbox", { name: "Include IT 101 in generation" });
+    expect(includeCourse !== null).toBe(hasEditableSection);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Continue$/ }).disabled).toBe(!hasEditableSection);
+  });
+
+  it("stays on Review & Generate and refreshes the course list after a scope conflict", async () => {
+    const message = "Plotted courses or section eligibility changed. Review the updated generation scope.";
+    const updatedScope = {
+      ...readyScope, token: "updated-scope", sections_eligible: 0, sections_with_existing_courses: 1,
+      courses_remaining: 0, courses_excluded: 1,
+      sections: [{ ...readyScope.sections[0], existing_course_ids: [20], eligible_course_ids: [] }],
+    };
+    post.mockImplementationOnce(async () => {
+      scopePost.mockResolvedValue({ data: { generation_scope: updatedScope } });
+      throw { response: { status: 409, data: { message, generation_scope: updatedScope } } };
+    });
+    localStorage.setItem("wicars.year-level-wizard.v5.2.1", JSON.stringify({
+      step: 3, yearLevel: 1, activeSectionId: "10", configs: {},
+      setupDraft: { completed: true, preferredDays: ["Monday"] },
+    }));
+
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={sections} courses={courses} activeSemester={activeSemester}
+      departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+    await clickGenerate();
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "View already plotted courses" })).toBeTruthy();
+    const stepper = screen.getByRole("navigation", { name: "Schedule generator steps" });
+    expect(stepper.querySelector('[aria-current="step"]')?.textContent).toContain("Review & Generate");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Generate$/ }).disabled).toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows ordinary generation errors in review and retries with the same configuration", async () => {
+    const message = "The scheduling service is temporarily unavailable.";
+    post.mockRejectedValueOnce({ response: { status: 503, data: { message } } })
+      .mockResolvedValueOnce({ data: { status: "nothing_to_generate", message: "All selected courses are plotted." } });
+    localStorage.setItem("wicars.year-level-wizard.v5.2.1", JSON.stringify({
+      step: 3, yearLevel: 1, activeSectionId: "10", configs: {},
+      setupDraft: { completed: true, preferredDays: ["Monday"] },
+    }));
+    renderWorkflow(<YearLevelGenerateScheduleWorkflow
+      onClose={vi.fn()} sections={sections} courses={courses} activeSemester={activeSemester}
+      departmentId={2} existingSchedules={[]} onAccepted={vi.fn()}
+    />);
+
+    await clickGenerate();
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+    const stepper = screen.getByRole("navigation", { name: "Schedule generator steps" });
+    expect(stepper.querySelector('[aria-current="step"]')?.textContent).toContain("Review & Generate");
+
+    await clickGenerate();
+    expect(await screen.findByText("All selected courses are plotted.")).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
   });
 
   it("shows six sections to generate when one of seven sections is fully plotted", async () => {
@@ -1179,6 +1260,14 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
   });
 
   it("leaves an unchecked course out of the run and sends the Friday + Saturday default", async () => {
+    scopePost.mockImplementation(async (_url, payload: { section_configs: { course_ids: number[] }[] }) => {
+      const courseIds = payload.section_configs[0].course_ids;
+      return { data: { generation_scope: {
+        ...readyScope,
+        courses_remaining: courseIds.length,
+        sections: [{ ...readyScope.sections[0], eligible_course_ids: courseIds }],
+      } } };
+    });
     get.mockImplementation((url: string) => {
       if (url === "/scheduling-settings") {
         return Promise.resolve({

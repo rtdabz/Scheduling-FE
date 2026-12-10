@@ -325,6 +325,9 @@ function GenerateScheduleWizard({
     ? (currentReview?.issues ?? null)
     : [];
   const failure = run.failure?.provisional ? null : run.failure;
+  const runError = run.status === "failed" && failure === null
+    ? run.errorMessage ?? "Generation failed. Try again."
+    : null;
   const generationChanges = useMemo(
     () => resolveGenerationChanges(run.result),
     [run.result],
@@ -953,7 +956,7 @@ function GenerateScheduleWizard({
     setStepSource({ status: run.status, isActive: run.isActive });
     if (run.status !== "idle") {
       setStepDirection("forward");
-      setStep(run.isActive ? 3 : lastStep);
+      setStep(run.isActive || runError !== null ? 3 : lastStep);
     }
   }
 
@@ -1125,6 +1128,7 @@ function GenerateScheduleWizard({
     if (!activeSemester || departmentId === null) return;
     const activeConfigs = configsOverride ?? configs;
     const activeDraft = draftOverride ?? setupDraft;
+    setScopeChange(null);
     const hybridEligibleCourseIds = new Set(
       scopedCourses
         .filter((course) =>
@@ -1217,10 +1221,14 @@ function GenerateScheduleWizard({
             }
           : {}),
       };
-      await run.start(payload, {
+      const scopeConflict = await run.start(payload, {
         yearLevel,
         sectionCount: scopeToken && generationScope?.token === scopeToken ? generationScope.sections_eligible : 0,
       });
+      if (scopeConflict && scopeRequest !== null) {
+        setScopeChange({ request: scopeRequest, message: scopeConflict.scopeChangedMessage });
+        setScopeRevision((value) => value + 1);
+      }
     } catch (error: unknown) {
       toast.error(
         "Generation Unsuccessful",
@@ -1589,9 +1597,10 @@ function GenerateScheduleWizard({
     : null;
   const [scopePreview, setScopePreview] = useState<{ key: string; schedules: ScheduleItem[]; scope?: GenerationScope; error?: string } | null>(null);
   const [scopeRevision, setScopeRevision] = useState(0);
+  const [scopeChange, setScopeChange] = useState<{ request: string; message: string } | null>(null);
   // The timetable can be showing one section while generation covers the whole year level.
   const timetableRevision = useLiveRevision(["schedules", "approvals"]);
-  const scopeKey = scopeRequest === null ? null : `${scopeRevision}:${scopeRequest}`;
+  const scopeKey = scopeRequest === null ? null : `${scopeRevision}:${timetableRevision}:${scopeRequest}`;
   const currentScope = scopePreview?.key === scopeKey && scopePreview.schedules === existingSchedules ? scopePreview : null;
   const generationScope = currentScope?.scope;
   useEffect(() => {
@@ -1622,20 +1631,18 @@ function GenerateScheduleWizard({
       controller.abort();
       window.clearTimeout(loadingTimer);
     };
-  }, [scopeKey, scopeRequest, step, run.isActive, existingSchedules, timetableRevision]);
+  }, [scopeKey, scopeRequest, step, run.isActive, existingSchedules]);
 
-  const { setupCourses, plottedSections } = useMemo(() => {
-    if (step !== 2 || !generationScope) return { setupCourses: [], plottedSections: [] };
+  const { setupCourses, plottedSections, hasLockedCourses } = useMemo(() => {
+    if (step !== 2 || !generationScope) return { setupCourses: [], plottedSections: [], hasLockedCourses: false };
 
-    const plottedSections = generationScope.sections.filter((section) => section.existing_course_ids.length > 0);
-    const plottedBySection = new Map(plottedSections.map((section) => [
-      section.section_id, new Set(section.existing_course_ids),
-    ]));
-    const setupCourses = scopedCourses.filter((course) => targetSections.some((section) =>
-      !plottedBySection.get(Number(section.id))?.has(Number(course.id)),
-    ));
-    return { setupCourses, plottedSections };
-  }, [generationScope, scopedCourses, step, targetSections]);
+    const eligibleCourseIds = new Set(generationScope.sections.flatMap((section) => section.eligible_course_ids));
+    return {
+      setupCourses: scopedCourses.filter((course) => eligibleCourseIds.has(Number(course.id))),
+      plottedSections: generationScope.sections.filter((section) => section.existing_course_ids.length > 0),
+      hasLockedCourses: generationScope.sections.some((section) => section.locked_course_ids.length > 0),
+    };
+  }, [generationScope, scopedCourses, step]);
   const scopedCoursesById = useMemo(() => new Map(scopedCourses.map((course) => [Number(course.id), course])), [scopedCourses]);
   const checkingPlottedCourses = scopePrerequisiteBlock === null && !currentScope?.error && !generationScope;
   const setupListStatus = scopePrerequisiteBlock
@@ -1846,11 +1853,19 @@ function GenerateScheduleWizard({
               </div>
             )}
 
+            {step === 2 && setupListStatus === null && hasLockedCourses && (
+              <p role="status" className="shrink-0 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                {setupCourses.length === 0
+                  ? "The remaining courses are in sections locked for timetable changes."
+                  : "Generation skips courses that still need a schedule in locked sections."}
+              </p>
+            )}
+
             {step === 2 && setupListStatus === null && plottedSections.length > 0 && (
               <section aria-label="Already plotted courses" className="mb-3 shrink-0 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
                 <h2 className="font-semibold">Already plotted courses</h2>
                 <p className="mt-0.5 text-slate-600">
-                  {setupCourses.length === 0
+                  {generationScope?.courses_remaining === 0
                     ? "All courses are already plotted in every selected section and are excluded from generation."
                     : "Generation skips these courses in the sections shown."}
                 </p>
@@ -1892,6 +1907,18 @@ function GenerateScheduleWizard({
                 }
                 actionsDisabled={generating || loadingSettings}
               />
+            )}
+
+            {step === 3 && runError && (
+              <p role="alert" className="shrink-0 rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                {runError}
+              </p>
+            )}
+
+            {step === 3 && !generating && scopeChange?.request === scopeRequest && (
+              <p role="status" className="shrink-0 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                {scopeChange.message}
+              </p>
             )}
 
             {step === 3 && (

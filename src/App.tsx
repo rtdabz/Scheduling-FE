@@ -20,7 +20,6 @@ import { dashboardPathForRole } from './lib/roles';
 const Dashboard = lazyPage(() => import('./pages/Dashboard'));
 const ScheduleApprovalPage = lazyPage(() => import('./pages/shared/ScheduleApprovalPage'));
 const VpaaCalendarPage = lazyPage(() => import('./pages/vpaa/CalendarPage'));
-const ApprovedScheduleModificationPage = lazyPage(() => import('./pages/vpaa/ApprovedScheduleModificationPage'));
 const Faculty = lazyPage(() => import('./pages/shared/Faculty'));
 const Rooms = lazyPage(() => import('./pages/shared/Rooms'));
 const VpaaUsers = lazyPage(() => import('./pages/vpaa/Users'));
@@ -293,7 +292,6 @@ const appRouter = createBrowserRouter(createRoutesFromElements(
             <Route path="/dashboard" element={<DashboardRoute />} />
             <Route path="/schedules" element={<Navigate to="/schedules/approval" replace />} />
             <Route path="/schedules/approval" element={<CapabilityRoute capability="schedule.approve_vpaa" moduleName="Schedule Approval"><ActiveSemesterWorkspace><ScheduleApprovalPage stage="vpaa" /></ActiveSemesterWorkspace></CapabilityRoute>} />
-            <Route path="/schedules/approval/:submissionId/modify" element={<RoleRoute role="vpaa" moduleName="Schedule Modification"><CapabilityRoute capability="schedule.approve_vpaa" moduleName="Schedule Modification"><ActiveSemesterWorkspace><ApprovedScheduleModificationPage /></ActiveSemesterWorkspace></CapabilityRoute></RoleRoute>} />
             {/* Schedules have no archive; deletes are permanent. Old links land on Schedule Approval. */}
             <Route path="/schedules/archived" element={<Navigate to="/schedules/approval" replace />} />
             <Route path="/calendar" element={<CapabilityRoute capability="schedule.view" moduleName="Calendar"><ActiveSemesterWorkspace><VpaaCalendarPage /></ActiveSemesterWorkspace></CapabilityRoute>} />

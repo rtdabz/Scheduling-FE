@@ -1,6 +1,6 @@
 import { buttonClass } from '../../components/ui/buttonStyles';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useBeforeUnload, useBlocker, useNavigate } from 'react-router-dom';
 import { AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock3, FileSpreadsheet, FileText, List, Loader2, ListChecks, Settings2, ShieldCheck } from 'lucide-react';
 import api from '../../lib/api';
 import { apiErrorMessage, apiErrorStatus } from '../../lib/apiError';
@@ -190,12 +190,31 @@ export default function CurriculumImportPage() {
   };
 
   const dirty = draft !== null && step !== 'done';
+  const { state: blockerState, proceed, reset } = useBlocker(
+    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+  );
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+    if (blockerState !== 'blocked') return;
+    let active = true;
+    void confirm({
+      title: 'Discard import draft?',
+      message: 'Leaving this page will discard your curriculum import draft.',
+      confirmLabel: 'Discard draft',
+      cancelLabel: 'Keep editing',
+      variant: 'warning',
+    }).then(discard => {
+      if (!active) return;
+      if (discard) proceed?.();
+      else reset?.();
+    });
+    return () => { active = false; };
+  }, [blockerState, confirm, proceed, reset]);
+  useBeforeUnload(useCallback(event => {
+    if (dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }, [dirty]));
 
   const startDraft = useCallback((extraction: Extraction, info: { name: string; size: number; sha256: string }, availablePrograms = programs) => {
     if (extraction.rows.length === 0) {

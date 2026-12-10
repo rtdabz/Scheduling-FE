@@ -4,7 +4,7 @@ import { Clock, Maximize2, Minimize2, Printer, RotateCcw, Rows3 } from 'lucide-r
 import SearchInput from '../../../components/ui/SearchInput';
 import Skeleton from '../../../components/ui/Skeleton';
 import { academicYearLabel, semesterLabel, type LabelledSemester } from '../../../lib/semesterLabel';
-import MasterGantt, { type GanttPlacementEditor } from './MasterGantt';
+import MasterGantt from './MasterGantt';
 import { LAB_PATTERN, OFF_HOURS_PATTERN } from './ganttPresentation';
 import { departmentTone } from './departmentPalette';
 import {
@@ -96,7 +96,6 @@ interface WeeklyScheduleTimelineProps {
   isPrinting?: boolean;
   onSelect: (schedule: CalendarSchedule) => void;
   detailsOpen: boolean;
-  placementEditor?: GanttPlacementEditor;
 }
 
 export default function WeeklyScheduleTimeline({
@@ -117,7 +116,6 @@ export default function WeeklyScheduleTimeline({
   isPrinting,
   onSelect,
   detailsOpen,
-  placementEditor,
 }: WeeklyScheduleTimelineProps) {
   const [sessionType, setSessionType] = useState<'all' | SessionType>('all');
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
@@ -250,8 +248,7 @@ export default function WeeklyScheduleTimeline({
               onChange={(event) => setGroupBy(event.target.value as GroupBy)}
               className="h-9 cursor-pointer rounded-xl border border-gray-300 bg-white px-2.5 text-xs font-bold text-gray-800 outline-none focus:border-[#5A1220]"
             >
-              {GROUP_OPTIONS.filter((option) => !placementEditor || option.value === 'none' || option.value === 'room')
-                .map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {GROUP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
         )}
@@ -318,7 +315,6 @@ export default function WeeklyScheduleTimeline({
           collapsedDays={collapsedDays}
           onToggleDay={(day) => setCollapsedDays((current) => toggleSet(current, day))}
           onSelect={onSelect}
-          placementEditor={placementEditor}
           now={now}
           className={isFullscreen ? 'min-h-0 flex-1' : 'h-[calc(100dvh-19rem)] min-h-[360px]'}
         />

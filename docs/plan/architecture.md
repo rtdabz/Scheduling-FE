@@ -16,7 +16,8 @@ Password and Google sign-in both check for the newest published release the
 current account has yet to acknowledge. Laravel filters individual changes by
 the account's role, and the modal groups the visible changes by module.
 **Got it** acknowledges the displayed release and advances to the next pending
-one. **Not now** closes the modal and leaves the remaining updates pending.
+one. If the next check fails, **Retry** checks for the next release again.
+**Not now** closes the modal and leaves the remaining updates pending.
 
 ## Temporary PDF previews
 

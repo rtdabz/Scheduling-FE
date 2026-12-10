@@ -35,7 +35,8 @@ export interface RoomTransferRequest {
   semester_label: string; submitted_by: string; submitted_at: string; dean_reviewed_at?: string | null; reviewed_at: string | null; rejection_reason: string | null;
   preview_semester?: Semester; preview_department?: ApiDepartmentRecord; preview_users?: UserSummary[];
   schedule_ids: number[]; changes: { schedule_id: number; mode?: string; temporarily_online?: boolean; course: string; section: string; before: RoomTransferPlacement; after: RoomTransferPlacement; preview_schedule?: ApiScheduleRecord & { section: ApiSectionRecord } }[];
-  // Every class of the affected sections with the proposal applied, printed like Schedule Approval.
+  has_approved_timetable?: boolean;
+  // Complete timetables of the affected sections, frozen for new approvals.
   preview_schedules?: (ApiScheduleRecord & { section: ApiSectionRecord | null })[];
 }
 type RoomTransferChange = RoomTransferRequest['changes'][number];

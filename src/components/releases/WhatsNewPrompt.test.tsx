@@ -71,6 +71,23 @@ describe('What’s New at sign-in', () => {
     expect(api.put).toHaveBeenCalledTimes(1);
   });
 
+  it('retries a failed next-release check without acknowledging the release again', async () => {
+    api.get.mockResolvedValueOnce(pending(release(2, 'Latest release')))
+      .mockRejectedValueOnce(new Error('Connection dropped'))
+      .mockResolvedValueOnce(pending(release(1, 'Earlier release')));
+    api.put.mockResolvedValue({});
+
+    render(<WhatsNewPrompt />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Got it' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('check for more updates');
+    expect(screen.getByText('v1.0.2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText('v1.0.1');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.put.mock.calls).toEqual([[`${RELEASES_API}/2/acknowledgment`]]);
+  });
+
   it('skips the modal when there are no pending releases', async () => {
     api.get.mockResolvedValue(pending(null));
     render(<WhatsNewPrompt />);

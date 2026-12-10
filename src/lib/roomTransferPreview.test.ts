@@ -79,6 +79,19 @@ describe('roomTransferPreview', () => {
     const transfer = request(); delete transfer.changes[0].preview_schedule;
     expect(roomTransferPreview(transfer)).toBeNull();
   });
+  it('prints the saved approval timetable and leaves older approvals to the recorded changes', () => {
+    const transfer = request();
+    const saved = transfer.changes[0].preview_schedule!;
+    transfer.status = 'approved';
+    transfer.has_approved_timetable = true;
+    transfer.preview_schedules = [saved, { ...saved, id: 12, day: 'Friday' }];
+
+    const preview = roomTransferPreview(transfer)!;
+    expect(preview.allSchedules.map(row => [row.id, row.day, row.roomName])).toEqual([
+      ['11', 'Monday', 'Lab 1'], ['12', 'Friday', 'Lab 1'],
+    ]);
+    expect(roomTransferPreview({ ...transfer, has_approved_timetable: false })).toBeNull();
+  });
   it('does not invent a secretary identity when personnel records are unavailable', () => {
     const transfer = request(); delete transfer.preview_users;
     expect(roomTransferPreview(transfer)?.users).toEqual([]);

@@ -1,18 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { transferableAbortController } from 'node:util';
+import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom';
 import type { ImportSettings, UnreadRegion, ValidationResult } from '../../lib/curriculumImport/types';
 
-const { service, toast, onWorkbookRead } = vi.hoisted(() => ({
+const { service, toast, onWorkbookRead, confirm } = vi.hoisted(() => ({
   service: { getSettings: vi.fn(), validate: vi.fn(), commit: vi.fn() },
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   onWorkbookRead: vi.fn<(file: File) => Promise<void>>(),
+  confirm: vi.fn(),
 }));
 vi.mock('../../lib/currentUser', () => ({ fetchCurrentUser: vi.fn(async () => JSON.parse(sessionStorage.getItem('user')!)) }));
 vi.mock('../../services/curriculum/curriculumImportService', () => ({ curriculumImportService: service }));
 vi.mock('../../lib/api', () => ({ default: { get: vi.fn(async () => ({ data: [{ id: 7, code: 'BSIT', name: 'Information Technology', department_id: 1 }] })) } }));
 vi.mock('../../context/ToastContext', () => ({
-  useToast: () => ({ toast, confirm: vi.fn(async () => true) }),
+  useToast: () => ({ toast, confirm }),
 }));
 // The test files carry worksheet cells after the ZIP signature so the page can use the real draft reader.
 vi.mock('read-excel-file/browser', () => ({
@@ -103,18 +105,46 @@ if (!Blob.prototype.arrayBuffer) {
 beforeEach(() => {
   sessionStorage.setItem('user', JSON.stringify({ role: 'secretary', department_id: 1, permissions: ['curriculum.manage'] }));
   service.getSettings.mockResolvedValue(settings);
+  confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   sessionStorage.clear();
   vi.clearAllMocks();
 });
 
+const renderImport = () => render(<RouterProvider router={createMemoryRouter([
+  { path: '*', element: <CurriculumImportPage /> },
+])} />);
+
 describe('curriculum import page', () => {
+  it('keeps the draft until the user confirms leaving the import page', async () => {
+    // React Router's Request comes from Node in jsdom and needs a signal from the same realm.
+    vi.stubGlobal('AbortController', transferableAbortController);
+    confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const router = createMemoryRouter([
+      { path: '/import', element: <><Link to="/elsewhere">Open another module</Link><CurriculumImportPage /></> },
+      { path: '/elsewhere', element: <h1>Other module</h1> },
+    ], { initialEntries: ['/import'] });
+    render(<RouterProvider router={router} />);
+    await continueToUpload();
+    fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
+    await screen.findByText('IT 101');
+
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Open another module' })));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard import draft?' }));
+    expect(screen.getByText('IT 101')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open another module' }));
+    expect(await screen.findByRole('heading', { name: 'Other module' })).toBeTruthy();
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('lets a Director edit a local copy of the department rules before offering the upload', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'director', department_id: 1, permissions: ['curriculum.manage'] }));
     service.getSettings.mockResolvedValueOnce({ ...settings, rules: [{ match_kind: 'prefix', match_value: 'GEC', category: 'minor' }] });
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
 
     const dialog = await classificationDialog();
     expect(within(dialog).getByLabelText('Prefix for rule 1')).toHaveProperty('value', 'GEC');
@@ -128,7 +158,7 @@ describe('curriculum import page', () => {
 
   it('retries loading classification rules before offering the upload', async () => {
     service.getSettings.mockRejectedValueOnce(new Error('Network failure'));
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
 
     const loadingStatus = { name: 'Loading classification rules' };
     expect(screen.getByRole('status', loadingStatus)).toBeTruthy();
@@ -146,7 +176,7 @@ describe('curriculum import page', () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7, permissions: ['curriculum.manage'] }));
     const editableSettings = { ...settings, can_manage: true };
     service.getSettings.mockResolvedValueOnce(editableSettings);
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
 
     const dialog = await classificationDialog();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add rule' }));
@@ -180,7 +210,7 @@ describe('curriculum import page', () => {
       { id: 11, code: 'BSBA', name: 'Bachelor of Science in Business Administration', major: 'Marketing', department_id: 1 },
     ] });
     service.validate.mockResolvedValueOnce(validation(true));
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
 
     const preamble = [...heading.map((line) => [...line]), ['Effective School Year 2026-2027']];
@@ -203,7 +233,7 @@ describe('curriculum import page', () => {
       { id: 11, code: 'BSBA', name: 'Bachelor of Science in Business Administration', major: 'Marketing', department_id: 1 },
     ] });
     service.validate.mockResolvedValueOnce(validation(true));
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
 
     fireEvent.change(document.getElementById('curriculum-import-file')!, {
@@ -234,7 +264,7 @@ describe('curriculum import page', () => {
     sessionStorage.setItem('user', JSON.stringify(user));
     const extracted = extractCurriculumLayout(fixture.pages as never);
     vi.mocked(extractPdf).mockResolvedValueOnce({ ...extracted, rows: extracted.rows.slice(0, 2), groups: [], notes: [] });
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
     await screen.findByRole('button', { name: /^Curriculum details/ });
@@ -261,7 +291,7 @@ describe('curriculum import page', () => {
   it.each([['secretary', true], ['director', false]] as const)('shows the settings for %s while imports are locked in an entirely headed department', async (role, canManage) => {
     sessionStorage.setItem('user', JSON.stringify({ role, department_id: 1, department_program_count: 2, can_edit_program_ids: [] }));
     service.getSettings.mockResolvedValueOnce({ ...settings, can_manage: canManage });
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await screen.findByText('Curriculum Import is Locked');
     const dialog = await classificationDialog();
     expect(within(dialog).queryByRole('button', { name: 'Save settings' })).toBeNull();
@@ -273,7 +303,7 @@ describe('curriculum import page', () => {
   });
 
   it.each(['Registrar Reyes', null])('reviews the validated outcome and imports with recorded confirmer %s', async (confirmer) => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
 
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
@@ -425,7 +455,7 @@ describe('curriculum import page', () => {
     Element.prototype.scrollIntoView = vi.fn();
     window.matchMedia ??= vi.fn(() => ({ matches: false })) as never;
     globalThis.CSS ??= { escape: (value: string) => value } as never;
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
@@ -552,7 +582,7 @@ describe('curriculum import page', () => {
   }, 75_000);
 
   it('keeps unassigned and moved courses reachable and pairs the CMO fields', async () => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const rows = [
       ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', 'none'],
@@ -636,7 +666,7 @@ describe('curriculum import page', () => {
       { match_kind: 'prefix', match_value: 'IT', category: 'major' },
       { match_kind: 'exact', match_value: 'GEC 1', category: 'minor' },
     ] });
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const rows = [
       ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', ''],
@@ -760,7 +790,7 @@ describe('curriculum import page', () => {
   }, 20_000);
 
   it('opens hours directly from a Configure row and sends custom rates for that course', async () => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const rows = [
       ['1', 'First Semester', 'IT 101', 'Introduction to Computing', '2', '1', '3', ''],
@@ -814,7 +844,7 @@ describe('curriculum import page', () => {
 
   it('locks a program head to their program, with the details reachable from Configure', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'program_head', department_id: 1, program_id: 7, permissions: ['curriculum.manage'] }));
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile()] } });
@@ -829,7 +859,7 @@ describe('curriculum import page', () => {
   }, 20_000);
 
   it('lists local problems in Step 4 and checks the draft after the corrections are closed', async () => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile()] } });
@@ -872,7 +902,7 @@ describe('curriculum import page', () => {
 
   it('keeps editable draft settings in the header for a Director', async () => {
     sessionStorage.setItem('user', JSON.stringify({ role: 'director', department_id: 1, permissions: ['curriculum.manage'] }));
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     expect(screen.queryByText('No matching file?')).toBeNull();
     expect(screen.queryByRole('button', { name: /Download CSV template/ })).toBeNull();
@@ -896,7 +926,7 @@ describe('curriculum import page', () => {
     const gecRule = { match_kind: 'prefix', match_value: 'GEC', category: 'minor' } as const;
     const original = { ...settings, can_manage: true, rules: [itRule] };
     service.getSettings.mockResolvedValueOnce(original);
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
     await screen.findByRole('button', { name: /^Curriculum details/ }, { timeout: 5000 });
@@ -969,7 +999,7 @@ describe('curriculum import page', () => {
   }, 20_000);
 
   it('shows Step 4 errors and notices as separate badges in the heading button', async () => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [excelFile()] } });
@@ -995,7 +1025,7 @@ describe('curriculum import page', () => {
   });
 
   it('lets users retry if the automatic validation request fails', async () => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     fireEvent.change(document.getElementById('curriculum-import-file')!, { target: { files: [excelFile()] } });
     fireEvent.click(await screen.findByRole('button', { name: /^Curriculum details/ }));
@@ -1024,7 +1054,7 @@ describe('curriculum import page', () => {
   it('shows the red source note, lets it be placed, and sends it for validation', async () => {
     const extraction = extractCurriculumLayout(fixture.pages as never);
     vi.mocked(extractPdf).mockResolvedValueOnce({ ...extraction, rows: extraction.rows.slice(0, 2), groups: [] });
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
@@ -1069,7 +1099,7 @@ describe('curriculum import page', () => {
       { reason: 'unrecognized_text', page: 2, text: 'Scanned annex' },
     ];
     vi.mocked(extractPdf).mockResolvedValueOnce({ ...real, rows: real.rows.slice(0, 2), groups: [], unread });
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], 'tcc.pdf')] } });
@@ -1100,7 +1130,7 @@ describe('curriculum import page', () => {
     let finishReplacement!: () => void;
     onWorkbookRead.mockImplementationOnce(() => new Promise<void>(resolve => { finishCanceled = resolve; }));
     onWorkbookRead.mockImplementationOnce(() => new Promise<void>(resolve => { finishReplacement = resolve; }));
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
 
@@ -1122,7 +1152,7 @@ describe('curriculum import page', () => {
   });
 
   it.each(['curriculum.csv', 'curriculum.docx'])('rejects %s and lists PDF and Excel as the upload formats', async (filename) => {
-    render(<MemoryRouter><CurriculumImportPage /></MemoryRouter>);
+    renderImport();
     await continueToUpload();
     const input = document.getElementById('curriculum-import-file') as HTMLInputElement;
     const supported = screen.getByRole('list', { name: 'Supported files' });

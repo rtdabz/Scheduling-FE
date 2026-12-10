@@ -522,9 +522,9 @@ and its own Configure panel; there are no browser-saved course defaults and no
   so they spread across MW, TTh and Friday + Saturday instead of packing onto
   one pair. A pair that cannot place still falls through to the others.
 
-Step 2 lists courses with no plotted meeting in at least one selected section.
-Courses already plotted in every selected section are hidden. If all courses
-are already plotted, there is nothing to configure and Continue is disabled.
+Step 2 lists a course when at least one selected, editable section still needs
+it. The page explains when approval locks prevent courses from being scheduled.
+**Continue** is disabled when there are no eligible courses to configure.
 
 Every listed course starts checked. An unchecked course is left out of the run's
 `course_ids`, field courses included. The API reads an empty list as "all
@@ -901,6 +901,8 @@ Manual creation and document import both save new curricula as **Active**. Exist
 ## Curriculum document import
 
 Implemented from [curriculum_document_import_plan](curriculum_document_import_plan.md). Routes: `GET/PUT /api/curriculum-import-settings`, `POST /api/curriculum-imports/validate`, `POST /api/curriculum-imports`, all behind `capability:curriculum.manage`; the UI is `/{secretary|director|program_head}/curriculum/import`.
+
+- Leaving the import page with an unsaved draft prompts the reviewer to discard it or keep editing.
 
 - The curriculum uploader reads PDFs with selectable text and Excel workbooks (.xlsx) in the browser. The limits are 10 MiB per file, 50 pages per PDF, and 5,000 rows per table. The server receives the reviewed JSON draft and a client-declared SHA-256, not the file, so it validates domain integrity but cannot re-prove the draft against the source.
 - An import creates a **new, active** curriculum in the importer's department. Program Heads import only into their own program. Section assignment is a separate action.

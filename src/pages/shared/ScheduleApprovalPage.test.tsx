@@ -410,7 +410,8 @@ describe('ScheduleApprovalPage', () => {
     });
   });
 
-  it('hides the Modified badge on the VPAA Schedule Approved tab', async () => {
+  it('keeps the VPAA Schedule Approved tab view-only and hides the Modified badge', async () => {
+    mocks.user = { role: 'vpaa', department_id: undefined };
     route({ queue: payload('approved', 'faculty_assignment', 'modified') });
     render(<MemoryRouter><ScheduleApprovalPage stage="vpaa" /></MemoryRouter>);
 
@@ -418,6 +419,7 @@ describe('ScheduleApprovalPage', () => {
     const table = within(await screen.findByRole('table', { name: 'Schedule submissions' }));
     expect(await table.findByRole('button', { name: 'View' })).toBeTruthy();
     expect(table.queryByText('Modified')).toBeNull();
+    expect(table.queryByRole('link', { name: 'Modify Schedule' })).toBeNull();
   });
 
   it('says so when the queue fails to load instead of showing an empty queue', async () => {

@@ -102,7 +102,7 @@ type GenerationRunContextValue = GenerationRunSnapshot & {
   hasUnreviewedResult: boolean;
   elapsedMs: number;
   workerStalled: boolean;
-  start: (payload: unknown, meta: GenerationRunMeta) => Promise<void>;
+  start: (payload: unknown, meta: GenerationRunMeta) => Promise<{ scopeChangedMessage: string } | undefined>;
   markReviewed: () => void;
   clear: () => void;
   cancel: () => Promise<void>;
@@ -237,8 +237,16 @@ export function GenerationRunProvider({
         if (requestIdRef.current !== requestId) return;
         const apiError = error as {
           message?: string;
-          response?: { status?: number; data?: { message?: string } };
+          response?: { status?: number; data?: { message?: string; generation_scope?: GenerationScope } };
         };
+        if (apiError.response?.status === 409 && apiError.response.data?.generation_scope) {
+          persistRunId(null);
+          setReviewed(true);
+          setSnapshot(idleSnapshot);
+          return {
+            scopeChangedMessage: apiError.response.data.message ?? "The timetable changed. Review the updated course list.",
+          };
+        }
         setSnapshot((current) => ({
           ...current,
           status: "failed",
