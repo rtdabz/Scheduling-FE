@@ -106,6 +106,15 @@ const TABS: { kind: ReportKind; label: string; description: string; icon: typeof
   },
 ];
 
+const scopeReportData = (kind: ReportKind, data: ReportData): ReportData => {
+  if (kind !== 'schedule') return data;
+  const sectionIds = new Set(data.sections.map((section) => section.id));
+  return {
+    ...data,
+    schedules: data.schedules.filter((schedule) => sectionIds.has(schedule.sectionId)),
+  };
+};
+
 const rowsFor = (department: ReportDepartment, kind: ReportKind): ReportRow[] => {
   const readiness = (item: ReportDepartment | ReportDepartment['programs'][number]) => {
     const count = kind === 'schedule' ? item.complete_section_count
@@ -635,7 +644,8 @@ export default function Reports() {
           try {
             const updated = await fetchReportData(openPreview.row.departmentId, openPreview.row.programId, semesterId);
             if (id !== loadId.current) return;
-            setDetailData(current => current === openPreview ? { ...openPreview, data: updated, generatedAt: new Date() } : current);
+            const scoped = scopeReportData(openPreview.kind, updated);
+            setDetailData(current => current === openPreview ? { ...openPreview, data: scoped, generatedAt: new Date() } : current);
           } catch {
             if (id !== loadId.current) return;
             setDetailData(current => current === openPreview ? null : current);
@@ -779,7 +789,7 @@ export default function Reports() {
     try {
       const data = await fetchReportData(row.departmentId, row.programId, selectedTerm.id);
       if (id !== loadId.current) return;
-      setDetailData({ row, kind, data, generatedAt: new Date() });
+      setDetailData({ row, kind, data: scopeReportData(kind, data), generatedAt: new Date() });
       recordActivity(row, kind, data, 'viewed');
     } catch {
       if (id === loadId.current) toast.error('Could Not Open Report', 'The report data could not be loaded.');

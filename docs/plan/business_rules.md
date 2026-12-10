@@ -124,6 +124,8 @@ Reports previews and exports use the selected semester for counts, meeting rows,
 and shared-instructor program membership. The Reports API accepts
 `semester_id=active` for live reads and a numeric semester ID for a saved period.
 Calls that omit the semester filter retain their all-period reporting scope.
+The Department Schedule preview, totals, and PDF use the approved sections in
+the selected scope. Teaching Load includes eligible assignments across departments.
 
 Archived semesters remain reportable by ID when their approved schedules are
 retained. Schedule History is the source for schedules that survive only in
@@ -341,6 +343,11 @@ The submission review distinguishes unchanged timetables being resubmitted from
 protected sections outside the current revision. Fully plotted editable drafts do
 not require a separate Mark Done step. A server rejection keeps the review open
 and refreshes section readiness without changing workflow statuses.
+
+Courses with active sections under review are protected from academic and
+scheduling edits. Recall or return pending schedules before changing the course.
+The Dean and VPAA approval steps also check course hours against the saved
+submission when that snapshot contains the hours.
 
 ## Course teaching assignment
 

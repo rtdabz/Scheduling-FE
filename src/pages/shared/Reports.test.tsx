@@ -5,6 +5,7 @@ import { LIVE_UPDATE_EVENT } from '../../lib/liveUpdates';
 import Reports from './Reports';
 import { fetchReportData, fetchReportsOverview, type ReportsOverview } from '../../lib/reports';
 import { mapInitialData } from '../ClassSchedules/SchedulerPanel/hooks/initialDataMapper';
+import type { ScheduleItem } from '../ClassSchedules/SchedulerPanel/types';
 import { buildRoomUtilizationPdf } from '../../lib/roomUtilizationPdf';
 import api from '../../lib/api';
 import type { PdfDelivery } from '../../lib/pdfPreview';
@@ -16,8 +17,16 @@ vi.mock('../../lib/reports', async (importOriginal) => ({
   fetchReportsOverview: vi.fn(),
   fetchReportData: vi.fn(),
 }));
-vi.mock('../ClassSchedules/SchedulerPanel/PrintSchedule', () => ({ default: () => <div>Schedule PDF opened</div> }));
-vi.mock('../ClassSchedules/SchedulerPanel/TeachingLoad', () => ({ default: () => <div>Teaching load PDF opened</div> }));
+vi.mock('../ClassSchedules/SchedulerPanel/PrintSchedule', () => ({
+  default: ({ allSchedules }: { allSchedules: ScheduleItem[] }) => (
+    <div data-meetings={allSchedules.map((schedule) => schedule.id).join(',')}>Schedule PDF opened</div>
+  ),
+}));
+vi.mock('../ClassSchedules/SchedulerPanel/TeachingLoad', () => ({
+  default: ({ allSchedules }: { allSchedules: ScheduleItem[] }) => (
+    <div data-meetings={allSchedules.map((schedule) => schedule.id).join(',')}>Teaching load PDF opened</div>
+  ),
+}));
 const { pdfPreview } = vi.hoisted(() => ({
   pdfPreview: { show: vi.fn(async (): Promise<PdfDelivery | null> => 'preview'), close: vi.fn() },
 }));
@@ -27,7 +36,7 @@ vi.mock('../../lib/roomUtilizationPdf', () => ({
   getRoomUtilizationPdfFilename: () => 'room.pdf',
 }));
 
-const currentTerm = { id: 5, academic_year: '2026-2027', semester: '1st', is_active: true };
+const currentTerm = { id: 5, academic_year: '2026-2027', semester: '1st' as const, is_active: true };
 const pastTerm = { id: 4, academic_year: '2025-2026', semester: '2nd', is_active: false };
 
 const overview: ReportsOverview = {
@@ -174,7 +183,10 @@ describe('Reports directory', () => {
       id, room_code: `LAB-${id}`, building: 'Main', department_id: 1, room_type: 'laboratory' as const, status: 'available' as const,
     }));
     const data = mapInitialData({
-      active_semester: { ...currentTerm, semester: '1st' }, rooms, faculties: [], sections: [], departments: [], users: [],
+      active_semester: currentTerm, rooms, faculties: [], departments: [], users: [],
+      sections: ids.map((id) => ({
+        id, section_name: `Section ${id}`, year_level: 1, semester: '1st', semester_id: currentTerm.id, department_id: 1,
+      })),
       schedules: ids.map((id) => ({
         id, semester_id: currentTerm.id, department_id: 1, course_id: id, section_id: id, room_id: id, faculty_id: null,
         day: 'Monday', start_time: '07:00:00', end_time: '09:00:00', status: 'approved', mode: 'on-site',
@@ -232,9 +244,13 @@ describe('Reports directory', () => {
 
   it('changes department schedule details by summary card', async () => {
     const data = mapInitialData({
-      active_semester: null, rooms: [], faculties: [], sections: [], departments: [], users: [],
+      active_semester: currentTerm, rooms: [], faculties: [], departments: [], users: [],
+      sections: [
+        { id: 1, section_name: 'BSIT 1A', year_level: 1, semester: '1st', semester_id: currentTerm.id, department_id: 1 },
+        { id: 2, section_name: 'BSCS 2B', year_level: 2, semester: '1st', semester_id: currentTerm.id, department_id: 1 },
+      ],
       schedules: [{
-        id: 1, semester_id: 1, department_id: 1, course_id: 10, section_id: 1, room_id: 1, faculty_id: 1,
+        id: 1, semester_id: currentTerm.id, department_id: 1, course_id: 10, section_id: 1, room_id: 1, faculty_id: 1,
         day: 'Monday', start_time: '07:00:00', end_time: '09:00:00', status: 'approved', mode: 'on-site',
       }],
     }, { isVpaa: true });
@@ -242,8 +258,9 @@ describe('Reports directory', () => {
     data.schedules = [
       { ...meeting, id: '1', sectionName: 'BSIT 1A', courseCode: 'IT 101', facultyName: 'Alice Santos', roomName: 'SCI-101', day: 'Monday' },
       { ...meeting, id: '2', sectionName: 'BSIT 1A', courseCode: 'IT 102', facultyName: 'Alice Santos', roomName: 'SCI-101', day: 'Wednesday' },
-      { ...meeting, id: '3', sectionName: 'BSCS 2B', courseCode: 'CS 201', facultyName: 'Bob Cruz', roomName: 'LAB-201', day: 'Tuesday' },
+      { ...meeting, id: '3', sectionId: '2', sectionName: 'BSCS 2B', courseCode: 'CS 201', facultyName: 'Bob Cruz', roomName: 'LAB-201', day: 'Tuesday' },
       { ...meeting, id: '4', sectionName: '', courseCode: 'GEN 100', facultyName: null, roomName: '', day: 'Friday' },
+      { ...meeting, id: '5', sectionId: '3', departmentId: 2, sectionName: 'BSN 1A', courseCode: 'NUR 101', facultyName: 'Alice Santos', roomName: 'NUR-101', day: 'Thursday' },
     ];
     vi.mocked(fetchReportData).mockResolvedValue(data);
     render(<Reports />);
@@ -291,6 +308,15 @@ describe('Reports directory', () => {
     expect(scheduleTable.id).toBe('department-schedule-table');
     expect(within(scheduleTable).getAllByRole('row')).toHaveLength(5);
     expect(within(scheduleTable).getByRole('columnheader', { name: 'Course Code & Title' })).toBeTruthy();
+    expect(within(scheduleTable).queryByRole('cell', { name: 'BSN 1A' })).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: /Generate PDF/ }));
+    expect((await screen.findByText('Schedule PDF opened')).getAttribute('data-meetings')).toBe('1,2,3,4');
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Teaching Load/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview: CIT Instructors Load' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Generate PDF/ }));
+    expect((await screen.findByText('Teaching load PDF opened')).getAttribute('data-meetings')).toBe('1,2,3,4,5');
   });
 
   it('changes teaching load details by summary card with deload-aware overload and average ordering', async () => {
