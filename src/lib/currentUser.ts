@@ -1,3 +1,4 @@
+import { AUTH_TOKEN_KEY, AUTH_USER_KEY, readAuthToken } from './authStorage';
 import api from './api';
 import type { StoredUser } from './storedUser';
 
@@ -8,7 +9,7 @@ let last: { token: string; user: StoredUser; at: number } | null = null;
 
 const currentToken = (): string => {
   try {
-    return localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+    return readAuthToken() || '';
   } catch {
     return '';
   }
@@ -28,8 +29,8 @@ export const fetchCurrentUser = <T = StoredUser>(options: { force?: boolean; aft
     inFlight = api.get<StoredUser>('/me')
       .then(({ data }) => {
         try {
-          const storage = localStorage.getItem('token') ? localStorage : sessionStorage;
-          storage.setItem('user', JSON.stringify(data));
+          const storage = localStorage.getItem(AUTH_TOKEN_KEY) ? localStorage : sessionStorage;
+          storage.setItem(AUTH_USER_KEY, JSON.stringify(data));
         } catch {
         }
         last = { token, user: data, at: Date.now() };

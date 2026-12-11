@@ -4,6 +4,7 @@ import Modal from '../ui/Modal';
 import { ModalButton } from '../ui/ModalForm';
 import { useIdleSession } from '../../hooks/useIdleSession';
 import { logoutCurrentSession } from '../../lib/authSession';
+import { IS_DEMO, SESSION_ENTRY_URL } from '../../lib/demoAccess';
 import {
   IDLE_TIMEOUT_MS,
   SESSION_ENDED_EVENT,
@@ -75,8 +76,8 @@ export default function SessionTimeoutGuard() {
       closeOnEscape={false}
       closeOnOverlayClick={false}
       footer={
-        <ModalButton ref={backToLogin} variant="primary" className="w-full" onClick={() => window.location.assign('/login')}>
-          Back to Login
+        <ModalButton ref={backToLogin} variant="primary" className="w-full" onClick={() => window.location.assign(SESSION_ENTRY_URL)}>
+          {IS_DEMO ? 'Back to Demo access' : 'Back to Login'}
         </ModalButton>
       }
     >
@@ -87,7 +88,7 @@ export default function SessionTimeoutGuard() {
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-bold uppercase text-amber-700">{eyebrow}</p>
           <p id="session-timeout-description" className="mt-2 text-sm leading-6 text-slate-600">
-            {body} Please sign in again.
+            {body} {IS_DEMO ? 'Please open a new demo session.' : 'Please sign in again.'}
           </p>
         </div>
       </div>

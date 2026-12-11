@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { scopeDemoKey } from '../../../../lib/demoAccess';
 import api from "../../../../lib/api";
 import { getConnectionStatus } from "../../../../lib/connectionStatus";
 import type { ApiScheduleRecord } from "../types";
@@ -95,7 +96,7 @@ const isActiveStatus = (status: GenerationRunStatus) =>
   status === "queued" || status === "running";
 
 const storageKeyFor = (departmentId: number | null, semesterId: number | null) =>
-  `wicars.generation-run.${departmentId ?? "none"}.${semesterId ?? "none"}`;
+  scopeDemoKey(`wicars.generation-run.${departmentId ?? "none"}.${semesterId ?? "none"}`);
 
 type GenerationRunContextValue = GenerationRunSnapshot & {
   isActive: boolean;

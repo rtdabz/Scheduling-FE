@@ -1,3 +1,4 @@
+import { AUTH_USER_KEY, readAuthToken } from './lib/authStorage';
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
@@ -16,7 +17,7 @@ import { ARCHIVE_MODULES } from './pages/vpaa/archive/archiveTypes';
 import ArchiveRedirect from './pages/vpaa/archive/ArchiveRedirect';
 import InstructorAssignmentRedirect from './pages/ClassSchedules/InstructorAssignmentRedirect';
 import { dashboardPathForRole } from './lib/roles';
-import { DEMO_PATH, IS_DEMO } from './lib/demoAccess';
+import { DEMO_BASENAME, DEMO_PATH, DEMO_PICKER_ROUTE, IS_DEMO } from './lib/demoAccess';
 
 const Dashboard = lazyPage(() => import('./pages/Dashboard'));
 const ScheduleApprovalPage = lazyPage(() => import('./pages/shared/ScheduleApprovalPage'));
@@ -123,7 +124,7 @@ const getDashboardPath = (role: string): string => dashboardPathForRole(role);
 const DashboardRoute = () => <ActiveSemesterWorkspace><Dashboard role={getDashboardRole()} /></ActiveSemesterWorkspace>;
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  const token = readAuthToken();
   if (!token) return <Navigate to="/login" replace />;
   return <>{children}</>;
 };
@@ -213,7 +214,7 @@ const RoleRoute = ({
 };
 
 const PublicRoute = ({ children }: { children: React.ReactNode }) => {
-  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  const token = readAuthToken();
   if (token) return <Navigate to={getDashboardPath(getStoredRole())} replace />;
   return <>{children}</>;
 };
@@ -230,6 +231,7 @@ const LANDING_PAGE_ENABLED = true;
 
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
 const DemoAccessPage = lazy(() => import('./pages/DemoAccessPage'));
+const demoPicker = <Suspense fallback={null}><DemoAccessPage /></Suspense>;
 
 /**
  * The public landing page. Password reset, account invitation and Google sign-in links from the
@@ -237,7 +239,7 @@ const DemoAccessPage = lazy(() => import('./pages/DemoAccessPage'));
  */
 const LandingRoute = () => {
   const { search } = useLocation();
-  if (!LANDING_PAGE_ENABLED) return IS_DEMO ? <Navigate to={DEMO_PATH} replace /> : <PublicRoute><LoginPage /></PublicRoute>;
+  if (!LANDING_PAGE_ENABLED) return IS_DEMO ? <Navigate to={DEMO_PICKER_ROUTE} replace /> : <PublicRoute><LoginPage /></PublicRoute>;
   const params = new URLSearchParams(search);
   if (SIGN_IN_PARAMS.some((name) => params.has(name))) return <Navigate to={`/login${search}`} replace />;
   return <Suspense fallback={null}><LandingPage /></Suspense>;
@@ -245,10 +247,10 @@ const LandingRoute = () => {
 
 export default function App() {
   useEffect(() => {
-    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    const token = readAuthToken();
     if (!token) return;
 
-    const storedUser = localStorage.getItem('user') || sessionStorage.getItem('user');
+    const storedUser = localStorage.getItem(AUTH_USER_KEY) || sessionStorage.getItem(AUTH_USER_KEY);
     if (storedUser) return;
 
     fetchCurrentUser()
@@ -287,9 +289,9 @@ const departmentOfficeRoutes = (base: '/secretary' | '/director') => [
 
 const appRouter = createBrowserRouter(createRoutesFromElements(
       <>
-          <Route path="/" element={<LandingRoute />} />
-          <Route path="/login" element={IS_DEMO ? <Navigate to={DEMO_PATH} replace /> : <PublicRoute><LoginPage /></PublicRoute>} />
-          <Route path={DEMO_PATH} element={IS_DEMO ? <Suspense fallback={null}><DemoAccessPage /></Suspense> : <Navigate to="/" replace />} />
+          <Route path="/" element={DEMO_BASENAME ? demoPicker : <LandingRoute />} />
+          <Route path="/login" element={IS_DEMO ? <Navigate to={DEMO_PICKER_ROUTE} replace /> : <PublicRoute><LoginPage /></PublicRoute>} />
+          <Route path={DEMO_PATH} element={IS_DEMO && !DEMO_BASENAME ? demoPicker : <Navigate to="/" replace />} />
         
           <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
             <Route path="/dashboard" element={<DashboardRoute />} />
@@ -370,4 +372,4 @@ const appRouter = createBrowserRouter(createRoutesFromElements(
 
           <Route path="*" element={<Navigate to="/" replace />} />
       </>
-));
+), { basename: DEMO_BASENAME });

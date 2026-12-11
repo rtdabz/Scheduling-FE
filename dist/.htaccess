@@ -1,6 +1,14 @@
 # Used only when the built UI (dist/) is served by Apache; other servers ignore
 # this file. See docs/performance.md for the equivalent nginx settings.
 
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # The SPA handles the demo picker and workspace URLs. The demo API is mounted at /demo-api.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^demo(?:/.*)?$ index.html [L]
+</IfModule>
+
 # Apache doesn't know .mjs and serves it as text/plain, which browsers refuse
 # to run as a module script. The pdf.js worker (curriculum import) ships as .mjs.
 <IfModule mod_mime.c>

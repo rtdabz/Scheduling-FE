@@ -1,5 +1,6 @@
 import { usePeriodConfirmation } from "../../../../hooks/usePeriodConfirmation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { scopeDemoKey } from '../../../../lib/demoAccess';
 import {
   ArrowLeft,
   ArrowRight,
@@ -209,7 +210,7 @@ const defaultSetupDraft: SetupDraft = {
   excludedCourseIds: [],
 };
 const courseDefaultsStorageKey = (departmentId: string | number | null | undefined) =>
-  `wicars.generator-course-defaults.v1.${departmentId ?? "none"}`;
+  scopeDemoKey(`wicars.generator-course-defaults.v1.${departmentId ?? "none"}`);
 const readSavedCourseDefaults = (key: string): CourseDefaults => {
   try {
     const saved = window.localStorage.getItem(key);
@@ -339,7 +340,7 @@ function GenerateScheduleWizard({
 
   const storageKey = useMemo(
     () =>
-      `wicars.year-level-wizard.${storageVersion}.${departmentId ?? "none"}.${activeSemester?.id ?? "none"}`,
+      scopeDemoKey(`wicars.year-level-wizard.${storageVersion}.${departmentId ?? "none"}.${activeSemester?.id ?? "none"}`),
     [activeSemester?.id, departmentId],
   );
   const defaultsStorageKey = courseDefaultsStorageKey(departmentId);

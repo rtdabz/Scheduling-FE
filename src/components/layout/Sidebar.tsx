@@ -1,3 +1,4 @@
+import { AUTH_USER_KEY } from '../../lib/authStorage';
 import { useEffect, useState } from 'react';
 import type { NavSection, NavItem } from '../../navigation/types';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -71,7 +72,7 @@ function ApprovalCountBadge({ count }: { count: number }) {
 }
 
 const getStoredUser = (): StoredUser | null => {
-  const userJson = localStorage.getItem('user') || sessionStorage.getItem('user');
+  const userJson = localStorage.getItem(AUTH_USER_KEY) || sessionStorage.getItem(AUTH_USER_KEY);
   if (!userJson) return null;
 
   try {

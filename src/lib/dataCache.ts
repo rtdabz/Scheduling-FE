@@ -1,4 +1,5 @@
 import { reportShowingSavedData } from './connectionStatus';
+import { scopeDemoKey } from './demoAccess';
 import { isSessionEndedError } from './sessionEnded';
 
 const isUnansweredRequest = (error: unknown): boolean => {
@@ -21,7 +22,8 @@ interface CacheEntry<T> {
 
 const dataCache = new Map<string, CacheEntry<unknown>>();
 const pendingRequests = new Map<string, Promise<unknown>>();
-const STORAGE_PREFIX = 'wicars:data-cache:v6:';
+const STORAGE_FAMILY = scopeDemoKey('wicars:data-cache:');
+const STORAGE_PREFIX = `${STORAGE_FAMILY}v6:`;
 const CACHE_TTL_MS = 30 * 1000;
 /** Most keys kept at once; the least recently used are dropped first. */
 export const CACHE_MAX_ENTRIES = 150;
@@ -50,7 +52,7 @@ const touch = (key: string): void => {
 
 try {
   Object.keys(sessionStorage).forEach((key) => {
-    if (key.startsWith('wicars:data-cache:') && !key.startsWith(STORAGE_PREFIX)) {
+    if (key.startsWith(STORAGE_FAMILY) && !key.startsWith(STORAGE_PREFIX)) {
       sessionStorage.removeItem(key);
     } else if (key.startsWith(STORAGE_PREFIX)) {
       recency.set(key.slice(STORAGE_PREFIX.length), true);
@@ -286,7 +288,7 @@ export const clearDataCache = (): void => {
   }
   try {
     Object.keys(sessionStorage)
-      .filter((key) => key.startsWith('wicars:data-cache:'))
+      .filter((key) => key.startsWith(STORAGE_FAMILY))
       .forEach((key) => sessionStorage.removeItem(key));
   } catch {
   }

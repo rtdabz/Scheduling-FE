@@ -1,17 +1,19 @@
+import { readAuthToken } from '../../lib/authStorage';
 import { useEffect, useState } from 'react';
 import { TriangleAlert, X } from 'lucide-react';
+import { scopeDemoKey } from '../../lib/demoAccess';
 import type { StoredUser } from '../../lib/storedUser';
 import { isDepartmentOfficeRole } from '../../lib/roles';
 
 /** How long the banner stays up after a login before closing itself. */
 export const DEPARTMENT_SETUP_BANNER_MS = 10_000;
-const SEEN_KEY = 'wicars:department-setup-banner-seen';
+const SEEN_KEY = scopeDemoKey('wicars:department-setup-banner-seen');
 
 // The banner is shown once per login: we remember the token it was shown for, so a page
 // refresh keeps it closed while a fresh login (new token) shows it again.
 const currentToken = (): string => {
   try {
-    return localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+    return readAuthToken() || '';
   } catch {
     return '';
   }

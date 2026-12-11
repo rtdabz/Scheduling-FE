@@ -1,8 +1,9 @@
 import api from './api';
+import { scopeDemoKey } from './demoAccess';
 import { formatPhilippineDate } from './philippineTime';
 
 export const RELEASES_API = '/system-releases';
-export const RELEASE_CHECK_KEY = 'wicars:check-release-notes';
+export const RELEASE_CHECK_KEY = scopeDemoKey('wicars:check-release-notes');
 export const SYSTEM_UPDATE_TITLE = 'TCCSched system update';
 
 export const releaseCategoryLabels = {

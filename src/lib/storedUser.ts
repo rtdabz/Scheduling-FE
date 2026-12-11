@@ -1,3 +1,4 @@
+import { AUTH_USER_KEY } from './authStorage';
 export interface StoredUser {
   id?: number;
   name?: string;
@@ -28,7 +29,7 @@ export interface StoredUser {
 
 const readRawStoredUser = (): string | null => {
   try {
-    return localStorage.getItem("user") || sessionStorage.getItem("user");
+    return localStorage.getItem(AUTH_USER_KEY) || sessionStorage.getItem(AUTH_USER_KEY);
   } catch {
     return null;
   }

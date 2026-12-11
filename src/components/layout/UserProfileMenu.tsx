@@ -1,3 +1,4 @@
+import { AUTH_USER_KEY } from '../../lib/authStorage';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ChevronDown, ChevronRight, LogOut, Settings } from 'lucide-react';
@@ -16,7 +17,7 @@ export default function UserProfileMenu() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [user, setUser] = useState<StoredUser | null>(() => {
-    const raw = localStorage.getItem('user') || sessionStorage.getItem('user');
+    const raw = localStorage.getItem(AUTH_USER_KEY) || sessionStorage.getItem(AUTH_USER_KEY);
     try { return raw ? JSON.parse(raw) as StoredUser : null; } catch { return null; }
   });
   const [open, setOpen] = useState(false);
@@ -47,9 +48,9 @@ export default function UserProfileMenu() {
     forgetCurrentUser();
     setUser((prev) => ({ ...prev, ...saved }));
     for (const storage of [localStorage, sessionStorage]) {
-      const raw = storage.getItem('user');
+      const raw = storage.getItem(AUTH_USER_KEY);
       if (!raw) continue;
-      try { storage.setItem('user', JSON.stringify({ ...JSON.parse(raw), ...saved })); } catch { }
+      try { storage.setItem(AUTH_USER_KEY, JSON.stringify({ ...JSON.parse(raw), ...saved })); } catch { }
     }
   };
 

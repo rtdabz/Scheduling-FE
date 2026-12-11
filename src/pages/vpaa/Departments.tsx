@@ -1,3 +1,4 @@
+import { AUTH_USER_KEY } from '../../lib/authStorage';
 import { useActiveSemesterCacheSuffix } from '../../hooks/useActiveSemester';
 import { formatPhilippineDate } from '../../lib/philippineTime';
 
@@ -259,7 +260,7 @@ const officeHolder = (department: ApiDepartment) =>
 
 export default function Departments() {
   const { toast, confirm } = useToast();
-  const userJson = localStorage.getItem('user') || sessionStorage.getItem('user');
+  const userJson = localStorage.getItem(AUTH_USER_KEY) || sessionStorage.getItem(AUTH_USER_KEY);
   const user = userJson ? JSON.parse(userJson) : null;
   const userRole = user?.role?.toLowerCase() ?? '';
   const isVpaa = userRole === 'vpaa';

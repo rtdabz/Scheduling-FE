@@ -1,7 +1,8 @@
 import axios, { type AxiosRequestConfig } from 'axios';
+import { clearStoredAuth, readAuthToken } from './authStorage';
 import { reportNoResponse, reportResponse, resetConnectionStatus } from './connectionStatus';
 import { clearDataCache } from './dataCache';
-import { DEMO_SESSION_PATH } from './demoAccess';
+import { DEMO_API_BASE_URL, DEMO_SESSION_PATH, DEMO_WORKSPACES_PATH, SESSION_ENTRY_URL } from './demoAccess';
 import {
     IDEMPOTENCY_HEADER,
     claimIdempotencyKey,
@@ -27,9 +28,10 @@ const READ_TIMEOUT_MS = 30000;
 const WRITE_TIMEOUT_MS = 60000;
 
 const api = axios.create({
-    baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+    baseURL: DEMO_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || '/api',
     timeout: READ_TIMEOUT_MS,
     withCredentials: false,
+    withXSRFToken: DEMO_API_BASE_URL ? false : undefined,
     headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -76,7 +78,7 @@ api.interceptors.request.use((config) => {
         return config;
     }
 
-    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    const token = config.url === DEMO_WORKSPACES_PATH ? null : readAuthToken();
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
     }
@@ -119,20 +121,18 @@ api.interceptors.response.use(
             return Promise.reject(sessionEndedError(error.config));
         }
 
-        if (error.response?.status === 401 && requestUrl !== '/login' && requestUrl !== '/logout' && requestUrl !== DEMO_SESSION_PATH) {
+        if (error.response?.status === 401 && requestUrl !== '/login' && requestUrl !== '/logout' &&
+            requestUrl !== DEMO_SESSION_PATH && requestUrl !== DEMO_WORKSPACES_PATH) {
             beginLogout();
             cancelPendingRequests();
             disconnectLiveUpdates();
             clearDataCache();
             clearLastActivity();
-            localStorage.removeItem('token');
-            localStorage.removeItem('user');
-            sessionStorage.removeItem('token');
-            sessionStorage.removeItem('user');
+            clearStoredAuth();
 
             const reason = error.response.data?.reason === 'session_replaced' ? 'replaced' : 'expired';
             if (!announceSessionEnded(reason)) {
-                window.location.href = '/login';
+                window.location.href = SESSION_ENTRY_URL;
             }
             return Promise.reject(sessionEndedError(error.config));
         }

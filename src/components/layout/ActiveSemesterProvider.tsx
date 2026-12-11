@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActiveSemesterContext, type ActiveSemester, type ActiveSemesterState } from '../../hooks/useActiveSemester';
 import api from '../../lib/api';
 import { clearDataCache } from '../../lib/dataCache';
+import { scopeDemoKey } from '../../lib/demoAccess';
 import { LIVE_UPDATE_EVENT, type LiveUpdateDetail } from '../../lib/liveUpdates';
 
 const PERIOD_CHECK_INTERVAL_MS = 60_000;
@@ -24,7 +25,7 @@ export default function ActiveSemesterProvider({ userId, children }: { userId?: 
   useEffect(() => {
     if (!userId) return;
 
-    const storageKey = `wicars:last-active-semester:${userId}`;
+    const storageKey = scopeDemoKey(`wicars:last-active-semester:${userId}`);
     let semester = readSavedPeriod(storageKey);
     let scope = new AbortController();
     let request: AbortController | undefined;

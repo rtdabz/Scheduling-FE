@@ -1,3 +1,4 @@
+import { readAuthToken } from '../../../../lib/authStorage';
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import api from "../../../../lib/api";
@@ -219,7 +220,7 @@ export function useServerDraft<T>(endpoint: string, params: Record<string, numbe
       const currentParams = paramsRef.current;
       const pending = pendingRef.current;
       if (!currentParams || !pending || pending.revision <= savedRevisionRef.current) return;
-      const token = localStorage.getItem("token") || sessionStorage.getItem("token");
+      const token = readAuthToken();
       const base = String(api.defaults.baseURL ?? "/api").replace(/\/$/, "");
       try {
         void fetch(`${base}${endpoint}`, {

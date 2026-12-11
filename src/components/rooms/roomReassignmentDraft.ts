@@ -1,3 +1,4 @@
+import { scopeDemoKey } from '../../lib/demoAccess';
 import type { RecoveryPlan, RecoveryRoom, RecoverySchedule } from '../../lib/roomRecovery';
 
 export interface RoomReassignmentDraft {
@@ -14,7 +15,7 @@ export const emptyRoomReassignmentDraft: RoomReassignmentDraft = {
 
 export function readRoomReassignmentDraft(key: string): RoomReassignmentDraft | null {
   try {
-    const raw = window.sessionStorage.getItem(key);
+    const raw = window.sessionStorage.getItem(scopeDemoKey(key));
     if (!raw) return null;
 
     const draft = JSON.parse(raw) as RoomReassignmentDraft | null;
@@ -28,8 +29,9 @@ export function readRoomReassignmentDraft(key: string): RoomReassignmentDraft | 
 
 export function writeRoomReassignmentDraft(key: string, draft: RoomReassignmentDraft | null) {
   try {
-    if (draft) window.sessionStorage.setItem(key, JSON.stringify(draft));
-    else window.sessionStorage.removeItem(key);
+    const storageKey = scopeDemoKey(key);
+    if (draft) window.sessionStorage.setItem(storageKey, JSON.stringify(draft));
+    else window.sessionStorage.removeItem(storageKey);
   } catch {
     // The workspace still works in memory when browser storage is unavailable.
   }

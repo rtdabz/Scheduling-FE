@@ -1,5 +1,7 @@
+import { readAuthToken } from './authStorage';
 import api from './api';
 import { invalidateCacheGroups, type CacheGroupName } from './cacheGroups';
+import { scopeDemoKey } from './demoAccess';
 import { registerLiveDisconnect, setLiveSocketState } from './liveSocket';
 import type Pusher from 'pusher-js';
 
@@ -136,7 +138,7 @@ export const startLiveUpdates = (userId: number): Promise<void> => {
   document.addEventListener('visibilitychange', onVisibilityChange);
   if (typeof BroadcastChannel !== 'undefined') {
     try {
-      localChannel = new BroadcastChannel(`wicars:live:${userId}`);
+      localChannel = new BroadcastChannel(scopeDemoKey(`wicars:live:${userId}`));
       localChannel.onmessage = ({ data }) => {
         if (Array.isArray(data)) queueLiveTopics(data.filter(isShareableTopic));
       };
@@ -186,7 +188,7 @@ export const startLiveUpdates = (userId: number): Promise<void> => {
 
       const userChannel = pusher.subscribe(`private-App.Models.User.${userId}`);
       userChannel.bind('session.replaced', (payload: { token_id?: unknown }) => {
-        const token = localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+        const token = readAuthToken() || '';
         if (token.split('|')[0] !== String(payload?.token_id)) {
           api.get('/me').catch(() => undefined);
         }

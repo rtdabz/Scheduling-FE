@@ -53,7 +53,7 @@ function AccessLinks({ className }: { className: string }) {
         </Link>
       )}
       {DEMO_ACCESS_URL && (
-        <Link to={DEMO_ACCESS_URL} className={`landing-button-primary border-transparent ${linkClassName}`}>
+        <Link to={DEMO_ACCESS_URL} reloadDocument className={`landing-button-primary border-transparent ${linkClassName}`}>
           Demo access
         </Link>
       )}
