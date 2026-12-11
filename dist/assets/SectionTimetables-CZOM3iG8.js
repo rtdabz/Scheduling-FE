@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimetables-CaY8wtbi.js";export{e as default};

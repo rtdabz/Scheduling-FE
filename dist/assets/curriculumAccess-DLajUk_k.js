@@ -1,1 +1,0 @@
-import{gt as e,xt as t,yt as n}from"./index-DT-d3d5o.js";function r(r){let i=e();return!i||!r||!n(`curriculum.manage`)||i.role!==`vpaa`&&i.department_id!=null&&i.department_id!==r.department_id||!t(r.program_id,i)?!1:i.role!==`program_head`||i.program_id!=null&&i.program_id===r.program_id}export{r as t};
