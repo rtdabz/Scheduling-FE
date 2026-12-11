@@ -416,6 +416,7 @@ export default function DemoAccessPage() {
                           <option key={item.id} value={item.id}>
                             {item.name}
                             {item.program ? ` · ${item.program.code}` : ''}
+                            {item.program?.major ? ` (${item.program.major})` : ''}
                           </option>
                         ))}
                       </select>
