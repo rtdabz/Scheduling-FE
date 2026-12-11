@@ -1,6 +1,7 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { reportNoResponse, reportResponse, resetConnectionStatus } from './connectionStatus';
 import { clearDataCache } from './dataCache';
+import { DEMO_SESSION_PATH } from './demoAccess';
 import {
     IDEMPOTENCY_HEADER,
     claimIdempotencyKey,
@@ -69,7 +70,7 @@ export const cancelPendingRequests = (): void => {
 api.interceptors.request.use((config) => {
     config.startedAt = Date.now();
 
-    if (config.url === '/login' || config.url === '/auth/google/exchange') {
+    if (config.url === '/login' || config.url === '/auth/google/exchange' || config.url === DEMO_SESSION_PATH) {
         loggingOut = false;
         clearSessionEnded();
         return config;
@@ -118,7 +119,7 @@ api.interceptors.response.use(
             return Promise.reject(sessionEndedError(error.config));
         }
 
-        if (error.response?.status === 401 && requestUrl !== '/login' && requestUrl !== '/logout') {
+        if (error.response?.status === 401 && requestUrl !== '/login' && requestUrl !== '/logout' && requestUrl !== DEMO_SESSION_PATH) {
             beginLogout();
             cancelPendingRequests();
             disconnectLiveUpdates();

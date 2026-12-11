@@ -16,6 +16,7 @@ import { ARCHIVE_MODULES } from './pages/vpaa/archive/archiveTypes';
 import ArchiveRedirect from './pages/vpaa/archive/ArchiveRedirect';
 import InstructorAssignmentRedirect from './pages/ClassSchedules/InstructorAssignmentRedirect';
 import { dashboardPathForRole } from './lib/roles';
+import { DEMO_PATH, IS_DEMO } from './lib/demoAccess';
 
 const Dashboard = lazyPage(() => import('./pages/Dashboard'));
 const ScheduleApprovalPage = lazyPage(() => import('./pages/shared/ScheduleApprovalPage'));
@@ -228,6 +229,7 @@ const SIGN_IN_PARAMS = ['reset_token', 'google_code', 'google_state', 'google_er
 const LANDING_PAGE_ENABLED = true;
 
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
+const DemoAccessPage = lazy(() => import('./pages/DemoAccessPage'));
 
 /**
  * The public landing page. Password reset, account invitation and Google sign-in links from the
@@ -235,7 +237,7 @@ const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
  */
 const LandingRoute = () => {
   const { search } = useLocation();
-  if (!LANDING_PAGE_ENABLED) return <PublicRoute><LoginPage /></PublicRoute>;
+  if (!LANDING_PAGE_ENABLED) return IS_DEMO ? <Navigate to={DEMO_PATH} replace /> : <PublicRoute><LoginPage /></PublicRoute>;
   const params = new URLSearchParams(search);
   if (SIGN_IN_PARAMS.some((name) => params.has(name))) return <Navigate to={`/login${search}`} replace />;
   return <Suspense fallback={null}><LandingPage /></Suspense>;
@@ -286,7 +288,8 @@ const departmentOfficeRoutes = (base: '/secretary' | '/director') => [
 const appRouter = createBrowserRouter(createRoutesFromElements(
       <>
           <Route path="/" element={<LandingRoute />} />
-          <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
+          <Route path="/login" element={IS_DEMO ? <Navigate to={DEMO_PATH} replace /> : <PublicRoute><LoginPage /></PublicRoute>} />
+          <Route path={DEMO_PATH} element={IS_DEMO ? <Suspense fallback={null}><DemoAccessPage /></Suspense> : <Navigate to="/" replace />} />
         
           <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
             <Route path="/dashboard" element={<DashboardRoute />} />

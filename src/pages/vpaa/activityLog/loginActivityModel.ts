@@ -85,7 +85,12 @@ const FAILURE_REASONS: Record<string, string> = {
 
 export const failureReason = (reason: string | null) => (reason ? FAILURE_REASONS[reason] ?? reason.replace(/_/g, ' ') : null);
 
-export const methodLabel = (method: string | null) => (method === 'google' ? 'Google sign-in' : method === 'password' ? 'Username and password' : 'Unknown method');
+export const methodLabel = (method: string | null) => {
+  if (method === 'google') return 'Google sign-in';
+  if (method === 'password') return 'Username and password';
+  if (method === 'demo') return 'Demo access';
+  return 'Unknown method';
+};
 
 export const loginUserName = (entry: LoginEntry) =>
   entry.user?.name ?? (entry.user ? `User #${entry.user.id}` : 'Unknown account');

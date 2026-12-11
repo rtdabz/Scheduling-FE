@@ -4,11 +4,11 @@ import { ArrowRight, Check, ExternalLink, LogIn, Mail, Menu, X } from 'lucide-re
 import Modal from '../../components/ui/Modal';
 import logo from '../../assets/logo.jpg';
 import campusBg from '../../assets/campus-bg.webp';
+import { DEMO_ACCESS_URL, DEMO_PATH, PRIMARY_LOGIN_URL } from '../../lib/demoAccess';
 import {
   ABOUT_POINTS,
   ADVISER,
   FEATURES,
-  LOGIN_PATH,
   MENTOR,
   NAV_LINKS,
   ROLES,
@@ -34,13 +34,30 @@ const NAV_SECTION_IDS = NAV_LINKS.map((link) => link.href.slice(1));
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.(REDUCED_MOTION_QUERY).matches;
 
-/** Primary call to action. Always routes to the existing sign-in page. */
 function GetStartedButton({ className = '' }: { className?: string }) {
   return (
-    <Link to={LOGIN_PATH} className={`landing-button landing-button-primary ${className}`}>
+    <Link to={PRIMARY_LOGIN_URL || DEMO_PATH} className={`landing-button landing-button-primary ${className}`}>
       Get Started
       <ArrowRight className="h-4 w-4" aria-hidden="true" />
     </Link>
+  );
+}
+
+function AccessLinks({ className }: { className: string }) {
+  const linkClassName = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-bold transition-colors';
+  return (
+    <div className={className}>
+      {PRIMARY_LOGIN_URL && (
+        <Link to={PRIMARY_LOGIN_URL} className={`landing-button-secondary landing-login ${linkClassName}`}>
+          <LogIn className="h-4 w-4" aria-hidden="true" /> Login
+        </Link>
+      )}
+      {DEMO_ACCESS_URL && (
+        <Link to={DEMO_ACCESS_URL} className={`landing-button-primary border-transparent ${linkClassName}`}>
+          Demo access
+        </Link>
+      )}
+    </div>
   );
 }
 
@@ -171,9 +188,7 @@ function NavBar() {
         </ul>
 
         <div className="flex items-center gap-2">
-          <Link to={LOGIN_PATH} className="landing-button-secondary landing-login hidden min-h-11 items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-bold transition-colors sm:inline-flex">
-            <LogIn className="h-4 w-4" aria-hidden="true" /> Login
-          </Link>
+          <AccessLinks className="hidden items-center gap-2 sm:flex" />
           <button
             ref={menuButtonRef}
             type="button"
@@ -204,9 +219,7 @@ function NavBar() {
             </li>
           ))}
         </ul>
-        <Link to={LOGIN_PATH} className="landing-button-secondary landing-login mt-3 flex min-h-11 items-center justify-center gap-2 rounded-lg border text-sm font-bold transition-colors sm:hidden">
-          <LogIn className="h-4 w-4" aria-hidden="true" /> Login
-        </Link>
+        <AccessLinks className="mt-3 grid auto-cols-fr grid-flow-col gap-2 sm:hidden" />
       </nav>
     </header>
   );
@@ -624,7 +637,7 @@ function Footer() {
         <div>
           <h2 className="landing-kicker">Access</h2>
           <ul className="mt-2 text-[15px]">
-            <li><Link to={LOGIN_PATH} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 rounded font-semibold text-white"><LogIn className="h-4 w-4" aria-hidden="true" /> Login</Link></li>
+            {PRIMARY_LOGIN_URL && <li><Link to={PRIMARY_LOGIN_URL} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 rounded font-semibold text-white"><LogIn className="h-4 w-4" aria-hidden="true" /> Login</Link></li>}
             {SUPPORT_EMAIL && (
               <li>
                 <a href={`mailto:${SUPPORT_EMAIL}`} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 break-all rounded hover:text-white">

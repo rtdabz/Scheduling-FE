@@ -1,7 +1,12 @@
 import api, { beginLogout, cancelPendingRequests } from './api';
 import { clearDataCache } from './dataCache';
 import { disconnectLiveUpdates } from './liveSocket';
-import { clearLastActivity } from './sessionTimeout';
+import { clearLastActivity, writeLastActivity } from './sessionTimeout';
+
+export interface SignInResponse {
+  token: string;
+  user: { role: string };
+}
 
 const clearStoredSession = (): void => {
   disconnectLiveUpdates();
@@ -11,6 +16,14 @@ const clearStoredSession = (): void => {
   localStorage.removeItem('user');
   sessionStorage.removeItem('token');
   sessionStorage.removeItem('user');
+};
+
+export const storeSignInSession = (response: SignInResponse, rememberMe = false): void => {
+  clearStoredSession();
+  const storage = rememberMe ? localStorage : sessionStorage;
+  storage.setItem('token', response.token);
+  storage.setItem('user', JSON.stringify(response.user));
+  writeLastActivity(Date.now());
 };
 
 export const logoutCurrentSession = (): void => {

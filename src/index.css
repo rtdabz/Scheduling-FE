@@ -75,6 +75,10 @@
   h1, h2, h3 {
     font-family: 'Playfair Display', Georgia, serif;
   }
+
+  .demo-access, .demo-access :is(h1, h2, h3) {
+    font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+  }
 }
 
 *,

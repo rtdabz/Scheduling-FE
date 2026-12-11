@@ -28,9 +28,6 @@ const screenshot = (name: string): string | null => {
   return match ? match[1] : null;
 };
 
-/** The one sign-in route. Every Get Started and Login link points here. */
-export const LOGIN_PATH = '/login';
-
 export const NAV_LINKS = [
   { href: '#home', label: 'Home' },
   { href: '#features', label: 'Features' },

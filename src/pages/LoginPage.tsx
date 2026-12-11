@@ -2,16 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, Lock, Eye, EyeOff, KeyRound } from 'lucide-react';
 import logo from '../assets/logo.jpg';
-import campusBg from '../assets/campus-bg.webp';
 import loginPattern from '../assets/login-pattern.jpg';
 import googleLogo from '../assets/google-logo.svg';
+import BackToLandingLink from '../components/layout/BackToLandingLink';
+import CampusSignInBackdrop from '../components/layout/CampusSignInBackdrop';
 import { useToast } from '../context/ToastContext';
 import Modal from '../components/ui/Modal';
 import { ModalButton, ModalField } from '../components/ui/ModalForm';
 import { modalBody, modalControl } from '../components/ui/modalStyles';
 import api from '../lib/api';
-import { clearDataCache } from '../lib/dataCache';
-import { writeLastActivity } from '../lib/sessionTimeout';
+import { storeSignInSession, type SignInResponse } from '../lib/authSession';
 import { AxiosError } from 'axios';
 import { dashboardPathForRole, isAccountRole, roleLabel } from '../lib/roles';
 import { captureDeviceLocation, settleWithin, type DeviceLocationPayload } from '../lib/deviceLocation';
@@ -19,13 +19,6 @@ import { RELEASE_CHECK_KEY } from '../lib/systemReleases';
 
 /** Longest a sign-in waits for a device fix that is still pending at submit. */
 const LOCATION_WAIT_MS = 2500;
-
-interface LoginResponse {
-  token: string;
-  user: {
-    role: string;
-  };
-}
 
 interface ApiErrorResponse {
   message?: string;
@@ -70,22 +63,14 @@ export default function LoginPage() {
     setResetMismatch(false);
   };
 
-  const navigateAfterLogin = (user: LoginResponse['user']) => {
+  const navigateAfterLogin = (user: SignInResponse['user']) => {
     const toastId = toast.success('Login Successful', `Welcome back ${isAccountRole(user.role) ? roleLabel(user.role) : 'User'}!`);
     sessionStorage.setItem(RELEASE_CHECK_KEY, toastId);
     navigate(dashboardPathForRole(user.role));
   };
 
-  const storeLogin = (response: LoginResponse) => {
-    clearDataCache();
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    sessionStorage.removeItem('token');
-    sessionStorage.removeItem('user');
-    const storage = rememberMe ? localStorage : sessionStorage;
-    storage.setItem('token', response.token);
-    storage.setItem('user', JSON.stringify(response.user));
-    writeLastActivity(Date.now());
+  const storeLogin = (response: SignInResponse) => {
+    storeSignInSession(response, rememberMe);
     navigateAfterLogin(response.user);
   };
 
@@ -100,7 +85,7 @@ export default function LoginPage() {
     if (googleCode && googleState && expectedGoogleState && googleState === expectedGoogleState) {
       // Returning from Google: attach a fix only if location was already granted (no prompt here).
       settleWithin(captureDeviceLocation({ allowPrompt: false }), LOCATION_WAIT_MS)
-        .then(deviceLocation => api.post<LoginResponse>('/auth/google/exchange', {
+        .then(deviceLocation => api.post<SignInResponse>('/auth/google/exchange', {
           code: googleCode, state: googleState, ...(deviceLocation ? { device_location: deviceLocation } : {}),
         }))
         .then(({ data }) => storeLogin(data))
@@ -120,7 +105,7 @@ export default function LoginPage() {
       startLocation();
       const deviceLocation = await settleWithin(pendingLocation.current!, LOCATION_WAIT_MS);
       pendingLocation.current = null; // A retry takes a fresh fix.
-      const res = await api.post<LoginResponse>('/login', {
+      const res = await api.post<SignInResponse>('/login', {
         username: username.trim(), password, ...(deviceLocation ? { device_location: deviceLocation } : {}),
       });
       storeLogin(res.data);
@@ -188,16 +173,10 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex w-full relative font-sans">
+      <BackToLandingLink className="absolute left-6 top-6 z-30 text-primary md:text-white" />
+
       <div className="hidden md:flex flex-1 relative bg-[#4e0a10] overflow-hidden items-center justify-center p-12">
-        <div className="absolute inset-0 z-0">
-          <img
-            src={campusBg}
-            alt="Tagoloan Community College Campus"
-            className="w-full h-full object-cover opacity-45 filter contrast-105 saturate-110 object-center"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#36060b] via-[#4e0a10]/75 to-[#5A1220]/65 mix-blend-multiply" />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/55" />
-        </div>
+        <CampusSignInBackdrop alt="Tagoloan Community College Campus" className="z-0" />
 
         <div className="relative z-20 flex flex-col items-center text-center max-w-lg">
           <img src={logo} alt="TCC Logo" className="w-28 h-28 object-contain rounded-full mb-6 shadow-2xl ring-4 ring-[#C9952A]/40 bg-white/10 p-1 backdrop-blur-xs" />
@@ -208,7 +187,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="flex-1 flex items-center justify-center p-6 relative overflow-hidden bg-white">
+      <div className="flex-1 flex items-center justify-center p-6 pt-20 md:pt-6 relative overflow-hidden bg-white">
         <img
           src={loginPattern}
           alt=""

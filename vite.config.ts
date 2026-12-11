@@ -5,6 +5,10 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const hmrHost = env.VITE_HMR_HOST
+  if (mode === 'demo' && !env.VITE_API_BASE_URL) {
+    throw new Error('Set VITE_API_BASE_URL to the demo API before starting WICARS in demo mode.')
+  }
+  const apiTarget = mode === 'demo' ? env.VITE_API_BASE_URL : 'http://127.0.0.1:8000'
 
   return {
     plugins: [react()],
@@ -38,15 +42,15 @@ export default defineConfig(({ mode }) => {
         host: hmrHost,
         clientPort: 443,
       } : undefined,
-      proxy: {
+      proxy: /^https?:\/\//.test(apiTarget) ? {
         '/api': {
-          target: 'http://127.0.0.1:8000',
+          target: new URL(apiTarget).origin,
           changeOrigin: true,
           // Forward the browser's IP (X-Forwarded-For) so Laravel sees the real client when
           // TRUSTED_PROXIES includes 127.0.0.1 — e.g. when testing through a public tunnel.
           xfwd: true,
         },
-      },
+      } : undefined,
     },
   }
 })
