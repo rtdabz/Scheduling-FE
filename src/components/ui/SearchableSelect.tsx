@@ -38,6 +38,7 @@ export default function SearchableSelect({
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
 
@@ -73,6 +74,7 @@ export default function SearchableSelect({
 
   const choose = (option: SearchableSelectOption) => {
     onChange(option.value);
+    triggerRef.current?.focus();
     setOpen(false);
   };
 
@@ -89,6 +91,7 @@ export default function SearchableSelect({
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      triggerRef.current?.focus();
       setOpen(false);
     }
   };
@@ -96,6 +99,8 @@ export default function SearchableSelect({
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={triggerRef}
+        data-repeatable-click
         type="button"
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : openList())}
@@ -113,7 +118,7 @@ export default function SearchableSelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 z-20 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+        <div className="form-reveal absolute left-0 right-0 z-20 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
           <div className="relative border-b border-gray-100">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input

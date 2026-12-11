@@ -34,10 +34,10 @@ const NAV_SECTION_IDS = NAV_LINKS.map((link) => link.href.slice(1));
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.(REDUCED_MOTION_QUERY).matches;
 
-function GetStartedButton({ className = '' }: { className?: string }) {
+function WorkspaceButton({ className = '' }: { className?: string }) {
   return (
     <Link to={PRIMARY_LOGIN_URL || DEMO_PATH} className={`landing-button landing-button-primary ${className}`}>
-      Get Started
+      {PRIMARY_LOGIN_URL ? 'Staff sign in' : 'Open demo workspace'}
       <ArrowRight className="h-4 w-4" aria-hidden="true" />
     </Link>
   );
@@ -49,7 +49,7 @@ function AccessLinks({ className }: { className: string }) {
     <div className={className}>
       {PRIMARY_LOGIN_URL && (
         <Link to={PRIMARY_LOGIN_URL} className={`landing-button-secondary landing-login ${linkClassName}`}>
-          <LogIn className="h-4 w-4" aria-hidden="true" /> Login
+          <LogIn className="h-4 w-4" aria-hidden="true" /> Sign in
         </Link>
       )}
       {DEMO_ACCESS_URL && (
@@ -74,7 +74,7 @@ function SectionHeading({ id, eyebrow, title, description }: { id: string; eyebr
 /** A screenshot framed as a browser window. */
 function BrowserFrame({ name, view, hero = false }: { name: string; view: ScreenshotView; hero?: boolean }) {
   return (
-    <figure className={`landing-frame min-w-0 overflow-hidden rounded-xl border border-border bg-white${hero ? ' landing-hero-float' : ''}`}>
+    <figure className="landing-frame min-w-0 overflow-hidden rounded-xl border border-border bg-white">
       <div aria-hidden="true" className="relative flex items-center justify-center border-b border-border bg-parchment px-12 py-2">
         <div className="absolute left-3 flex gap-1">
           <span className="h-1.5 w-1.5 rounded-full bg-border" />
@@ -229,7 +229,7 @@ function NavBar() {
 function CampusBackdrop({ priority = false }: { priority?: boolean }) {
   return (
     <div className="absolute inset-0" aria-hidden="true">
-      <div className={`absolute inset-0${priority ? ' landing-hero-parallax' : ''}`}>
+      <div className="absolute inset-0">
         <img
           src={campusBg}
           alt=""
@@ -237,7 +237,7 @@ function CampusBackdrop({ priority = false }: { priority?: boolean }) {
           fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
           data-landing-reveal={priority ? undefined : 'photo'}
-          className={`h-full w-full object-cover object-center opacity-40${priority ? ' landing-hero-photo' : ''}`}
+          className="h-full w-full object-cover object-center opacity-40"
         />
       </div>
       <div className="absolute inset-0 bg-gradient-to-b from-[#240409]/50 to-[#240409]/85" />
@@ -253,16 +253,16 @@ function Hero() {
         <div className="mx-auto w-full max-w-xl text-center lg:mx-0 lg:text-left">
           <p className="landing-hero-enter landing-kicker">Tagoloan Community College</p>
           <h1 id="hero-title" className="landing-hero-title mt-4 font-display font-bold text-white">
-            <span className="landing-hero-enter block" style={stagger(1)}>Simpler Academic Scheduling.</span>{' '}
-            <span className="landing-hero-enter block text-[color:var(--landing-amber)]" style={stagger(2)}>Better Campus Coordination.</span>
+            <span className="landing-hero-enter block" style={stagger(1)}>Smarter Academic Scheduling.</span>{' '}
+            <span className="landing-hero-enter block text-[color:var(--landing-amber)]" style={stagger(2)}>Fewer Conflicts.</span>
           </h1>
           <p className="landing-hero-enter landing-copy mx-auto mt-5 max-w-[45ch] sm:text-lg lg:mx-0" style={stagger(3)}>
-            TCCSched helps Tagoloan Community College plan class schedules, detect conflicts, and review scheduling recommendations in one centralized platform.
+            Coordinate academic schedules, manage room assignments, monitor teaching loads, and review department submissions in one centralized workspace.
           </p>
           <div className="landing-hero-enter mx-auto mt-7 flex max-w-sm flex-col items-center gap-3 sm:max-w-none sm:flex-row sm:justify-center lg:justify-start" style={stagger(4)}>
-            <GetStartedButton className="w-full sm:w-auto" />
+            <WorkspaceButton className="w-full sm:w-auto" />
             <a href="#showcase" className="landing-button landing-button-secondary w-full sm:w-auto">
-              View Product Tour
+              View product tour
             </a>
           </div>
         </div>
@@ -540,7 +540,7 @@ function TeamProfileModal({ member, onClose }: { member: TeamMember | null; onCl
       closeLabel="Close profile"
       headerClassName="bg-[#5A1220]"
       titleClassName="font-display text-xl font-bold leading-tight text-white"
-      className={`my-auto transition-[opacity,transform] duration-150 ease-out ${closing ? 'scale-[0.97] opacity-0' : 'motion-safe:animate-modalIn'}`}
+      className={`my-auto ${closing ? 'landing-profile-closing' : ''}`}
       bodyClassName="overscroll-y-contain"
     >
       <div className="space-y-5 p-5 empty:hidden sm:p-6">
@@ -605,7 +605,7 @@ function FinalCta() {
         <h2 id="cta-title" data-landing-reveal className="landing-title mx-auto max-w-3xl text-white">Ready to Simplify Academic Scheduling?</h2>
         <p data-landing-reveal style={stagger(1)} className="landing-copy mx-auto mt-4 max-w-[48ch] sm:text-lg">Organize class schedules, identify conflicts, and streamline academic coordination with TCCSched.</p>
         <div data-landing-reveal style={stagger(3)}>
-          <GetStartedButton className="mt-7 w-full max-w-sm sm:w-auto" />
+          <WorkspaceButton className="mt-7 w-full max-w-sm sm:w-auto" />
           <p className="mt-4 text-sm">For authorized Tagoloan Community College personnel.</p>
         </div>
       </div>
@@ -637,7 +637,7 @@ function Footer() {
         <div>
           <h2 className="landing-kicker">Access</h2>
           <ul className="mt-2 text-[15px]">
-            {PRIMARY_LOGIN_URL && <li><Link to={PRIMARY_LOGIN_URL} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 rounded font-semibold text-white"><LogIn className="h-4 w-4" aria-hidden="true" /> Login</Link></li>}
+            {PRIMARY_LOGIN_URL && <li><Link to={PRIMARY_LOGIN_URL} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 rounded font-semibold text-white"><LogIn className="h-4 w-4" aria-hidden="true" /> Sign in</Link></li>}
             {SUPPORT_EMAIL && (
               <li>
                 <a href={`mailto:${SUPPORT_EMAIL}`} className="landing-footer-link inline-flex min-h-8 items-center gap-1.5 break-all rounded hover:text-white">

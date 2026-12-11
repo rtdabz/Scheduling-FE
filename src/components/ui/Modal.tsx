@@ -163,7 +163,7 @@ export default function Modal({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto bg-slate-950/45 p-2 animate-in fade-in duration-200 sm:items-center sm:p-4 ${workflow ? 'scheduler-dialog-overlay' : ''}`}
+      className={`fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto bg-slate-950/45 p-2 animate-overlayIn sm:items-center sm:p-4 ${workflow ? 'scheduler-dialog-overlay' : ''}`}
       onMouseDown={handleOverlayClick}
       role="presentation"
     >
@@ -172,7 +172,7 @@ export default function Modal({
         id={id}
         tabIndex={-1}
         onKeyDown={keepFocusInside}
-        className={`relative flex max-h-[calc(100dvh-1rem)] w-full ${sizeClasses[size]} flex-col overflow-hidden rounded-xl bg-[#F7F4F0] shadow-2xl outline-none animate-in zoom-in-95 duration-200 sm:max-h-[calc(100vh-2rem)] ${workflow ? 'scheduler-dialog' : ''} ${className}`}
+        className={`relative flex max-h-[calc(100dvh-1rem)] w-full ${sizeClasses[size]} flex-col overflow-hidden rounded-xl bg-[#F7F4F0] shadow-2xl outline-none form-reveal sm:max-h-[calc(100vh-2rem)] ${workflow ? 'scheduler-dialog' : ''} ${className}`}
         role={role}
         inert={inert || undefined}
         aria-hidden={inert || undefined}

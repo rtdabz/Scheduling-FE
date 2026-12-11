@@ -41,7 +41,7 @@ Measured in code (class counts across `src/`) and in a headless browser at the s
 
 ### Typography
 
-Font family (corrected 2026-11-18): DM Sans for body text, Playfair Display for `h1`–`h3` (`font-display`),
+At the November 2026 baseline, the application used DM Sans for body text, Playfair Display for `h1`–`h3` (`font-display`),
 set in `index.css` and `tailwind.config.js`. The sizes were not consistent:
 
 | # | Finding | Count |
@@ -75,12 +75,13 @@ Ordered by how much breaks for the user, then by how many screens one change rep
 
 ## 4. Typography scale
 
-DM Sans for body, Playfair Display for headings. Use only these sizes. They are existing Tailwind utilities, so no new
-class names are needed.
+Use DM Sans for interface text and Playfair Display for display headings. Commit `129bf0a` defines the body and h1 through h3 stacks in `src/index.css`, maps the sans and display utilities in `tailwind.config.js`, and requests both families in `index.html`. The original font files are also present in `public/fonts/`. The repository's [VPAA Dashboard screenshot](../src/assets/landing/dashboard-vpaa.webp) shows the serif page title and sans-serif navigation, metrics and timetable. The dashboard explicitly uses the sans utility for its compact timetable heading. Commit `e61820b` added a separate demo-page override later.
+
+Apply the dashboard pairing to public pages and authenticated screens. Preserve explicit sans headings for dense panels, and retain the existing size, weight and line-height utilities. PDF exports have separate font registration and layout rules.
 
 | Role | Size / line height | Utility | Weight |
 | --- | --- | --- | --- |
-| Page title (`h1`) | 30 / 36 (24 / 32 on phones), Playfair Display | `text-2xl sm:text-3xl` | bold |
+| Page title (`h1`) | 30 / 36 (24 / 32 on phones) | `text-2xl sm:text-3xl` | bold |
 | Dialog title | 18 / 28 | `text-lg` | bold |
 | Section title (`h2`) | 16 / 24 | `text-base` | semibold |
 | Card or panel title (`h3`, dashboard panels) | 14 / 20 | `text-sm` | semibold |
@@ -155,7 +156,7 @@ Results are in section 7.
 Not covered: pages with real data (see section 6), dialogs opened from each page, and the 768–1023px tablet range.
 
 Note (2026-11-18): the 24px page title recorded above was later changed back to 30px Playfair Display in
-commit 129bf0a (typography cleanup). That is the current, intended size; section 4 now reflects it.
+commit 129bf0a (typography cleanup). Section 4 lists the current size and typeface.
 
 ## 8. System-wide responsive audit (2026-11-18)
 

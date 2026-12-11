@@ -30,7 +30,7 @@ export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg';
 /** Shared by every button: layout, focus ring, press feedback and a disabled state that never looks active. */
 const BASE =
   'inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap border font-semibold ' +
-  'transition-[background-color,border-color,color,box-shadow] duration-150 ' +
+  'transition-[background-color,border-color,color,box-shadow] motion-safe:duration-[var(--motion-control)] motion-reduce:transition-none ' +
   'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C9952A] focus-visible:ring-offset-2 ' +
   'disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none';
 
@@ -54,7 +54,7 @@ export const NEUTRAL_TINT_COLORS =
 
 export const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    'border-[#4e0a10] bg-[#4e0a10] text-white shadow-sm hover:border-[#640d14] hover:bg-[#640d14] active:border-[#34070a] active:bg-[#34070a]',
+    'border-[var(--btn-primary)] bg-[var(--btn-primary)] text-white shadow-sm hover:border-[#640d14] hover:bg-[#640d14] active:border-[#34070a] active:bg-[#34070a]',
   secondary:
     'border-slate-300 bg-white text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-100 active:bg-slate-200',
   danger:

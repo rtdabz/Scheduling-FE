@@ -17,7 +17,7 @@
 }
 
 @keyframes landing-rise {
-  from { opacity: var(--landing-reveal-opacity, 0.35); translate: 0 var(--landing-reveal-distance); }
+  from { opacity: var(--landing-reveal-opacity, 0.7); translate: 0 var(--landing-reveal-distance); }
   to { opacity: 1; translate: none; }
 }
 
@@ -29,21 +29,6 @@
 @keyframes landing-nav-in {
   from { opacity: 0.82; translate: 0 -6px; }
   to { opacity: 1; translate: none; }
-}
-
-@keyframes landing-hero-zoom {
-  from { scale: 1.065; }
-  to { scale: 1.035; }
-}
-
-@keyframes landing-hero-scroll {
-  from { translate: none; }
-  to { translate: 0 9px; }
-}
-
-@keyframes landing-preview-drift {
-  0%, 100% { translate: none; }
-  50% { translate: 0 -4px; }
 }
 
 @keyframes landing-tour-slide {
@@ -68,14 +53,14 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .landing-page {
-    --landing-ease: cubic-bezier(0.2, 0.72, 0.24, 1);
+    --landing-ease: var(--motion-ease);
     --landing-stagger: 24ms;
     --landing-reveal-distance: 10px;
-    --landing-feedback: 220ms;
+    --landing-feedback: var(--motion-control);
   }
 
   :is([data-landing-revealed=''], .landing-hero-enter) {
-    animation: landing-rise 540ms var(--landing-ease) backwards;
+    animation: landing-rise var(--motion-reveal) var(--landing-ease) backwards;
     animation-delay: min(calc(var(--landing-order, 0) * var(--landing-stagger)), 260ms);
   }
 
@@ -84,23 +69,17 @@
   }
 
   [data-landing-reveal='photo'][data-landing-revealed=''] {
-    animation: landing-photo-fade 700ms ease-out;
+    animation: landing-photo-fade var(--motion-reveal) ease-out;
   }
 
   .landing-hero-enter {
     --landing-reveal-distance: 12px;
-    animation-duration: 580ms;
-    animation-delay: calc(var(--landing-order, 0) * 90ms);
-  }
-
-  /* The photograph moves independently from the contrast overlay. */
-  .landing-hero-photo {
-    scale: 1.035;
-    animation: landing-hero-zoom 1250ms var(--landing-ease);
+    animation-duration: var(--motion-reveal);
+    animation-delay: calc(var(--landing-order, 0) * 32ms);
   }
 
   .landing-nav-header {
-    animation: landing-nav-in 420ms var(--landing-ease);
+    animation: landing-nav-in var(--motion-selection) var(--landing-ease);
     transition: background-color var(--landing-feedback) ease-out;
   }
 
@@ -110,27 +89,27 @@
 
   .landing-tour-copy {
     --landing-reveal-distance: 5px;
-    animation: landing-rise 380ms var(--landing-ease);
+    animation: landing-rise var(--motion-selection) var(--landing-ease);
   }
 
   .landing-tour-image[data-landing-image-ready] {
-    animation: landing-tour-slide 520ms var(--landing-ease);
+    animation: landing-tour-slide var(--motion-reveal) var(--landing-ease);
   }
 
   [data-landing-reveal='line'][data-landing-revealed=''] {
     --landing-line-start: scaleX(0);
     transform-origin: left center;
-    animation: landing-line-in 640ms var(--landing-ease) 90ms backwards;
+    animation: landing-line-in var(--motion-reveal) var(--landing-ease) 90ms backwards;
   }
 
   [data-landing-revealed=''] > .landing-step-connector {
     --landing-line-start: scaleY(0);
     transform-origin: center top;
-    animation: landing-line-in 540ms var(--landing-ease) calc(var(--landing-order) * var(--landing-stagger) + 100ms) backwards;
+    animation: landing-line-in var(--motion-reveal) var(--landing-ease) calc(var(--landing-order) * var(--landing-stagger) + 100ms) backwards;
   }
 
   [data-landing-revealed=''] > .landing-step-number {
-    animation: landing-number-in 420ms var(--landing-ease) calc(var(--landing-order) * var(--landing-stagger) + 40ms) backwards;
+    animation: landing-number-in var(--motion-selection) var(--landing-ease) calc(var(--landing-order) * var(--landing-stagger) + 40ms) backwards;
   }
 
   .landing-lift,
@@ -161,20 +140,8 @@
 
   @media (min-width: 1024px) and (pointer: fine) {
     .landing-page {
-      --landing-stagger: 42ms;
-      --landing-reveal-distance: 14px;
-    }
-
-    .landing-hero-float {
-      animation: landing-preview-drift 3500ms ease-in-out 860ms;
-    }
-
-    @supports (animation-timeline: scroll(root block)) {
-      .landing-hero-parallax {
-        animation: landing-hero-scroll linear both;
-        animation-timeline: scroll(root block);
-        animation-range: 0px 650px;
-      }
+      --landing-stagger: 30ms;
+      --landing-reveal-distance: 10px;
     }
   }
 
@@ -223,5 +190,21 @@
   .landing-page *::before,
   .landing-page *::after {
     transition-duration: 0s !important;
+  }
+}
+
+@keyframes landing-profile-out {
+  to { opacity: 0; transform: scale(0.97); }
+}
+
+/* The dialog is portaled to the body. Override the shared entrance during exit. */
+.form-reveal.landing-profile-closing {
+  animation: landing-profile-out 150ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .form-reveal.landing-profile-closing {
+    animation: none;
+    opacity: 0;
   }
 }

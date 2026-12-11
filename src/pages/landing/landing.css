@@ -1,7 +1,7 @@
 .landing-page {
-  --landing-maroon: #5a1220;
+  --landing-maroon: var(--brand-maroon);
   --landing-maroon-deep: #36060b;
-  --landing-amber: #f5a623;
+  --landing-amber: var(--brand-amber);
   --landing-amber-ink: #815311;
   --landing-copy: #64564f;
   --landing-on-dark: #f2e3d7;

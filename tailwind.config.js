@@ -19,8 +19,9 @@ export default {
         '2xl': '1824px',
       },
       fontFamily: {
-        display: ['"Playfair Display"', 'Georgia', 'serif'],
-        sans: ['"DM Sans"', 'system-ui', 'sans-serif'],
+        serif: ['var(--font-display)'],
+        display: ['var(--font-display)'],
+        sans: ['var(--font-ui)'],
       },
       colors: {
         primary: {

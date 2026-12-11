@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   Building2,
   CalendarDays,
@@ -12,20 +11,19 @@ import {
 import { isAxiosError } from 'axios';
 import { useNavigate } from 'react-router-dom';
 import logo from '../assets/logo.jpg';
+import BackToLandingLink from '../components/layout/BackToLandingLink';
 import CampusSignInBackdrop from '../components/layout/CampusSignInBackdrop';
 import api from '../lib/api';
 import { storeSignInSession, type SignInResponse } from '../lib/authSession';
 import {
   DEMO_SESSION_PATH,
   DEMO_WORKSPACES_PATH,
-  PRIMARY_LANDING_URL,
   PRIMARY_LOGIN_URL,
 } from '../lib/demoAccess';
 import { ROLE_LABELS, dashboardPathForRole, isAccountRole, type AccountRole } from '../lib/roles';
 
 interface DemoAccount {
   id: number;
-  name: string;
   role: AccountRole;
   department_id: number | null;
   program: { id?: number; code: string; name: string; major?: string } | null;
@@ -91,8 +89,10 @@ function DemoSnapshot({
   const classrooms = scope.reduce((count, item) => count + item.room_counts.lecture, 0);
   const labs = scope.reduce((count, item) => count + item.room_counts.laboratory, 0);
   const totalRooms = classrooms + labs + directory.shared_rooms;
-  const selectedCurriculum = program && department?.curricula?.find(
-    (entry) => entry.program_id === program.id || entry.program_id === null,
+  const curricula = department?.curricula;
+  const selectedCurriculum = program && (
+    curricula?.find((entry) => entry.program_id === program.id) ??
+    curricula?.find((entry) => entry.program_id === null)
   );
 
   const curriculumLabel = department
@@ -207,6 +207,16 @@ export default function DemoAccessPage() {
     (account) => account.department_id === selected?.department_id
   );
 
+  function demoAccountLabel(account: DemoAccount) {
+    const role = ROLE_LABELS[account.role];
+    const scope = account.role !== 'vpaa' && department ? ` (${department.name})` : '';
+    const matchingAccounts = accountOptions.filter(
+      (option) => option.program?.code === account.program?.code && option.program?.major === account.program?.major,
+    );
+    const suffix = matchingAccounts.length > 1 ? ` #${account.id}` : '';
+    return `DEMO ${role}${scope}${suffix}`;
+  }
+
   function selectAccount(account?: DemoAccount) {
     if (account) setSelectedId(account.id);
     setAccessError('');
@@ -237,8 +247,9 @@ export default function DemoAccessPage() {
   }
 
   return (
-    <main className="demo-access relative isolate grid min-h-dvh grid-cols-1 place-items-center px-4 py-6 sm:px-6 sm:py-10">
+    <main className="demo-access relative isolate grid min-h-dvh grid-cols-1 place-items-center px-4 pb-6 pt-20 sm:px-6 sm:pb-10">
       <CampusSignInBackdrop className="-z-10" />
+      <BackToLandingLink />
       <section
         aria-labelledby="demo-title"
         style={CARD_SHADOW_STYLE}
@@ -335,6 +346,7 @@ export default function DemoAccessPage() {
             </div>
 
             <ul
+              data-repeatable-click
               aria-labelledby="demo-roles"
               className="mt-3 hidden grid-cols-2 gap-x-6 border-t border-[#EAE3DC] sm:grid"
             >
@@ -435,7 +447,7 @@ export default function DemoAccessPage() {
                       >
                         {accountOptions.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.name}
+                            {demoAccountLabel(item)}
                             {item.program ? ` · ${item.program.code}` : ''}
                             {item.program?.major ? ` (${item.program.major})` : ''}
                           </option>
@@ -447,9 +459,9 @@ export default function DemoAccessPage() {
               )}
 
               {/* Selected user summary */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EAE3DC] bg-white px-3.5 py-2.5">
+              <div role="status" aria-atomic="true" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EAE3DC] bg-white px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <p className="break-words text-sm font-bold text-[#1A1410] sm:truncate">{selected.name}</p>
+                  <p className="break-words text-sm font-bold text-[#1A1410] sm:truncate">{demoAccountLabel(selected)}</p>
                   <p className="mt-0.5 break-words text-xs text-[#7A6E67] sm:truncate">
                     {department?.name ?? 'All demo departments'}
                     {selected.program ? ` · ${selected.program.name}` : ''}
@@ -512,7 +524,7 @@ export default function DemoAccessPage() {
               </>
             ) : (
               <p role="status" className="inline-flex items-center gap-2 text-sm text-[#7A6E67]">
-                <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
+                {!directory && <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />}
                 <span>{directory ? 'No demo workspaces are available.' : 'Loading demo workspaces…'}</span>
               </p>
             )}
@@ -521,17 +533,6 @@ export default function DemoAccessPage() {
 
         {/* Footer */}
         <footer className="mt-6 border-t border-[#EAE3DC] pt-4 text-center text-xs text-[#7A6E67]">
-          {PRIMARY_LANDING_URL && (
-            <div className="mb-2">
-              <a
-                href={PRIMARY_LANDING_URL}
-                className="inline-flex items-center gap-1 font-semibold text-[#5A1220] hover:underline"
-              >
-                <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-                Back to landing page
-              </a>
-            </div>
-          )}
           <p>© {new Date().getFullYear()} TCCSched · Tagoloan Community College</p>
         </footer>
       </section>

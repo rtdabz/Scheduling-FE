@@ -84,7 +84,8 @@ describe('DemoAccessPage', () => {
   it('renders branding, segmented navigation, role grid, and compact demo snapshot', async () => {
     renderPage();
 
-    expect(await screen.findByText('Elena Secretary')).toBeTruthy();
+    expect(await screen.findByText('DEMO Secretary (College of Information Technology)')).toBeTruthy();
+    expect(screen.queryByText('Elena Secretary')).toBeNull();
     expect(screen.getByText('TCCSched')).toBeTruthy();
     expect(screen.getByText('Demo access').getAttribute('aria-current')).toBe('page');
     expect(screen.getByText('Sign in')).toBeTruthy();
@@ -101,19 +102,37 @@ describe('DemoAccessPage', () => {
   it('updates department, account, and snapshot when switching department or role', async () => {
     renderPage();
 
-    await screen.findByText('Elena Secretary');
+    await screen.findByText('DEMO Secretary (College of Information Technology)');
 
     const deptSelect = screen.getByLabelText('Department') as HTMLSelectElement;
     fireEvent.change(deptSelect, { target: { value: '20' } });
 
-    expect(screen.getByText('Marco Secretary')).toBeTruthy();
+    expect(screen.getByText('DEMO Secretary (College of Business Administration)')).toBeTruthy();
     expect(screen.getByText('BSBA 2024 Curriculum')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /VPAA/i }));
 
-    expect(screen.getByText('Victor VPAA')).toBeTruthy();
+    expect(screen.getByText('DEMO VPAA')).toBeTruthy();
     expect(screen.queryByLabelText('Department')).toBeNull();
     expect(screen.getByRole('button', { name: /Continue as VPAA/i })).toBeTruthy();
+  });
+
+  it.each(['secretary', 'program_head', 'dean'])('opens the chosen %s account within one department', async (role) => {
+    const account = DIRECTORY.accounts.find((item) => item.role === role)!;
+    mocks.apiGet.mockResolvedValue({
+      data: { ...DIRECTORY, accounts: [account, { ...account, id: 42, name: 'Second account' }] },
+    });
+    mocks.apiPost.mockRejectedValue(new Error('Offline'));
+    renderPage();
+
+    const select = await screen.findByLabelText('Account');
+    fireEvent.change(select, { target: { value: '42' } });
+    expect(select).toHaveProperty('value', '42');
+    expect(screen.queryByText('Second account')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('DEMO ');
+    fireEvent.click(screen.getByRole('button', { name: /Continue as/ }));
+    await screen.findByRole('alert');
+    expect(mocks.apiPost).toHaveBeenCalledWith('/demo/session', { account_id: 42 });
   });
 
   it('uses the selected available role from the mobile dropdown to open a workspace', async () => {
@@ -132,7 +151,7 @@ describe('DemoAccessPage', () => {
     ]);
 
     fireEvent.change(roleSelect, { target: { value: 'vpaa' } });
-    expect(screen.getByText('Victor VPAA')).toBeTruthy();
+    expect(screen.getByText('DEMO VPAA')).toBeTruthy();
     expect(screen.queryByLabelText('Department')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Continue as VPAA/i }));
@@ -149,7 +168,7 @@ describe('DemoAccessPage', () => {
     });
 
     renderPage();
-    await screen.findByText('Elena Secretary');
+    await screen.findByText('DEMO Secretary (College of Information Technology)');
 
     fireEvent.click(screen.getByRole('button', { name: /Continue as Secretary/i }));
 
@@ -164,7 +183,7 @@ describe('DemoAccessPage', () => {
     mocks.apiPost.mockRejectedValue(new Error('Network error'));
 
     renderPage();
-    await screen.findByText('Elena Secretary');
+    await screen.findByText('DEMO Secretary (College of Information Technology)');
 
     fireEvent.click(screen.getByRole('button', { name: /Continue as Secretary/i }));
 

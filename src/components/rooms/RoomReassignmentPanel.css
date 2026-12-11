@@ -2,13 +2,11 @@
   width: min(99vw, 1800px);
   max-width: 100%;
   max-height: min(93dvh, calc(100dvh - 16px), 950px);
-  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
   transition-property: opacity, transform;
 }
 
 .unresolved-transfers-modal[role='dialog'] {
   max-height: min(88dvh, calc(100dvh - 24px), 800px);
-  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
   transition-property: opacity, transform;
 }
 
@@ -41,16 +39,11 @@
   flex-direction: column;
   padding: 14px 18px 16px;
   color: #0f172a;
-  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.45;
 }
 
-.room-transfer h2,
-.room-transfer h3,
-.room-transfer h4 {
-  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
-}
+.room-transfer :is(h2, h3, h4) { font-family: var(--font-ui); }
 
 .room-transfer p { margin: 0; }
 .room-transfer input[type='checkbox'] {

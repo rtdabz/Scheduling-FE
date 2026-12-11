@@ -173,7 +173,7 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex w-full relative font-sans">
-      <BackToLandingLink className="absolute left-6 top-6 z-30 text-primary md:text-white" />
+      <BackToLandingLink />
 
       <div className="hidden md:flex flex-1 relative bg-[#4e0a10] overflow-hidden items-center justify-center p-12">
         <CampusSignInBackdrop alt="Tagoloan Community College Campus" className="z-0" />

@@ -1,1 +1,0 @@
-import{r as e}from"./rolldown-runtime-BLXQ4ufn.js";import{i as t}from"./react-vendor-4-JgmFxp.js";import{cn as n,ft as r}from"./index-vQ4YaTsj.js";var i=e(t(),1);function a(){let{confirm:e}=n(),{signal:t}=r();return(0,i.useCallback)(n=>e(t?{...n,signal:t}:n),[e,t])}export{a as t};

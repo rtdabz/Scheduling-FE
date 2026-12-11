@@ -4,7 +4,15 @@
 
 @layer base {
   :root {
-    --color-primary:      #4e0a10;
+    --font-ui: 'DM Sans', system-ui, sans-serif;
+    --font-display: 'Playfair Display', Georgia, serif;
+    --brand-maroon: #5A1220;
+    --brand-amber: #F5A623;
+    --motion-control: 160ms;
+    --motion-selection: 240ms;
+    --motion-reveal: 320ms;
+    --motion-ease: cubic-bezier(0.2, 0.72, 0.24, 1);
+    --color-primary:      var(--brand-maroon);
     --color-primary-dark: #3a070c;
     --color-primary-light:#640d14;
     --color-accent:       #C9952A;
@@ -30,7 +38,7 @@
     --btn-h-md:            36px;
     --btn-h-lg:            40px;
     --btn-font-size:       13px;
-    --btn-primary:         #4e0a10;
+    --btn-primary:         var(--brand-maroon);
     --btn-primary-hover:   #640d14;
     --btn-primary-active:  #34070a;
     --btn-secondary-bg:    #FFFFFF;
@@ -56,7 +64,7 @@
   }
 
   html, body {
-    font-family: 'DM Sans', system-ui, sans-serif;
+    font-family: var(--font-ui);
     background-color: var(--color-bg);
     color: var(--color-text);
     -webkit-font-smoothing: antialiased;
@@ -73,11 +81,7 @@
   button, input, select, textarea { max-width: 100%; }
 
   h1, h2, h3 {
-    font-family: 'Playfair Display', Georgia, serif;
-  }
-
-  .demo-access, .demo-access :is(h1, h2, h3) {
-    font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+    font-family: var(--font-display);
   }
 }
 
@@ -370,7 +374,24 @@
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.form-reveal { animation: formReveal 180ms ease-out; }
+.form-reveal { animation: formReveal var(--motion-selection) var(--motion-ease); }
 @media (prefers-reduced-motion: reduce) {
   .form-reveal { animation: none; }
+}
+
+/* An outline remains visible when a surface suppresses Tailwind box shadows. */
+:where(button, a, input, select, textarea, [tabindex])[class*="ring"]:focus-visible {
+  outline: 2px solid currentColor !important;
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer, .animate-pulse, .animate-indeterminate, .wicars-toast .animate-spin,
+  .wicars-toast-progress { animation: none !important; }
+  .wicars-toast-progress { visibility: hidden; }
+}
+
+/* Keep the activity maps' labels and controls in the application typeface. */
+#root .leaflet-container,
+#root .leaflet-container :is(.leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-popup-close-button) {
+  font-family: var(--font-ui);
 }
