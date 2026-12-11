@@ -140,6 +140,8 @@ type SettingsResponse = SchedulingRoomSettings & {
   sunday_class_count?: number;
 };
 
+type GeneratorSettings = SettingsResponse & { savedFieldCourseCodes: string[] };
+
 type ConstraintCourse = { id: number; code: string; name: string };
 type ForcedDayRule = { course_id: number; day: string };
 type ApiViolation = {
@@ -220,20 +222,21 @@ const readSavedCourseDefaults = (key: string): CourseDefaults => {
     return EMPTY_COURSE_DEFAULTS;
   }
 };
-const withoutCourseRules = (settings: SettingsResponse): SettingsResponse => ({
+const initializeRunRules = (settings: SettingsResponse): GeneratorSettings => ({
   ...settings,
   forced_day_rules: [],
   consecutive_day_rules: [],
-  field_course_codes: [],
+  savedFieldCourseCodes: settings.field_course_codes ?? [],
 });
 const keepRunRules = (
-  current: SettingsResponse,
+  current: GeneratorSettings,
   next: SettingsResponse,
-): SettingsResponse => ({
+): GeneratorSettings => ({
   ...next,
   forced_day_rules: current.forced_day_rules ?? [],
   consecutive_day_rules: current.consecutive_day_rules ?? [],
   field_course_codes: current.field_course_codes ?? [],
+  savedFieldCourseCodes: current.savedFieldCourseCodes,
 });
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -283,7 +286,7 @@ function GenerateScheduleWizard({
   const [targetSectionIds, setTargetSectionIds] = useState<string[] | null>(null);
   const [configs, setConfigs] = useState<Record<string, SectionConfig>>({});
   const [setupDraft, setSetupDraft] = useState<SetupDraft>(defaultSetupDraft);
-  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [settings, setSettings] = useState<GeneratorSettings | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [loadingSettings, setLoadingSettings] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -482,9 +485,15 @@ function GenerateScheduleWizard({
 
   const scopedCourses = useMemo(() => {
     const source = curriculumCourses ?? courses;
+    const savedFieldCodes = new Set(settings?.savedFieldCourseCodes ?? []);
 
     // Each course carries the class minutes the year level's curriculum recorded on import.
-    return source.map((course) => placeCourse(course, yearLevelCurriculumId)).filter(
+    return source.map((course): Course => {
+      const placed = placeCourse(course, yearLevelCurriculumId);
+      return placed.roomTypeRequired !== "field" && isConfiguredFieldCourse(placed, savedFieldCodes)
+        ? { ...placed, roomTypeRequired: "field" }
+        : placed;
+    }).filter(
       (course) =>
         Number(course.yearLevel) === yearLevel &&
         (!activeSemester || course.semester === activeSemester.semester) &&
@@ -503,6 +512,7 @@ function GenerateScheduleWizard({
     curriculumCourses,
     departmentId,
     settings?.field_course_codes,
+    settings?.savedFieldCourseCodes,
     yearLevel,
     yearLevelCurriculumId,
   ]);
@@ -867,7 +877,7 @@ function GenerateScheduleWizard({
     let cancelled = false;
     const cached = getCachedData<SettingsResponse>(settingsCacheKey);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Publish the scoped cache before requesting fresh policy.
-    if (cached) setSettings(withoutCourseRules(cached));
+    if (cached) setSettings(initializeRunRules(cached));
     setLoadingSettings(!hasCachedData(settingsCacheKey));
 
     loadCachedData<SettingsResponse>(settingsCacheKey, async () => {
@@ -878,7 +888,7 @@ function GenerateScheduleWizard({
       return response.data;
     })
       .then((data) => {
-        if (!cancelled) setSettings(withoutCourseRules(data));
+        if (!cancelled) setSettings(initializeRunRules(data));
       })
       .catch(() => {
         if (!cancelled && !cached) {
@@ -1490,10 +1500,10 @@ function GenerateScheduleWizard({
       const violations = Array.isArray(apiError.response?.data?.violations)
         ? apiError.response.data.violations
         : [];
-      const summary = violations
+      const messages = violations.map((violation) => violation.message)
+        .filter((message): message is string => Boolean(message));
+      const summary = [...new Set(messages)]
         .slice(0, 3)
-        .map((violation) => violation.message)
-        .filter((message): message is string => Boolean(message))
         .join(" | ");
       const validationSummary = Object.values(
         apiError.response?.data?.errors ?? {},

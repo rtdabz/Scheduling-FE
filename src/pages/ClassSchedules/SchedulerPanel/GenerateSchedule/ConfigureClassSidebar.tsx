@@ -502,8 +502,8 @@ export default function ConfigureClassSidebar({
             {canClassifyAsField && !fieldRequired && meetsInField !== isFieldCourse && (
               <Hint>
                 {meetsInField
-                  ? `Makes ${course.code} a field course for the whole department.`
-                  : `Makes ${course.code} a regular class for the whole department.`}
+                  ? `Uses Field delivery for ${course.code} in this generation.`
+                  : `Uses classroom delivery for ${course.code} in this generation.`}
               </Hint>
             )}
           </>

@@ -10,11 +10,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, type ReactElement } from "react";
 
-const { get, post, scopePost, confirm } = vi.hoisted(() => ({
+const { get, post, scopePost, confirm, toastError } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   scopePost: vi.fn(),
   confirm: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock("../../../../lib/api", () => ({
@@ -34,7 +35,7 @@ vi.mock("../../../../lib/api", () => ({
 vi.mock("../../../../context/ToastContext", () => ({
   useToast: () => ({
     toast: {
-      error: vi.fn(),
+      error: toastError,
       success: vi.fn(),
     },
     confirm,
@@ -124,6 +125,7 @@ const readyScope = {
 
 beforeEach(() => {
   scopePost.mockReset().mockResolvedValue({ data: { generation_scope: readyScope } });
+  toastError.mockClear();
 });
 
 
@@ -693,6 +695,8 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
   });
 
   it.each([false, true])("saves a queued result while the timetable refresh finishes (partial: %s)", async (partial) => {
+    const roomMismatch = (room: string) => `Course PATH FIT 1 requires a 'field' room, but '${room}' is a 'lecture' room.`;
+    let rejectFirstSave = !partial;
     const unplaced = {
       section_id: 10,
       section_name: "BSIT 1A",
@@ -778,6 +782,11 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
         return Promise.resolve({ data: { run_id: "run-1" } });
       }
       if (url === "/schedules/batch") {
+        if (rejectFirstSave) {
+          rejectFirstSave = false;
+          const violations = ["NEE 204", "NB 1", "NEE 204"].map((room) => ({ message: roomMismatch(room) }));
+          return Promise.reject({ response: { status: 422, data: { violations } } });
+        }
         return Promise.resolve({ data: { schedules: [generatedSchedule] } });
       }
       if (url === "/schedule-recommendations/draft-review") {
@@ -836,24 +845,28 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       confirm.mockResolvedValueOnce(true);
     } else {
       expect(document.querySelector('[data-pose="frustrated"]')).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save & View Timetable" }));
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith(
+        "Schedule Conflict", `${roomMismatch("NEE 204")} | ${roomMismatch("NB 1")}`,
+      ));
+      expect(onClose).not.toHaveBeenCalled();
+      onSavingChange.mockClear();
     }
     fireEvent.click(
       screen.getByRole("button", { name: "Save & View Timetable" }),
     );
 
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        "/schedules/batch",
-        expect.objectContaining({
-          operations: [
-            expect.objectContaining({ section_id: 10, course_id: 20 }),
-          ],
-          preserve_existing: true,
-          expected_active_semester_id: 1,
-        }),
-      ),
+    await waitFor(() => expect(onAccepted).toHaveBeenCalledWith([generatedSchedule]));
+    expect(post).toHaveBeenCalledWith(
+      "/schedules/batch",
+      expect.objectContaining({
+        operations: [
+          expect.objectContaining({ section_id: 10, course_id: 20 }),
+        ],
+        preserve_existing: true,
+        expected_active_semester_id: 1,
+      }),
     );
-    expect(onAccepted).toHaveBeenCalledWith([generatedSchedule]);
     // The wizard leaves after the schedules have been saved.
     expect(onClose).toHaveBeenCalledOnce();
     // The timetable behind the closed wizard shows the save as in progress
@@ -1152,10 +1165,15 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
     expect(countGets("/rooms")).toBe(1);
   });
 
-  it("sends every curriculum course, not only the configured field courses", async () => {
+  it("keeps the saved field requirement and sends every curriculum course", async () => {
     // Regression: the course list reached the API as just the field courses,
     // so a year level generated PATH FIT and ROTC and dropped every major and
     // minor. With nothing unchecked in Setup Courses, all of them must be sent.
+    scopePost.mockResolvedValue({ data: { generation_scope: {
+      ...readyScope,
+      courses_remaining: 2,
+      sections: [{ ...readyScope.sections[0], eligible_course_ids: [20, 21] }],
+    } } });
     get.mockImplementation((url: string) => {
       if (url === "/scheduling-settings") {
         return Promise.resolve({
@@ -1169,6 +1187,10 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
                 code: "PATH FIT 1",
                 name: "Movement Competency Training",
               },
+            ],
+            preferred_room_options: [
+              { id: 7, room_code: "NEE 204", room_type: "lecture" },
+              { id: 8, room_code: "FIELD", room_type: "field" },
             ],
           },
         });
@@ -1203,7 +1225,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
               semester: "1st",
               department_id: 2,
               year_level: "1",
-              room_type_required: "field",
+              room_type_required: "lecture",
               status: "active",
             },
           ],
@@ -1234,13 +1256,17 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       />,
     );
 
-    for (let step = 1; step <= 2; step += 1) {
-      const continueButton = screen.getByRole("button", { name: /^Continue/ });
-      await waitFor(() =>
-        expect((continueButton as HTMLButtonElement).disabled).toBe(false),
-      );
-      fireEvent.click(continueButton);
-    }
+    const continueButton = screen.getByRole("button", { name: /^Continue/ });
+    await waitFor(() => expect((continueButton as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(continueButton);
+
+    const fieldRow = (await screen.findByText("PATH FIT 1")).closest("tr")!;
+    fireEvent.click(within(fieldRow).getByRole("button", { name: /^Configure$/ }));
+    const preferredRoom = screen.getByLabelText(/Preferred Room/i);
+    expect(within(preferredRoom).getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["No preference", "FIELD"]);
+    fireEvent.click(screen.getByRole("button", { name: /Apply Configuration/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
 
     await clickGenerate();
 
@@ -1248,6 +1274,7 @@ describe("YearLevelGenerateScheduleWorkflow", () => {
       expect(post).toHaveBeenCalledWith(
         "/schedule-recommendations/year-level-preview/queue",
         expect.objectContaining({
+          rule_overrides: expect.objectContaining({ field_course_codes: ["PATH FIT 1"] }),
           section_configs: [
             expect.objectContaining({
               section_id: 10,

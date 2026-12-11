@@ -550,12 +550,11 @@ record requires the field (`room_type_required = field`), or its code is on
 the department's field list (`department_course_rules.is_field`). Its name never does:
 NSTP, ROTC and CWTS used to be field by keyword, with no way to turn it off.
 
-In Setup Courses the list follows the Preferred Room. Picking a field room
-adds the course to the list; No preference or a classroom removes it, and the
-course is then scheduled like any other minor. The list is department-wide,
-so the change applies to every section and is saved at once, like Required
-Day. A lecture-only minor, or a course already on the list, is offered field
-rooms beside its classrooms.
+Setup Courses honors field requirements from the course record and the
+department's saved field list. For those courses, No preference lets the
+generator choose an eligible field venue. Other eligible courses can use a
+field room for the current run by selecting one under Preferred Room. Choosing
+a classroom or clearing that preference removes the run's Field choice.
 
 Both shapes are selected per course in Step 2. The generator and rule engine
 must receive the same per-course configuration and must preserve all existing
