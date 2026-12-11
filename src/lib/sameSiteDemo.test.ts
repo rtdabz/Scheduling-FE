@@ -34,9 +34,9 @@ it('keeps demo requests and logout separate from the production sign-in on the s
   logoutCurrentSession();
 
   await vi.waitFor(() => expect(requests).toEqual([
-    { url: '/demo-api/api/demo/workspaces', token: undefined },
-    { url: '/demo-api/api/me', token: 'Bearer demo-token' },
-    { url: '/demo-api/api/logout', token: 'Bearer demo-token' },
+    { url: 'https://api.tccsched.site/demo-api/api/demo/workspaces', token: undefined },
+    { url: 'https://api.tccsched.site/demo-api/api/me', token: 'Bearer demo-token' },
+    { url: 'https://api.tccsched.site/demo-api/api/logout', token: 'Bearer demo-token' },
   ]));
   expect(localStorage.getItem('token')).toBe('production-token');
   expect(localStorage.getItem('user')).toBe('{"role":"vpaa"}');

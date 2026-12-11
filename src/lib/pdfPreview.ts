@@ -1,5 +1,5 @@
 import api from './api';
-import { DEMO_API_MOUNT } from './demoAccess';
+import { DEMO_API_BASE_URL } from './demoAccess';
 import { downloadFile } from './exportFile';
 
 export type PdfDelivery = 'preview' | 'download';
@@ -11,7 +11,9 @@ export const createPdfPreview = async (blob: Blob, filename: string) => {
   });
   let disposed = false;
   // Laravel signs the API route relative to its mount. Keep the signed path and query intact.
-  const previewPath = data.url.startsWith('/api/') ? `${DEMO_API_MOUNT}${data.url}` : data.url;
+  const previewPath = DEMO_API_BASE_URL && data.url.startsWith('/api/')
+    ? `${DEMO_API_BASE_URL.slice(0, -4)}${data.url}`
+    : data.url;
   return {
     url: new URL(previewPath, new URL(api.defaults.baseURL || '/api', window.location.origin)).href,
     dispose: () => {

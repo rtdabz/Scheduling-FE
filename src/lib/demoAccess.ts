@@ -9,8 +9,8 @@ const sameSiteDemo = !standaloneDemo && import.meta.env.VITE_DEMO_URL === DEMO_P
 // A full page load chooses the workspace before the router, storage and API client initialize.
 export const DEMO_BASENAME = sameSiteDemo ? DEMO_PATH : undefined;
 export const DEMO_PICKER_ROUTE = sameSiteDemo ? '/' : DEMO_PATH;
-export const DEMO_API_MOUNT = sameSiteDemo ? '/demo-api' : '';
-export const DEMO_API_BASE_URL = sameSiteDemo ? `${DEMO_API_MOUNT}/api` : undefined;
+const apiRoot = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '').replace(/\/api$/, '');
+export const DEMO_API_BASE_URL = sameSiteDemo ? `${apiRoot}/demo-api/api` : undefined;
 export const IS_DEMO = standaloneDemo || sameSiteDemo;
 export const SESSION_ENTRY_URL = IS_DEMO ? DEMO_PATH : '/login';
 export const scopeDemoKey = (key: string): string => sameSiteDemo ? `wicars:demo:${key}` : key;

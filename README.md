@@ -2,17 +2,9 @@
 
 ## Demo on the main domain
 
-With `VITE_DEMO_URL=/demo` in `.env.production`, the standard production build serves both the landing page and the demo. In RepoHive, deploy `dist` from `npm run build` to `tccsched.site`. Include `dist/.htaccess`, which serves `index.html` for `/demo` and its workspace routes. For hosts that ignore `.htaccess`, configure the equivalent SPA fallback for `/demo` only.
+With `VITE_DEMO_URL=/demo` in `.env.production`, the standard production build serves both the landing page and the demo. `VITE_API_BASE_URL=https://api.tccsched.site/api` sends regular traffic to `/api` and demo traffic to `/demo-api/api` on the same API host. The frontend keeps the two sessions and their cached data under separate browser storage keys.
 
-On Hostinger, provision a separate copy of the Laravel backend outside `public_html`. Use the [backend demo setup](https://github.com/rtdabz/Scheduling-BE#wicars-demo-access) with its own SQLite file, application key, and queue. Set `APP_ENV=demo`, `APP_URL=https://tccsched.site/demo-api`, `FRONTEND_URL=https://tccsched.site`, `CORS_ALLOWED_ORIGINS=https://tccsched.site`, and `SESSION_PATH=/demo-api`. The demo environment example already supplies the demo cookie name.
-
-Mount only the demo backend's `public` directory at `public_html/demo-api`. On Hostinger with SSH and symlink support, run this from the main site's `public_html`, using the actual absolute path to the demo backend's `public` directory. [Hostinger symlink setup](https://www.hostinger.com/support/1583694-how-to-create-a-symlink-at-hostinger/)
-
-```sh
-ln -s /absolute/path/to/scheduling-demo-backend/public demo-api
-```
-
-Route `/demo-api/` to Laravel before any catch-all SPA fallback. If RepoHive replaces the entire web root, restore the mount after each deployment. Check that `https://tccsched.site/demo-api/api/demo/workspaces` returns JSON before using **Demo access**. The frontend keeps demo credentials, cached data, and draft state under separate browser storage keys. The regular app continues to use `VITE_API_BASE_URL`.
+Follow the [backend deployment runbook](https://github.com/rtdabz/Scheduling-BE/blob/main/docs/demo-production-deployment.md) and verify that `https://api.tccsched.site/demo-api/api/demo/workspaces` returns the eligible accounts before pushing the frontend. In RepoHive, deploy `dist` from `npm run build` to `tccsched.site`. Include `dist/.htaccess`, which serves `index.html` for `/demo` and its workspace routes. For hosts that ignore `.htaccess`, configure the equivalent SPA fallback for those routes.
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
