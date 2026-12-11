@@ -116,6 +116,30 @@ describe('DemoAccessPage', () => {
     expect(screen.getByRole('button', { name: /Continue as VPAA/i })).toBeTruthy();
   });
 
+  it('uses the selected available role from the mobile dropdown to open a workspace', async () => {
+    mocks.apiGet.mockResolvedValue({
+      data: { ...DIRECTORY, accounts: DIRECTORY.accounts.filter(({ role }) => role !== 'director') },
+    });
+    mocks.apiPost.mockResolvedValue({
+      data: { token: 'demo-token', user: { id: 6, name: 'Victor VPAA', role: 'vpaa' } },
+    });
+    renderPage();
+
+    const roleSelect = (await screen.findByRole('combobox', { name: 'Select a role' })) as HTMLSelectElement;
+    expect(roleSelect.value).toBe('secretary');
+    expect(Array.from(roleSelect.options, (option) => option.value)).toEqual([
+      'secretary', 'program_head', 'dean', 'vpaa',
+    ]);
+
+    fireEvent.change(roleSelect, { target: { value: 'vpaa' } });
+    expect(screen.getByText('Victor VPAA')).toBeTruthy();
+    expect(screen.queryByLabelText('Department')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue as VPAA/i }));
+    expect((await screen.findByTestId('location')).textContent).toBe('/dashboard');
+    expect(mocks.apiPost).toHaveBeenCalledWith('/demo/session', { account_id: 6 });
+  });
+
   it('opens the selected demo workspace and navigates to its dashboard', async () => {
     mocks.apiPost.mockResolvedValue({
       data: {

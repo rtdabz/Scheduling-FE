@@ -1,0 +1,1 @@
+export{t as default}from"./SectionTimetables-DOTXBiU4.js";

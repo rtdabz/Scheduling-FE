@@ -4,7 +4,7 @@
 
 With `VITE_DEMO_URL=/demo` in `.env.production`, the standard production build serves both the landing page and the demo. `VITE_API_BASE_URL=https://api.tccsched.site/api` sends regular traffic to `/api` and demo traffic to `/demo-api/api` on the same API host. The frontend keeps the two sessions and their cached data under separate browser storage keys.
 
-Follow the [backend deployment runbook](https://github.com/rtdabz/Scheduling-BE/blob/main/docs/demo-production-deployment.md) and verify that `https://api.tccsched.site/demo-api/api/demo/workspaces` returns the eligible accounts before pushing the frontend. In RepoHive, deploy `dist` from `npm run build` to `tccsched.site`. Include `dist/.htaccess`, which serves `index.html` for `/demo` and its workspace routes. For hosts that ignore `.htaccess`, configure the equivalent SPA fallback for those routes.
+Follow the [backend deployment runbook](https://github.com/rtdabz/Scheduling-BE/blob/main/docs/demo-production-deployment.md) and verify that `https://api.tccsched.site/demo-api/api/demo/workspaces` returns the eligible accounts before pushing the frontend. In RepoHive, deploy `dist` from `npm run build` to `tccsched.site`. Include `dist/.htaccess`, which serves `index.html` for direct visits to `/login`, `/demo`, and demo workspace routes. For hosts that ignore `.htaccess`, configure the equivalent SPA fallback for those routes.
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

@@ -195,6 +195,8 @@ export default function DemoAccessPage() {
     accounts.find((account) => account.id === selectedId) ??
     accounts.find((account) => account.role === 'secretary') ??
     accounts[0];
+  const availableRoles = ROLES.filter(({ role }) => accounts.some((account) => account.role === role));
+  const roleDescription = availableRoles.find(({ role }) => role === selected?.role)?.description;
   const department = directory?.departments.find((item) => item.id === selected?.department_id);
   const roleAccounts = accounts.filter((account) => account.role === selected?.role);
   const departmentOptions =
@@ -208,6 +210,10 @@ export default function DemoAccessPage() {
   function selectAccount(account?: DemoAccount) {
     if (account) setSelectedId(account.id);
     setAccessError('');
+  }
+
+  function selectRole(role: string) {
+    if (role !== selected?.role) selectAccount(accounts.find((account) => account.role === role));
   }
 
   async function openWorkspace() {
@@ -231,7 +237,7 @@ export default function DemoAccessPage() {
   }
 
   return (
-    <main className="demo-access relative isolate grid min-h-dvh place-items-center px-4 py-6 sm:px-6 sm:py-10">
+    <main className="demo-access relative isolate grid min-h-dvh grid-cols-1 place-items-center px-4 py-6 sm:px-6 sm:py-10">
       <CampusSignInBackdrop className="-z-10" />
       <section
         aria-labelledby="demo-title"
@@ -244,7 +250,7 @@ export default function DemoAccessPage() {
             <img
               src={logo}
               alt="Tagoloan Community College logo"
-              className="h-11 w-11 rounded-full border border-[#E2D9D0] object-contain"
+              className="h-11 w-11 shrink-0 rounded-full border border-[#E2D9D0] object-contain"
             />
             <div className="border-l border-[#E2D9D0] pl-3 text-left">
               <div className="flex items-center gap-2">
@@ -267,19 +273,19 @@ export default function DemoAccessPage() {
           <div className="mt-4 border-t border-[#EAE3DC] pt-4">
             <nav
               aria-label="Authentication mode"
-              className="mx-auto inline-grid grid-cols-2 rounded-xl bg-[#F3EFEA] p-1"
+              className="mx-auto inline-grid max-w-full grid-cols-2 rounded-xl bg-[#F3EFEA] p-1"
             >
               {PRIMARY_LOGIN_URL ? (
                 <a
                   href={PRIMARY_LOGIN_URL}
-                  className="inline-flex min-h-9 items-center justify-center rounded-lg px-5 text-sm font-semibold text-[#5A504A] transition-colors hover:text-[#5A1220] focus-visible:outline-2 focus-visible:outline-[#5A1220]"
+                  className="inline-flex min-h-9 items-center justify-center rounded-lg px-3 text-sm font-semibold text-[#5A504A] transition-colors hover:text-[#5A1220] focus-visible:outline-2 focus-visible:outline-[#5A1220] sm:px-5"
                 >
                   Sign in
                 </a>
               ) : (
                 <span
                   aria-disabled="true"
-                  className="inline-flex min-h-9 cursor-not-allowed items-center justify-center rounded-lg px-5 text-sm font-semibold text-[#9B8F88]"
+                  className="inline-flex min-h-9 cursor-not-allowed items-center justify-center rounded-lg px-3 text-sm font-semibold text-[#9B8F88] sm:px-5"
                 >
                   Sign in
                 </span>
@@ -287,7 +293,7 @@ export default function DemoAccessPage() {
 
               <span
                 aria-current="page"
-                className="inline-flex min-h-9 items-center justify-center rounded-lg bg-[#5A1220] px-5 text-sm font-semibold text-white"
+                className="inline-flex min-h-9 items-center justify-center rounded-lg bg-[#5A1220] px-3 text-sm font-semibold text-white sm:px-5"
               >
                 Demo access
               </span>
@@ -308,14 +314,31 @@ export default function DemoAccessPage() {
               Try it with sample records. Roles with multiple departments let you pick an account below.
             </p>
 
-            {/* 2-column role grid with subtle dividers */}
+            <div className="mt-2 sm:hidden">
+              <select
+                aria-labelledby="demo-roles"
+                aria-describedby="demo-role-description"
+                className={`${SELECT_CLASS} min-h-11`}
+                value={selected.role}
+                disabled={opening}
+                onChange={(event) => selectRole(event.target.value)}
+              >
+                {availableRoles.map(({ role }) => (
+                  <option key={role} value={role}>
+                    {ROLE_LABELS[role]}
+                  </option>
+                ))}
+              </select>
+              <p id="demo-role-description" className="mt-1 text-xs text-[#7A6E67]">
+                {roleDescription}
+              </p>
+            </div>
+
             <ul
               aria-labelledby="demo-roles"
-              className="mt-3 grid grid-cols-1 border-t border-[#EAE3DC] sm:grid-cols-2 sm:gap-x-6"
+              className="mt-3 hidden grid-cols-2 gap-x-6 border-t border-[#EAE3DC] sm:grid"
             >
-              {ROLES.map(({ role, description, icon: Icon }) => {
-                const members = accounts.filter((account) => account.role === role);
-                if (!members.length) return null;
+              {availableRoles.map(({ role, description, icon: Icon }) => {
                 const active = role === selected.role;
 
                 return (
@@ -324,9 +347,7 @@ export default function DemoAccessPage() {
                       type="button"
                       aria-pressed={active}
                       disabled={opening}
-                      onClick={() => {
-                        if (!active) selectAccount(members[0]);
-                      }}
+                      onClick={() => selectRole(role)}
                       className={`group flex w-full items-center gap-3 px-2 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#5A1220] disabled:opacity-60 ${
                         active
                           ? 'bg-[#5A1220]/[0.05] text-[#5A1220]'
@@ -428,8 +449,8 @@ export default function DemoAccessPage() {
               {/* Selected user summary */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EAE3DC] bg-white px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-[#1A1410]">{selected.name}</p>
-                  <p className="mt-0.5 truncate text-xs text-[#7A6E67]">
+                  <p className="break-words text-sm font-bold text-[#1A1410] sm:truncate">{selected.name}</p>
+                  <p className="mt-0.5 break-words text-xs text-[#7A6E67] sm:truncate">
                     {department?.name ?? 'All demo departments'}
                     {selected.program ? ` · ${selected.program.name}` : ''}
                     {selected.program?.major ? ` (${selected.program.major})` : ''}

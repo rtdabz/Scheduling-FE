@@ -3,10 +3,10 @@
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    # The SPA handles the demo picker and workspace URLs. The demo API is mounted at /demo-api.
+    # The SPA handles sign-in and demo workspace URLs. The demo API is mounted at /demo-api.
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteRule ^demo(?:/.*)?$ index.html [L]
+    RewriteRule ^(?:login/?|demo(?:/.*)?)$ index.html [L]
 </IfModule>
 
 # Apache doesn't know .mjs and serves it as text/plain, which browsers refuse

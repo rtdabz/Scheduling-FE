@@ -1,1 +1,0 @@
-export{t as default}from"./SectionTimetables-Dn4rpCSv.js";

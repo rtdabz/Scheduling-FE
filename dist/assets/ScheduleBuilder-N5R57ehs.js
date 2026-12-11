@@ -1,0 +1,1 @@
+import{t as e}from"./SchedulerPanel-DqVzVRZb.js";import{t}from"./react-vendor-4-JgmFxp.js";var n=t();function r(){return(0,n.jsx)(`div`,{className:`min-w-0`,children:(0,n.jsx)(e,{})})}export{r as default};
